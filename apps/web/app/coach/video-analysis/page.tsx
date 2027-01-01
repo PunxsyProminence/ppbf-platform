@@ -11,7 +11,12 @@ import ClipTagsPanel from '@/components/ClipTagsPanel';
 import TaggedClipsList from '@/components/TaggedClipsList';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
+import PoseDraftMake, { type MakeOutcome } from '@/components/PoseDraftMake';
+import PoseDraftReader, { type PoseDraftList, type PoseDraftRow } from '@/components/PoseDraftReader';
+import { useRoomLook } from '@/components/look/roomLook';
 import { beginOlderRead, endOlderRead, findAddedRow, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
+
+import s from './BackRoom.module.css';
 
 interface VideoSession {
   video_session_id: string;
@@ -248,6 +253,27 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/*
+ * POSE DRAFTS (ALGO-POSE-SLICE-5; design 5.4; #3128 R3128-03). While a draft is
+ * open, the server leaves the Film Study notes on its video out of every read,
+ * and this page holds them back too, by video, whatever order the answers
+ * arrive in. Only the server's lock-1 words (behaviourDrafts.ts NOT_OPEN) mean
+ * drafts are not open here at all; any other refusal says nothing about them.
+ */
+const POSE_DRAFTS_NOT_OPEN = 'Pose drafts are not open here.';
+
+// 5-C's own keys in the held set: never a draft id (a uuid), so no list shows one open.
+const SENDING_KEY = 'sending-';
+const MADE_KEY = 'made-';
+const MAYBE_KEY = 'maybe-';
+// Never changed in place: a let-go makes a new set (R3149-C02).
+const NOTHING_WAITING: { videos: ReadonlySet<string>; all: boolean } = { videos: new Set<string>(), all: false };
+const SENDING_LINE = 'A pose draft is being made on a video here, so its Film Study notes are not listed for now.';
+const MAYBE_LINE = 'It is not known whether a pose draft was made on a video here, so its Film Study notes are not listed until this page is opened again.';
+
+const keepDrafts = <T,>(from: Record<string, T>, ids: Set<string>): Record<string, T> =>
+  Object.fromEntries(Object.entries(from).filter(([id]) => ids.has(id)));
+
 /**
  * A 409 from GET /api/pilot/video/[videoId] is a STATED refusal -- a guardian
  * consent condition the route authored a specific, safe-to-show message for
@@ -270,7 +296,42 @@ async function openVideoRefusal(response: Response): Promise<string> {
   }
 }
 
+/** The projector the room is lit by: a drawing, with nothing to say or press. */
+function Projector() {
+  const reel = (x: number, y: number, r: number) => (
+    <g transform={`translate(${x} ${y})`}>
+      <circle r={r} fill="#8d8f8a" stroke="#0d0a07" strokeWidth="4" />
+      <circle r={r * 0.86} fill="#2a1a10" />
+      <circle r={r * 0.56} fill="#8d8f8a" />
+      {[0, 72, 144, 216, 288].map((turn) => <circle key={turn} r={r * 0.15} cy={-r * 0.35} fill="#17100b" transform={`rotate(${turn})`} />)}
+      <circle r={r * 0.12} fill="#e3bb56" />
+    </g>
+  );
+  return (
+    <svg className={s.projector} viewBox="0 0 230 190" aria-hidden="true" focusable="false">
+      <path d="M96 78 74 104M196 84l-8 24" stroke="#2a1a10" strokeWidth="6" />
+      <path d="m92 74 24 34M160 80l-10 28" stroke="#5d615c" strokeWidth="13" />
+      <path d="M70 150h140l12 26H58z" fill="#17100b" />
+      <path d="M66 100h146v54H66z" fill="#3f4a42" stroke="#0d0a07" strokeWidth="4" />
+      <path d="M68 102h142v8H68z" fill="#76857a" />
+      <path d="M150 120h48M150 129h48M150 138h48" stroke="#0d0a07" strokeWidth="4" />
+      <path d="M78 116h56v30H78z" fill="#2a332d" stroke="#0d0a07" strokeWidth="3" />
+      <path d="M30 116h38v28H30z" fill="#a7aaa4" stroke="#0d0a07" strokeWidth="4" />
+      <path d="M16 110h16v40H16z" fill="#c99b3c" stroke="#0d0a07" strokeWidth="4" />
+      <circle cx="106" cy="131" r="8" fill="#e3bb56" stroke="#0d0a07" strokeWidth="3" />
+      {reel(80, 46, 38)}
+      {reel(174, 52, 46)}
+    </svg>
+  );
+}
+
 export default function CoachVideoAnalysisPage() {
+  /* The new look is this same markup in other clothes: a dark back room with a projector and its screen, a cutting
+     table with the footage in cans, and a clipboard with what waits for a verdict. */
+  const rebuilt = useRoomLook('filmRoom') === 'new';
+  const wear = (old: string, dressed: string) => (rebuilt ? dressed : old);
+  const small = rebuilt ? undefined : 't-eyebrow';
+  const paper = rebuilt ? '' : undefined;
   const session = usePilotSession();
   const [videos, setVideos] = useState<VideoSession[]>([]);
   const [videoError, setVideoError] = useState('');
@@ -317,9 +378,58 @@ export default function CoachVideoAnalysisPage() {
   // Everything the read returns (state=all): the queue below is its pending and
   // corrected rows, the accepted section is its accepted rows.
   const [allProposals, setAllProposals] = useState<FilmStudyProposal[]>([]);
-  const proposals = allProposals.filter((p) => p.review_state === 'pending_review' || p.review_state === 'corrected');
-  const acceptedProposals = allProposals.filter((p) => p.review_state === 'accepted');
   const [proposalsError, setProposalsError] = useState('');
+  // Numbered, so only the newest proposals read is drawn. `proposalsUnread`: that read failed (a
+  // verdict's or an escalation's error also lands in proposalsError, and says nothing of the read).
+  const proposalsRead = useRef(0);
+  const [proposalsUnread, setProposalsUnread] = useState(false);
+
+  // The draft list (null until it answers), and the held set: each open draft
+  // read, by id, to its video. A draft's video is fixed when it is made (the
+  // row is append-only), so a known id is not read again. `unresolved` is an
+  // open draft whose video is not known yet; while there is one, no note shows.
+  const [poseDrafts, setPoseDrafts] = useState<PoseDraftList | null>(null);
+  const [heldByDraft, setHeldByDraft] = useState<Record<string, string | null>>({});
+  const [unresolvedDrafts, setUnresolvedDrafts] = useState<Record<string, 'reading' | 'failed'>>({});
+  const heldRef = useRef(heldByDraft);
+  const unresolvedRef = useRef(unresolvedDrafts);
+  const poseDraftsRead = useRef(0);
+  const setHeld = (next: Record<string, string | null>) => { heldRef.current = next; setHeldByDraft(next); };
+  const setUnresolved = (next: Record<string, 'reading' | 'failed'>) => { unresolvedRef.current = next; setUnresolvedDrafts(next); };
+  // R3149-C02: a video let go stays off until a proposals read sent after it answers; `all`, when an unresolved draft,
+  // whose video is not known, was let go. Each let-go is followed at once by a new read, and only the newest read is
+  // drawn, so the one that lands is always fresh enough to clear them all. While it is out, no note is drawn, under the
+  // checking line; once it fails, those videos stay off under the queue's own error.
+  const [awaitingFresh, setAwaitingFresh] = useState(NOTHING_WAITING);
+  const freshRef = useRef(awaitingFresh);
+  const setFresh = (next: { videos: ReadonlySet<string>; all: boolean }) => { freshRef.current = next; setAwaitingFresh(next); };
+  /** Sets the held set, and keeps every video it lets go off until a fresh read. True when one is let go. */
+  const letGo = (next: Record<string, string | null>, unknownVideo = false) => {
+    const still = new Set(Object.values(next));
+    const gone = Object.values(heldRef.current).filter((video): video is string => video !== null && !still.has(video));
+    setHeld(next);
+    if (gone.length === 0 && !unknownVideo) return false;
+    setFresh({ videos: new Set([...freshRef.current.videos, ...gone]), all: freshRef.current.all || unknownVideo });
+    return true;
+  };
+
+  const unresolvedStates = Object.values(unresolvedDrafts);
+  const notesHeldBack = unresolvedStates.includes('failed') ? 'failed'
+    : poseDrafts === null || unresolvedStates.includes('reading')
+      || ((awaitingFresh.all || awaitingFresh.videos.size > 0) && !proposalsUnread) ? 'checking' : '';
+  const heldVideos = new Set([...Object.values(heldByDraft), ...awaitingFresh.videos]);
+  const shownProposals = notesHeldBack || awaitingFresh.all ? [] : allProposals.filter((p) => !heldVideos.has(p.video_session_id));
+  const proposals = shownProposals.filter((p) => p.review_state === 'pending_review' || p.review_state === 'corrected');
+  const acceptedProposals = shownProposals.filter((p) => p.review_state === 'accepted');
+  const poseDraftUnchecked = poseDrafts?.kind === 'refused' || poseDrafts?.kind === 'unreadable';
+  const poseDraftLine = notesHeldBack === 'checking' ? 'Checking for open pose drafts.'
+    : notesHeldBack === 'failed' ? 'Which Film Study notes are held for an open pose draft could not be checked, so none are shown here.'
+    : proposalsUnread ? ''
+    : poseDraftUnchecked ? 'Whether any Film Study notes are held for an open pose draft could not be checked.'
+    : (poseDrafts?.kind === 'list' && poseDrafts.drafts.some((d) => d.state === 'open' && d.athleteId !== null))
+      || Object.keys(heldByDraft).some((key) => key.startsWith(MADE_KEY))
+      ? 'While a pose draft is open, Film Study notes on its video are not listed here. They come back when it is closed or withdrawn.'
+      : '';
   const [resolvingProposalId, setResolvingProposalId] = useState<string | null>(null);
   const [correctionDrafts, setCorrectionDrafts] = useState<Record<string, string>>({});
   const [missedAthleteId, setMissedAthleteId] = useState('');
@@ -377,6 +487,7 @@ export default function CoachVideoAnalysisPage() {
   };
 
   const loadProposals = () => {
+    const read = ++proposalsRead.current;
     void (async () => {
       try {
         const res = await fetch(`${apiBase()}/api/pilot/shadow/film-study/proposals?state=all`, {
@@ -384,13 +495,117 @@ export default function CoachVideoAnalysisPage() {
         });
         if (!res.ok) throw new Error('Unable to load the Film Study review queue');
         const data = (await res.json()) as { proposals?: FilmStudyProposal[] };
+        if (read !== proposalsRead.current) return;
         setAllProposals(data.proposals ?? []);
+        if (freshRef.current.all || freshRef.current.videos.size > 0) {
+          freshRef.current = NOTHING_WAITING;
+          setAwaitingFresh(NOTHING_WAITING);
+        }
         setProposalsError('');
+        setProposalsUnread(false);
       } catch (err) {
+        if (read !== proposalsRead.current) return;
+        setProposalsUnread(true);
         setProposalsError(err instanceof Error ? err.message : 'Unable to load the Film Study review queue');
       }
     })();
   };
+
+  // The gym's draft list, and the video of every open draft in it. A failed or
+  // refused read never shrinks the held set: only a list read that succeeds,
+  // with every one of its draft reads, lets go of a draft it no longer shows open.
+  const loadPoseDrafts = () => {
+    if (session.role === 'platform_owner') {
+      setPoseDrafts({ kind: 'not_here' });
+      return;
+    }
+    const read = ++poseDraftsRead.current;
+    void (async () => {
+      let answer: PoseDraftList = { kind: 'unreadable' };
+      try {
+        const res = await fetch(`${apiBase()}/api/pilot/coach/behaviour-drafts`, { credentials: 'include', cache: 'no-store' });
+        const body = (await res.json().catch(() => ({}))) as { drafts?: unknown; error?: unknown };
+        if (res.ok && Array.isArray(body.drafts)) answer = { kind: 'list', drafts: body.drafts as PoseDraftRow[] };
+        else if (res.status === 403 && body.error === POSE_DRAFTS_NOT_OPEN) answer = { kind: 'not_here' };
+        // Any refusal of access, with words or none, would only come back the same, and the reader drops an open panel
+        // on it (R3149-C03).
+        else if (res.status === 401 || res.status === 403 || res.status === 404) {
+          answer = { kind: 'refused', words: typeof body.error === 'string' && body.error ? body.error : `The server answered ${res.status}.` };
+        }
+      } catch {
+        // No answer: unreadable.
+      }
+      if (read !== poseDraftsRead.current) return;
+      setPoseDrafts(answer);
+      if (answer.kind !== 'list') return;
+      const open = answer.drafts.filter((draft) => draft.state === 'open');
+      if (open.length > 0) loadProposals();
+      // An out-of-reach row cannot be read (the server refuses it), and its
+      // athlete's notes are not in this coach's queue, so a row never met holds
+      // nothing back. One that was unresolved stays so until it is closed.
+      const toRead = open.filter((draft) => draft.athleteId !== null && !(draft.draftId in heldRef.current));
+      setUnresolved({ ...unresolvedRef.current, ...Object.fromEntries(toRead.map((draft) => [draft.draftId, 'reading' as const])) });
+      // Every answer counts, even after a newer list read: a draft's video cannot change.
+      const readsOk = await Promise.all(toRead.map(async ({ draftId }) => {
+        try {
+          const res = await fetch(`${apiBase()}/api/pilot/coach/behaviour-drafts/${encodeURIComponent(draftId)}`, { credentials: 'include', cache: 'no-store' });
+          const body = (await res.json().catch(() => ({}))) as { draft?: { videoSessionId?: unknown } };
+          const video = body.draft?.videoSessionId;
+          // Only while the draft is unresolved: one let go since, or held by another read, is not taken back.
+          if (res.ok && (typeof video === 'string' || video === null)) {
+            if (!(draftId in unresolvedRef.current)) return true;
+            setHeld({ ...heldRef.current, [draftId]: video });
+            const rest = { ...unresolvedRef.current };
+            delete rest[draftId];
+            setUnresolved(rest);
+            return true;
+          }
+        } catch {
+          // No answer: still unresolved.
+        }
+        if (draftId in unresolvedRef.current) setUnresolved({ ...unresolvedRef.current, [draftId]: 'failed' });
+        return false;
+      }));
+      if (read !== poseDraftsRead.current || readsOk.includes(false)) return;
+      const openIds = new Set(open.map((draft) => draft.draftId));
+      const drafts = keepDrafts(heldRef.current, openIds);
+      const held = { ...drafts };
+      for (const [key, video] of Object.entries(heldRef.current)) {
+        if (key.startsWith(SENDING_KEY) || key.startsWith(MAYBE_KEY)) held[key] = video;
+      }
+      const unresolvedGone = Object.keys(unresolvedRef.current).some((draftId) => !openIds.has(draftId));
+      const released = Object.keys(heldRef.current).some((key) => !(key in held)) || unresolvedGone;
+      letGo(held, unresolvedGone);
+      setUnresolved(keepDrafts(unresolvedRef.current, openIds));
+      if (released) loadProposals();
+    })();
+  };
+
+  // 5-C: a make holds its video from the moment it is sent, and a refusal lets go, but a 409: it may mean an open draft
+  // already holds the clip, so it is held like a made one (R3149-C01). A made key goes once the next list read, with its
+  // draft reads, has settled: by then an open draft on the video holds it by the draft's id. A make whose answer was not
+  // known may commit at any time after: the server reads the video before its transaction, and a withdraw of any other
+  // draft frees the clip (behaviourDrafts.ts). No list read can show that it never will, so its key stays for the life of
+  // the page.
+  const madeHolds = useRef(0);
+  const holdMake = (videoSessionId: string) => {
+    madeHolds.current += 1;
+    const sending = `${SENDING_KEY}${madeHolds.current}`;
+    setHeld({ ...heldRef.current, [sending]: videoSessionId });
+    return (outcome: MakeOutcome) => {
+      const next = { ...heldRef.current };
+      delete next[sending];
+      if (outcome === 'refused') {
+        if (letGo(next)) loadProposals();
+        return;
+      }
+      madeHolds.current += 1;
+      const key = `${outcome === 'not_known' ? MAYBE_KEY : MADE_KEY}${madeHolds.current}`;
+      setHeld({ ...next, [key]: videoSessionId });
+      loadPoseDrafts();
+    };
+  };
+  const draftAdmin = session.role === 'organization_admin';
 
   // One chain per video: the timer lives here so a new request replaces it and
   // leaving the page ends it.
@@ -790,6 +1005,13 @@ export default function CoachVideoAnalysisPage() {
     }
   };
 
+  // The draft list waits for the session's role: a platform owner makes no read.
+  // Once, when the role is known; loadPoseDrafts is remade every render.
+  useEffect(() => {
+    if (!session.loading) loadPoseDrafts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.loading]);
+
   useEffect(() => {
     loadVideos();
     loadProposals();
@@ -984,10 +1206,27 @@ export default function CoachVideoAnalysisPage() {
     }
   };
 
+  // R3128-03: both notes sections say when notes may be held for a pose draft, this page's own makes among them (5-C).
+  const ownHeld = (prefix: string) => !notesHeldBack && !proposalsUnread && Object.keys(heldByDraft).some((key) => key.startsWith(prefix));
+  const ownLines = [...(ownHeld(SENDING_KEY) ? [SENDING_LINE] : []), ...(ownHeld(MAYBE_KEY) ? [MAYBE_LINE] : [])];
+  const poseDraftNote = poseDraftLine || ownLines.length > 0 ? (
+    <div data-surface="kiosk" className="mt-[var(--s3)]">
+      {poseDraftLine ? <p className="t-body text-[color:var(--bone-300)]">{poseDraftLine}</p> : null}
+      {ownLines.map((line) => <p key={line} className="t-body text-[color:var(--bone-300)]">{line}</p>)}
+      {/* An unreadable list's retry is the reader's own; this one is for the notes held back. */}
+      {notesHeldBack === 'failed' ? (
+        <button type="button" onClick={() => loadPoseDrafts()} className="btn btn--tap mt-[var(--s2)]">
+          Read pose drafts again
+        </button>
+      ) : null}
+    </div>
+  ) : null;
+
   return (
     <RoleStandaloneView roleLabel="Coach Workspace" routeLabel="/coach/video-analysis" allowedRoles={['coach', 'admin']} showShellHeader={false} room="floor">
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div className={wear('space-y-[var(--s5)]', s.room)}>
+        <header className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', activeVideo ? `${s.top} ${s.lit}` : s.top)}>
+          {rebuilt ? <Projector /> : null}
           <p className="t-eyebrow">Video Analysis</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Video Analysis</h1>
           <ClusterNav cluster="film" />
@@ -1000,26 +1239,32 @@ export default function CoachVideoAnalysisPage() {
         </header>
 
         {activeVideo ? (
-          <section className="frame">
-            <div className="rivet rivet--tl" />
-            <div className="rivet rivet--tr" />
-            <div className="rivet rivet--bl" />
-            <div className="rivet rivet--br" />
-            <div className="frame-in mat-leather p-[var(--s4)]">
-              <div className="flex items-center justify-between gap-[var(--s3)]">
-                <h2 className="t-eyebrow">{activeVideo.title}</h2>
+          <section className={wear('frame', s.screen)}>
+            {rebuilt ? null : (
+              <>
+                <div className="rivet rivet--tl" />
+                <div className="rivet rivet--tr" />
+                <div className="rivet rivet--bl" />
+                <div className="rivet rivet--br" />
+              </>
+            )}
+            <div className={wear('frame-in mat-leather p-[var(--s4)]', s.pulled)}>
+              <div className={wear('flex items-center justify-between gap-[var(--s3)]', s.roller)} data-paper={paper}>
+                <h2 className={small}>{activeVideo.title}</h2>
                 <button onClick={() => setActiveVideo(null)} className="btn btn--ghost">Close</button>
               </div>
-              <video className="mt-[var(--s3)] w-full max-h-[480px] rounded-[var(--r-sm)] bg-[var(--hide-950)]" src={activeVideo.url} controls>
+              <video className={wear('mt-[var(--s3)] w-full max-h-[480px] rounded-[var(--r-sm)] bg-[var(--hide-950)]', s.picture)} src={activeVideo.url} controls>
                 <track kind="captions" />
               </video>
             </div>
           </section>
         ) : null}
+        {/* The screen with nothing on it: a drawing, with nothing to say or press, and only where there is room for it. */}
+        {rebuilt && !activeVideo ? <div className={`${s.screen} ${s.blank}`} aria-hidden="true"><i /></div> : null}
 
-        <div className="grid gap-[var(--s5)] lg:grid-cols-2">
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-            <h2 className="t-eyebrow">Upload Session Footage</h2>
+        <div className={wear('grid gap-[var(--s5)] lg:grid-cols-2', s.beside)}>
+          <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.ticket)} data-paper={paper}>
+            <h2 className={small}>Upload Session Footage</h2>
             {/* Recording is a LINK, not a button that opens a recorder here.
                 Permissions-Policy is a per-response header and this document
                 is served with camera=(), so no control on this page could ever
@@ -1040,7 +1285,7 @@ export default function CoachVideoAnalysisPage() {
               <a href="/coach/video-analysis/capture" className="btn">Record for Film Study</a>
             </p>
             <p className="t-body mt-[var(--s3)]">
-              <a href="/teach-shadow/capture" className="underline">
+              <a href="/teach-shadow/capture" className={wear('underline', s.other)}>
                 Recording an example to teach Shadow instead?
               </a>
             </p>
@@ -1075,13 +1320,13 @@ export default function CoachVideoAnalysisPage() {
             </form>
           </section>
 
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-            <h2 className="t-eyebrow">SHADOW Observation Stream</h2>
-            <div className="mt-[var(--s3)] space-y-[var(--s3)] max-h-72 overflow-y-auto">
+          <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.tape)} data-paper={paper}>
+            <h2 className={small}>SHADOW Observation Stream</h2>
+            <div className={wear('mt-[var(--s3)] space-y-[var(--s3)] max-h-72 overflow-y-auto', s.printed)}>
               {observationError ? <p className="text-[length:var(--t-xs)] text-[var(--restricted-ink)]">{observationError}</p> : null}
               {!observationError && observations.length === 0 ? <p className="t-muted text-[color:var(--bone-300)]">No observations available.</p> : null}
               {observations.slice(0, 8).map((item) => (
-                <div key={item.id} className="rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.18)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]">
+                <div key={item.id} className={wear('rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.18)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]', s.said)}>
                   <p className="text-[length:var(--t-xs)] font-semibold text-[color:var(--bone-200)]">{item.label}</p>
                   <p className="text-[length:var(--t-xs)] text-[color:var(--bone-300)]">Source: {item.source} · {item.review_state}</p>
                 </div>
@@ -1090,18 +1335,19 @@ export default function CoachVideoAnalysisPage() {
           </section>
         </div>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-          <h2 ref={footageHeadingRef} tabIndex={-1} className="t-eyebrow">Session footage</h2>
+        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.table)}>
+          <h2 ref={footageHeadingRef} tabIndex={-1} className={small}>Session footage</h2>
           {videoError ? <p className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]">{videoError}</p> : null}
           {!videoError && videos.length === 0 ? (
             <p className="t-muted mt-[var(--s3)] text-[color:var(--bone-300)]">No videos uploaded yet.</p>
           ) : (
-            <div ref={footageListRef} className="mt-[var(--s3)] space-y-[var(--s3)]">
+            <div ref={footageListRef} className={wear('mt-[var(--s3)] space-y-[var(--s3)]', s.cans)}>
               {videos.map((v) => (
-                <div key={v.video_session_id} data-row-key={v.video_session_id} tabIndex={-1} className="mat-leather--raised flex flex-wrap items-center justify-between gap-[var(--s3)] rounded-[var(--r-md)] p-[var(--s3)]">
+                <div key={v.video_session_id} data-row-key={v.video_session_id} tabIndex={-1} data-paper={paper}
+                  className={wear('mat-leather--raised flex flex-wrap items-center justify-between gap-[var(--s3)] rounded-[var(--r-md)] p-[var(--s3)]', v.status === 'quarantined' ? `${s.can} ${s.sealed}` : v.status === 'ready' ? `${s.can} ${s.open}` : s.can)}>
                   <div>
                     <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                      <p className="text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]">{v.title}</p>
+                      <p className={wear('text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]', s.name)}>{v.title}</p>
                       {v.status === 'quarantined' ? (
                         <span className="badge badge--restricted"><i>▲</i>Held for review</span>
                       ) : v.status === 'ready' ? (
@@ -1142,7 +1388,7 @@ export default function CoachVideoAnalysisPage() {
                       </p>
                     ) : null}
                   </div>
-                  <div className="flex shrink-0 items-center gap-[var(--s3)]">
+                  <div className={wear('flex shrink-0 items-center gap-[var(--s3)]', s.presses)}>
                     {canRelease(v) ? (
                       <>
                         <button onClick={() => { void previewForRelease(v.video_session_id, v.title); }} disabled={previewingVideoId === v.video_session_id} className="btn btn--ghost disabled:opacity-50">
@@ -1208,13 +1454,13 @@ export default function CoachVideoAnalysisPage() {
             coaches already gave -- nothing here is a benchmark borrowed from
             somebody else's gym, and nothing here says anything about an
             athlete. It measures the model. */}
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.slip)} data-paper={paper}>
           {/* Named for what is actually measured. "How often this model is
               right" would be a correctness claim, and no verdict in this table
               establishes correctness -- a coach can accept a wrong proposal or
               reject a right one. Agreement is what was recorded, so agreement
               is what the heading says. */}
-          <h2 className="t-eyebrow">How Often Coaches Accept This Model</h2>
+          <h2 className={small}>How Often Coaches Accept This Model</h2>
           {validationError ? (
             <p className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]">{validationError}</p>
           ) : validation === null ? (
@@ -1234,7 +1480,7 @@ export default function CoachVideoAnalysisPage() {
                   {validation.byDeployment.map((d) => (
                     <li
                       key={d.modelDeployment}
-                      className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]"
+                      className={wear('mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]', s.line)}
                     >
                       <p className="t-data text-[color:var(--bone-300)]">{d.modelDeployment}</p>
                       <p className="mt-[var(--s1)] text-[length:var(--t-sm)] text-[color:var(--bone-100)]">
@@ -1259,8 +1505,20 @@ export default function CoachVideoAnalysisPage() {
           )}
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-          <h2 className="t-eyebrow">Film Study Review Queue</h2>
+        {/* 5-A2: the gym's pose drafts, read blind; any change asks for the list again. */}
+        {poseDrafts && poseDrafts.kind !== 'not_here' ? (
+          <PoseDraftReader
+            list={poseDrafts}
+            athleteName={(athleteId) => athletes.find((athlete) => athlete.athlete_id === athleteId)?.full_name ?? null}
+            onChanged={loadPoseDrafts}
+            clipRefusal={openVideoRefusal}
+            mayWithdraw={draftAdmin}
+            make={draftAdmin ? <PoseDraftMake athletes={athletes} videos={videos} onMake={holdMake} /> : null}
+          />
+        ) : null}
+
+        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.clipboard)}>
+          <h2 className={small}>Film Study Review Queue</h2>
           <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
             A vision observation about an athlete never touches their record on its own -- it lands here first, and
             only a human verdict settles it.
@@ -1278,14 +1536,15 @@ export default function CoachVideoAnalysisPage() {
               GET filters by athlete access), while the accept-rate line above
               counts the whole gym's outstanding proposals. The empty state
               names its scope, so the two cannot read as a contradiction. */}
-          {!proposalsError && proposals.length === 0 ? (
+          {poseDraftNote}
+          {notesHeldBack ? null : !proposalsError && !proposalsUnread && proposals.length === 0 ? (
             <p className="t-muted mt-[var(--s3)] text-[color:var(--bone-300)]">
               No Film Study observations awaiting review for athletes you can see.
             </p>
           ) : (
-            <div className="mt-[var(--s3)] space-y-[var(--s3)]">
+            <div className={wear('mt-[var(--s3)] space-y-[var(--s3)]', s.forms)}>
               {proposals.map((p) => (
-                <div key={p.proposal_id} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]">
+                <div key={p.proposal_id} data-paper={paper} className={wear('mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]', s.form)}>
                   <p className="t-data text-[color:var(--bone-300)]">
                     {p.origin === 'coach_reported'
                       ? `Athlete: ${athleteLabel(p.athlete_id)} · reported by a coach — the model did not propose this`
@@ -1399,14 +1658,15 @@ export default function CoachVideoAnalysisPage() {
 
         {/* The notes a coach accepted, readable again (23C-F4). The coach's
             wording where one was carried forward, else the original. */}
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]" aria-labelledby="accepted-film-study-heading">
-          <h2 id="accepted-film-study-heading" className="t-eyebrow">Accepted Film Study notes</h2>
-          {proposalsError ? null : acceptedProposals.length === 0 ? (
+        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.spike)} aria-labelledby="accepted-film-study-heading">
+          <h2 id="accepted-film-study-heading" className={small}>Accepted Film Study notes</h2>
+          {poseDraftNote}
+          {proposalsError || proposalsUnread || notesHeldBack ? null : acceptedProposals.length === 0 ? (
             <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">No accepted notes yet for athletes you can see.</p>
           ) : (
-            <ul className="mt-[var(--s3)] list-none space-y-[var(--s3)] p-0">
+            <ul className={wear('mt-[var(--s3)] list-none space-y-[var(--s3)] p-0', s.needle)}>
               {acceptedProposals.map((p) => (
-                <li key={p.proposal_id} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]">
+                <li key={p.proposal_id} data-paper={paper} className={wear('mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]', s.kept)}>
                   <p className="t-data text-[color:var(--bone-300)]">
                     Athlete: {athleteLabel(p.athlete_id)}
                     {videos.find((v) => v.video_session_id === p.video_session_id)?.title
@@ -1423,8 +1683,8 @@ export default function CoachVideoAnalysisPage() {
           )}
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-          <h2 className="t-eyebrow">Record Something The Model Missed</h2>
+        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.card)} data-paper={paper}>
+          <h2 className={small}>Record Something The Model Missed</h2>
           <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
             The queue above only ever shows what Film Study proposed, so it cannot see what Film Study failed to
             say. If you watched a clip and the model said nothing about something that mattered, record it here.
@@ -1499,7 +1759,7 @@ export default function CoachVideoAnalysisPage() {
           </div>
         </section>
 
-        <div className="flex flex-wrap gap-[var(--s3)]">
+        <div className={wear('flex flex-wrap gap-[var(--s3)]', s.foot)}>
           <BackHome />
           <OperationsLink className="btn btn--ghost">
             Operations

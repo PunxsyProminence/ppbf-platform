@@ -1,0 +1,43 @@
+/* COACH CARDS: a card is written on a clipboard and kept in a wooden box, an index card for each one out. Drawn here
+   and in public/look; no photograph, no logo. Buttons, fields, tags and notices are the house look's. */
+
+.desk { --t-xs: var(--t-md); --t-sm: var(--t-md); display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; align-items: start; max-width: 1560px; margin: 0 auto; overflow-wrap: anywhere; }
+.desk > * { min-width: 0; }
+
+/* The clipboard: pressed board, a steel clip, a white form on it. */
+.blank { position: relative; padding: 74px 40px 44px; border: 20px solid #7a4d27; border-top-width: 44px; border-radius: 16px; background: linear-gradient(#a3211a 0 8px, transparent 8px) no-repeat, #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 0 2px #4a2c17, inset 0 6px 12px 2px rgb(0 0 0 / .35), 0 0 0 3px #3a2110, 0 20px 24px rgb(0 0 0 / .6); }
+.blank::before { content: ''; position: absolute; top: -58px; left: calc(50% - 105px); width: 210px; height: 78px; border-radius: 34px 34px 6px 6px; background: radial-gradient(circle at 50% 22px, #17100b 0 9px, #8d9296 10px 12px, transparent 13px), linear-gradient(#e9ecee, #9aa0a4 34%, #d9dcde 46%, #6d7276 92%, #3a3d40); box-shadow: 0 6px 8px rgb(0 0 0 / .55); }
+
+/* What the gym was just given: a carbon slip under the board. */
+.report { padding: 24px 26px; border-top: 6px dashed #17100b; background: #ecd9a2 url('/look/manila.webp') 0 0 / 512px; box-shadow: 0 10px 14px rgb(0 0 0 / .5); }
+
+/* The box: walnut sides, dark inside, its name burned in at the back. */
+.box { padding: 0 20px 24px; border: 14px solid #7a4d27; border-radius: 8px; background: linear-gradient(rgb(0 0 0 / .4), rgb(0 0 0 / .72) 120px), url('/look/wall-walnut.webp') center / 700px, #2a170b; box-shadow: inset 0 0 0 3px #2a170b, inset 0 22px 26px rgb(0 0 0 / .55), 0 0 0 3px #3a2110, 0 20px 26px rgb(0 0 0 / .65); }
+.desk > .box > h2 { margin: 0 0 18px; padding: 14px 8px 0; color: #ffe9ad; font-size: 30px; }
+.cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; }
+
+/* An index card: ruled in blue under one red line. */
+.card { min-width: 0; padding: 20px 22px 18px; border-radius: 10px 10px 3px 3px; background: #fbf8ec; box-shadow: 0 -3px 0 #d9ceb0, 0 8px 12px rgb(0 0 0 / .6); }
+.cards > .card > div:first-child { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 3px solid #b3261b; }
+.cards > .card > div:first-child > p { font: 400 25px/1.15 var(--head); letter-spacing: .01em; }
+/* A date, a state and a tag are one size with the words round them. */
+.cards.cards :is(p, span) { font-size: 19.2px; line-height: 1.35; }
+.unread { border: 4px solid #7a3208; }
+.line { padding: 14px 0 12px; border-top: 2px solid rgb(44 79 120 / .5); }
+
+@media (min-width: 1200px) {
+  /* The board on the left, the box beside it; a notice runs across both, wherever it comes. The box spans many empty
+     rows, so that its height does not push the slip away from the board. */
+  .desk { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); grid-auto-flow: dense; row-gap: 0; }
+  .desk > * { margin-bottom: 34px; }
+  .desk > * { grid-column: 1 / -1; }
+  .desk > .blank, .desk > .report { grid-column: 1; }
+  .desk > .box { grid-column: 2; grid-row: span 40; }
+}
+@media (max-width: 620px) {
+  .blank { padding: 48px 16px 28px; border-width: 40px 9px 9px; }
+  .box { padding: 0 8px 14px; border-width: 7px; }
+  .card { padding-inline: 16px; }
+}
+/* Colours the reader's own: every sheet keeps an edge. */
+@media (forced-colors: active) { .card, .report, .box { border: 2px solid; } }

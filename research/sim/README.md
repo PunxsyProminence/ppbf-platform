@@ -166,6 +166,14 @@ src/server/pilot/gapOutcome`). Delivery-day exclusion (D25) is the adapter's alo
 Written by `apps/web/src/server/pilot/patterns/lessonSeriesGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
 src/server/pilot/patterns/lessonSeriesGolden`). It also carries the approved bars, which the Python constants must match.
 
+## Golden vectors for the lesson's baseline window
+
+`golden/lesson_window.json` holds which sessions the app keeps in a lesson's baseline (`lessonTestedRange.ts`, and the whole
+judging in `lessonJudgement.ts`): the 84 gym days back from the last session before the lesson. Written by
+`apps/web/src/server/pilot/lessonWindowGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/lessonWindowGolden`).
+`tests/test_lesson_window_golden.py` holds `lesson_series.current` to it, and `repeat_sim/season.py` to the same cut on the
+athletes it makes. Cases that turn on a clock are marked `"simulator": false`: the simulator has whole days only.
+
 ## Golden vectors for the pattern tiers (Track A of the replay)
 
 `ppbf_sim/pattern_tiers.py` is the step from stored taps to emerging, pattern, established or none:
@@ -235,6 +243,72 @@ together; `recurrence.py` says what happens beyond. The verdict counts a boundar
 times the boundary where that is above 1), in the app and in the twin, so an exact tie does not hang on the last bit of
 a log. In the app only tests pass an inference policy today, so nothing live uses this model; whether it becomes a
 library or is retired is open (OD-2026-12-20-004, D1).
+
+## Golden vectors for the limits of the improvement options (item 21, slice 3a)
+
+`ppbf_sim/improvement_limits.py` is `checkImprovementLimits` and `optionContactLevel` (`improvementLimits.ts`), with
+`limitsStopReason` and the stage, limit and level lists behind them. `golden/improvement_limits.json` holds the vectors,
+one case to a line, and allows no tolerance. Every limit, level and answer in it is made up. Research only: the app does
+not call the copy, and the two agreeing on every case shows only that they agree there, not that the limits are right.
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/improvementLimitsGolden
+```
+
+Inputs are what `JSON.parse` gives, so read the file with
+`json.loads(text, object_hook=golden_compare.decode, parse_int=float)`: every number is a double, and `decode` turns
+the markers NaN, Infinity and -0 are written as (`{"$nonFinite": "NaN"}`, `{"$minusZero": true}`) back into numbers.
+A key left out is `js_compat.UNDEFINED`, not `None`, and the JavaScript rules the module needs (truthiness, `===`,
+`trim`, `typeof`, `for ... of`) are in `js_compat`. The test compares the sign of every zero. An answer of
+`{"jsError": "TypeError"}` means the TypeScript throws a TypeError there, as on `options` that are no list.
+
+## Golden vectors for the episodes of the improvement options (item 21, slice 3a)
+
+`ppbf_sim/improvement_episodes.py` is `buildEpisodes` (`improvementEpisodes.ts`): for each piece of work on a target,
+whether it gives a usable episode, its readings before and after, and why not. `golden/improvement_episodes.json` holds
+the vectors, one case to a line, and the test allows no tolerance. Every athlete, reading and rule value in it is made up.
+Research only: the app does not call the copy, and the two agreeing on every case shows only that they agree there, not
+that the rules are right.
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/improvementEpisodesGolden
+```
+
+As for the limits: read the file with `json.loads(text, object_hook=golden_compare.decode, parse_int=float)`, and a
+key left out is `js_compat.UNDEFINED`. A day is `YYYY-MM-DD` in the digits 0-9 with nothing after it, and a real day as
+`Date` reads it (0000-01-01 is one; 2026-02-30 is not). A clock is `HH:MM:SS` the same way.
+
+## Golden vectors for the comparison of the improvement options (item 21, slice 3a)
+
+`ppbf_sim/improvement_comparison.py` is `compareOptions` (`improvementComparison.ts`): what each band names, if
+anything, the answer for each option and episode, and why nothing is named. `golden/improvement_comparison.json` holds
+the vectors, one case to a line. Every athlete, reading, value and arm in it is made up; none is approved. Research
+only: the app does not call the copy, and the two agreeing on every case shows only that they agree there, not that the
+comparison is right.
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/improvementComparisonGolden
+```
+
+Read the file as for the limits. Answers, reasons, names, option keys and the order of every list must match exactly,
+and numbers within the file's 1e-12. An option key is JavaScript's `JSON.stringify`: no spaces, numbers as JavaScript
+prints them, and a lone surrogate escaped. Text is sorted by UTF-16 units, as `Array.prototype.sort` sorts it, so
+U+1F94A comes before U+E000. A case that throws is held to its colon there, and whole, with the error's name, in
+`golden/improvement_comparison_errors.json`, beside `tMultiple`'s own refusals.
+
+The t multiple comes from `recurrence.beta_quantile`, whose bisection stops at 1e-12, with `log`, `exp` and `log1p` from
+Python's own maths library. Where one rounds its last bit differently from Node's, t can move by up to about 5e-10 of
+itself: at df 1 to 400, with confidences 0.001 to 0.995 in steps of 0.007 and seven usual ones, 6 of 60,000 values moved
+more than 1e-12. No golden case does. Where t moves, an answer can move only when a bound lies within that change of t,
+times the standard error, of the figure it is tested against: within about 5e-10 of the half-width. For example, at df 1
+and confidence 0.5 t is exactly 1, and a change of -0.3 with a spread of 0.3 puts the top of its range at exactly 0: the
+app works it out as -2.7e-13 and the copy as +2.7e-13. A difference's low is tested against 0 the same way, so the
+option named, or the reason none is, can move while every answer stays the same: A twice, from [2, 3, 2, 3, 2] to [4, 5,
+4, 5, 4] and to [3, 4, 3, 4, 3], and B once to [3, 4, 3, 4, 3], under the wider range and the pulled order with K0
+0.8944271909967533, at df 1 and confidence 0.5, put A less B's low at +1.1e-16 in the app, which names A, and at
+-9.3e-13 in the copy, which names nobody. Unlike recurrence's `TIE_BAND`, the comparison has no tie band at these
+bounds, and is kept as it is (#3240, 8254917961). So answers and names are exact on every golden case, and on random
+inputs given the same t, but not on every input.
 
 ## Known gaps
 
@@ -319,6 +393,8 @@ python -I research/sim/item8c.py report
 Seeds, cells and the rule were fixed before any run in `results/item8c/PREREGISTRATION.md`. A proposed variant is a
 proposal; nothing is switched on here.
 
+The registered run was made on 2026-12-28: nothing proposed. `results/item8c/FINDINGS.md` says what it shows.
+
 ## Item 8d: how often Rule 7 speaks, and ruling C on whole answers
 
 `ppbf_sim/run_d.py` makes training loads and check-ins together and counts how often a coach sees Rule 7 (load up with
@@ -333,6 +409,8 @@ python -I research/sim/item8d.py ruling-c                 # no simulation: a tab
 ```
 
 Seeds, cells and measures were fixed before any run in `results/item8d/PREREGISTRATION.md`.
+
+The registered run was made on 2026-12-28: `results/item8d/FINDINGS.md` says what it shows.
 
 ## Item 8e: can a gym's own records tell K?
 
@@ -351,9 +429,48 @@ python -I research/sim/item8e.py report
 Seeds, cells, the rule and the policies it covers are in `results/item8e/PREREGISTRATION.md`, finalised before the full
 exploration and the hold-out, after the pilot it discloses.
 
+The registered run was made on 2026-12-28: `moments` was picked and confirmed. `results/item8e/FINDINGS.md` says what it shows.
+
 **For items 8c, 8d and 8e:** each result pins a hash of the whole `ppbf_sim/` folder, `item8a.py`, the item's own
 command file and its pre-registration (items 8d and 8e also `item8c.py`), and a later step refuses when one has
 changed. So make a branch at the commit `explore` runs on, and commit the result files and run every later step there.
+
+## Repeated lessons: can a second and a third lesson be credited?
+
+`repeat_sim/` makes athletes whose coach gives lesson after lesson, and counts the labels each of five rules would give and how many
+are false. Nothing here changes the app. Seeds, cells and the rule: `results/repeat_lesson/PREREGISTRATION.md`.
+
+**Run in this order, from a clean checkout of main after this is merged.** Each command first runs the whole suite here, refuses on uncommitted code,
+and never overwrites a file. Make a branch at that commit and stay on it: do not merge main into it, switch branch or edit code until
+the last step is done. Run every step on the same PC. A command holds its result as an
+`.unfinished` file while it runs. If one is left when no command is running:
+- the result file is there too: if the command said the file exists, stop and report it; otherwise delete the `.unfinished` one;
+- the command ended with an error from `os.link`: the `.unfinished` file is whole, so take `.unfinished` off its name by hand;
+- anything else: the run was cut off, so delete it and give the command again.
+
+At most two heavy commands at once. `benchmark` times only `explore`, on a sample of its cells that can miss the slowest
+(about 60 to 90 athletes drawn for each one taught), so read its figure as a floor; it prints the most drawn in its sample beside the time. If it says a command would take more than
+about 30 minutes, stop and say so before the run.
+
+| step | command, after `python -I research/sim/repeat_lesson.py` | files it makes, in `results/repeat_lesson/` |
+|---|---|---|
+| 1 | `benchmark --processes 1,6,12` | none; copy what it prints |
+| 2 | `switches --processes 12` | `switches.json` |
+| 3 | `explore --option N --delay D --part P --processes 12` for D = 3, 8 and every part: option 0 has parts 1 and 2; options 1, 2 and 3 have parts 1 to 3; option 4 has parts 1 to 8 | 38 files `exploration_optionN_delayD_partP.json` |
+| 4 | commit the 39 files, then `select` | `selection.json`; it prints the delay picked for each option, or none |
+| 5 | commit it, then `confirm --option N --part P --processes 12` for each option picked and every part of it | `holdout_optionN_delayD_partP.json` |
+| 6 | commit them, then `judge --option N` for each option picked | `confirmation_optionN.json` |
+| 7 | `sensitivity --option N --processes 12` for N = 0 to 4 (again after a stop: it keeps finished files) | 5 files an option, 8 for option 4: `sensitivity_optionN_CHANGE.json` |
+
+Steps 2 and 3 need no commit between them. Commit only files in `results/repeat_lesson/` during the run: a later step
+refuses if the code or the pre-registration has changed. To try a command: `--tiny --out <a folder outside research/sim>` before it.
+
+The study ran once, in December 2026, with `--processes 6`. `repeat_lesson_tables.py` checks its 89 files and builds
+`results/repeat_lesson/tables.md` from them, and `docs/current/SHADOW_REPEAT_LESSON_DESIGN.md` says what they mean.
+
+- `repeat_sim/rules.py`: the twins. `golden/lesson_repeat.json` (the lesson engine and the label step) and `golden/lesson_start.json` (the SQL
+  behind SIA-23) hold them to the app; the file says which two parts have no app code to hold them.
+- `repeat_sim/season.py`: one athlete and the coach. `repeat_sim/run.py`: the cells, the counts and the rule.
 
 ## The replay: a made-up gym, day by day
 

@@ -1,0 +1,121 @@
+/* GRANT OBLIGATIONS. A DESK ROOM, for the gym's office alone. The gym's cash book lies on the desk: black cloth, red
+   leather on its spine and corners, green ruled paper, and the report is written in it. Under it stands the iron
+   strongbox with its lid up, and every promise to a funder is a ticket in it, the day it is due on the stub. A stub
+   gone red is overdue, a ticket with a hole punched in it is settled, and the words for both are on the ticket as they
+   always were. Drawn here; no photograph, no logo. Buttons, fields, tags and notices are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 34px; max-width: 1240px; margin: 0 auto; }
+.room :is(a, button, input, select, textarea) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.failed { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.grant, .funder, .stub, .owed, .words, .failed { overflow-wrap: anywhere; }
+
+@media screen {
+  .failed p { font-size: 17px; }
+  .top > p:first-child { font-size: 18px; }
+  .top > p:last-child { max-width: 760px; font-size: 19px; line-height: 1.5; }
+
+  /* ------------------------------------------------------------ the book */
+  .book.book { position: relative; isolation: isolate; min-width: 0; margin: 0 6px 12px 0; padding: 30px 34px 34px 78px; border: 0; background: none; box-shadow: none; }
+  .book::after { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, transparent 54px, #b0342a 54px 55px, transparent 55px 58px, #b0342a 58px 59px, transparent 59px), linear-gradient(90deg, rgb(20 30 20 / .5), transparent 34px), #cbdabe url('/look/ledger.webp') 0 0 / 512px; box-shadow: inset 0 0 30px rgb(60 70 40 / .3), 0 2px 0 #aebd9f, 0 4px 0 #e4ebd9, 0 6px 0 #aebd9f; }
+  /* Its boards, a little bigger than its pages: cloth, and leather where a book wears. */
+  .book::before { content: ''; position: absolute; inset: -11px -13px -17px -22px; z-index: -2; border-radius: 9px 5px 5px 9px; background: linear-gradient(315deg, #7a1d16 0 50%, transparent 50.5%) 100% 100% / 62px 62px no-repeat, linear-gradient(225deg, #7a1d16 0 50%, transparent 50.5%) 100% 0 / 62px 62px no-repeat, linear-gradient(90deg, #3d0c08, #8c261d 8px 16px, #4a100b 24px, transparent 24px), repeating-linear-gradient(45deg, rgb(255 255 255 / .05) 0 1px, transparent 1px 3px), #1b1a18; box-shadow: inset 0 0 0 2px #0b0a09, 0 18px 24px rgb(0 0 0 / .7); }
+  .label.label { display: inline-block; margin: 0 0 12px; padding: 7px 24px 6px; border: 2px solid #17100b; outline: 2px solid #17100b; outline-offset: 3px; background: #f3eee0; color: #17120e; font: 400 25px/1.1 var(--typed); }
+  .line.line { max-width: 820px; margin: 6px 0 0; font-size: 18px; line-height: 1.5; }
+  .scope { font-weight: 800; }
+  .pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr)); gap: 16px; align-items: end; margin-top: 20px; }
+  .pick label { min-width: 0; }
+  .pick label > span, .blank label { font-size: 17px; }
+  .pick :is(input, select) { width: 100%; min-width: 0; font-size: 18px; }
+  .pick > button { justify-content: center; }
+  .none.none { margin: 22px 0 0; padding: 12px 0; border-block: 2px solid #4a6b4c; color: #17120e; font-size: 18px; }
+
+  /* The figures: a rule under every line, a rule between the columns, and a double one where the counting starts. */
+  .columns { width: 100%; margin-top: 24px; border-collapse: collapse; border-block: 3px double #17120e; background: rgb(255 255 255 / .22); text-align: left; }
+  .columns.columns :is(th, td) { padding: 11px 12px 9px; border: 0; border-bottom: 1px solid #5d7d5f; border-left: 1px solid #5d7d5f; color: #17120e; vertical-align: top; }
+  .columns.columns th { border-bottom: 2px solid #17120e; font: 800 17px/1.25 var(--font-body); }
+  .columns.columns td { font: 600 19px/1.35 var(--font-body); font-variant-numeric: tabular-nums; }
+  .columns.columns tr > :first-child { border-left: 0; }
+  .columns.columns tr > :nth-child(3) { border-left: 4px double #b0342a; }
+  .columns.columns tr > :nth-child(n + 3) { width: 96px; text-align: right; }
+  .columns.columns .words { font: 400 19px/1.35 var(--typed); }
+  .columns.columns .owing { --ink: #8b1710; color: #8b1710; font-weight: 800; text-decoration: underline double; text-underline-offset: 4px; }
+
+  /* ------------------------------------------------------- the strongbox */
+  /* Japanned iron with a worn gold line, and green baize inside. The lid stands up behind it. */
+  .box { position: relative; min-width: 0; margin-top: 104px; padding: 30px 26px 34px; border: 18px solid; border-color: #34342f #1b1b18 #0e0e0c #2b2b27; border-bottom-width: 74px; background: radial-gradient(ellipse at 50% 0, rgb(255 230 170 / .13), transparent 62%), repeating-linear-gradient(38deg, rgb(255 255 255 / .022) 0 1px, transparent 1px 4px), #1c3226; box-shadow: inset 0 26px 30px -8px rgb(0 0 0 / .85), inset 0 0 0 3px #0a0a09, 0 0 0 2px #0a0a09, 0 26px 30px rgb(0 0 0 / .75); text-shadow: none; }
+  .box::before { content: ''; position: absolute; inset: -116px -18px auto; height: 98px; clip-path: polygon(2.4% 0, 97.6% 0, 100% 100%, 0 100%); background: linear-gradient(#0a0a09, #0a0a09) 14% 100% / 64px 13px no-repeat, linear-gradient(#0a0a09, #0a0a09) 86% 100% / 64px 13px no-repeat, linear-gradient(#b8923f, #b8923f) 50% 20px / calc(100% - 96px) 2px no-repeat, linear-gradient(#b8923f, #b8923f) 50% 74px / calc(100% - 62px) 2px no-repeat, linear-gradient(rgb(255 255 255 / .16), transparent 9px, transparent 60%, rgb(0 0 0 / .55)), repeating-linear-gradient(94deg, rgb(255 255 255 / .025) 0 2px, transparent 2px 7px), #2b2c28; }
+  /* The front of it: rivets along its edges, and the brass lock. */
+  .box::after { content: ''; position: absolute; inset: auto -18px -74px; height: 74px; pointer-events: none; background: radial-gradient(circle at 50% 29px, #0a0704 0 6px, transparent 7px), linear-gradient(#0a0704, #0a0704) 50% 32px / 6px 17px no-repeat, radial-gradient(circle at 50% 32px, #e9cf86 0 13px, #8c6a25 14px 15px, transparent 16px), linear-gradient(#5e4413, #5e4413) 50% 50% / 60px 58px no-repeat, radial-gradient(circle at 16px 13px, #9a9a8e 0 2px, #0a0a09 4px 5px, transparent 6px) 0 0 / 58px 100%, radial-gradient(circle at 16px 61px, #85857a 0 2px, #0a0a09 4px 5px, transparent 6px) 0 0 / 58px 100%, linear-gradient(#b8923f, #b8923f) 0 24px / 100% 2px no-repeat, linear-gradient(#b8923f, #b8923f) 0 48px / 100% 2px no-repeat, linear-gradient(rgb(255 255 255 / .17), transparent 8px, rgb(0 0 0 / .5)), #2b2c28; }
+  .add { margin-bottom: 26px; }
+
+  /* What is said in place of the tickets: a slip lying in the box. */
+  .slip.slip { display: grid; justify-items: center; padding: 26px 20px; background: #cbdabe url('/look/ledger.webp') 0 0 / 512px; box-shadow: 0 9px 14px rgb(0 0 0 / .6); font-size: 19px; text-align: center; }
+  .slip > div { width: 100%; }
+  .slip > div > div { font-size: 25px; }
+  .slip p { font-size: 18px; }
+
+  /* The ticket not written yet: a big one, torn off the roll along both ends. */
+  .blank.blank { margin: 0 0 30px; padding: 26px 34px 28px; border: 0; background: radial-gradient(circle at 0 50%, #1c3226 0 5px, transparent 6px) 0 0 / 14px 20px repeat-y, radial-gradient(circle at 100% 50%, #1c3226 0 5px, transparent 6px) 100% 0 / 14px 20px repeat-y, #dec48e url('/look/manila.webp') 0 0 / 512px; box-shadow: 0 12px 16px rgb(0 0 0 / .6); }
+  .blank > div:first-child { gap: 20px; }
+  .blank :is(input, select, textarea) { width: 100%; min-width: 0; font-size: 18px; }
+
+  .tray { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 470px), 1fr)); gap: 24px; margin: 0; padding: 0; list-style: none; }
+
+  /* A ticket. The card is drawn behind the words, so that its bites and its punched hole never cut one. */
+  .ticket.ticket { --stub: #d9b877; --card: #f3e7c6; position: relative; isolation: isolate; display: grid; grid-template-columns: 164px minmax(0, 1fr); grid-template-rows: auto auto auto auto 1fr; min-width: 0; min-height: 176px; margin: 0; padding: 0; filter: drop-shadow(0 9px 7px rgb(0 0 0 / .6)); }
+  .ticket::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, transparent 163px, rgb(23 16 11 / .7) 163px 165px, transparent 165px) 0 0 / 100% 12px, linear-gradient(90deg, rgb(255 255 255 / .16), transparent 30px), linear-gradient(90deg, var(--stub) 164px, transparent 164px), linear-gradient(rgb(255 252 240 / .34), rgb(255 252 240 / .34)), var(--card) url('/look/manila.webp') 0 0 / 512px; mask: linear-gradient(#000, #000), radial-gradient(circle at 164px 0, #000 0 11px, transparent 12px), radial-gradient(circle at 164px 100%, #000 0 11px, transparent 12px), radial-gradient(circle at calc(100% - 26px) 26px, #000 0 var(--hole, -2px), transparent calc(var(--hole, -2px) + 1px)); mask-composite: exclude; }
+  .facts { display: contents; }
+  .stub.stub { grid-column: 1; grid-row: 1 / 6; align-self: center; padding: 16px 12px; color: #17120e; font: 800 18px/1.3 var(--font-body); text-align: center; }
+  .stub > b { display: block; margin-top: 5px; font: 400 29px/1.1 var(--head); letter-spacing: .01em; }
+  .grant.grant { grid-column: 2; grid-row: 1; padding: 18px 54px 0 24px; color: #17120e; font: 400 24px/1.18 var(--head); letter-spacing: .01em; }
+  .funder.funder { grid-column: 2; grid-row: 2; padding: 3px 20px 0 24px; color: #3b3126; font: 400 19px/1.3 var(--typed); }
+  .marks { grid-column: 2; grid-row: 3; display: flex; flex-wrap: wrap; gap: 8px 10px; padding: 11px 20px 0 24px; }
+  .marks > span { font-size: 16px; }
+  .owed.owed { grid-column: 2; grid-row: 4; margin: 0; padding: 11px 20px 0 24px; color: #17120e; font-size: 18px; line-height: 1.42; }
+  .presses { grid-column: 2; grid-row: 5; align-self: end; display: flex; flex-wrap: wrap; gap: 12px; padding: 16px 20px 22px 24px; }
+  .late.late { --stub: #a3211a; }
+  .late > .facts > .stub { color: #fff8e6; }
+  .punched.punched { --stub: #b7a684; --card: #dcd0b0; --hole: 11px; }
+
+  .door { justify-self: start; }
+
+  /* The figures fold up: one grant to a block, and each count under its own name. */
+  @media (max-width: 900px) {
+    .columns, .columns tbody, .columns td { display: block; }
+    .columns thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .columns tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 12px 0; border-bottom: 2px solid #17120e; }
+    .columns tr:last-child { border-bottom: 0; }
+    .columns.columns td { width: auto; padding: 5px 8px; border: 0; text-align: left; }
+    .columns.columns tr > :nth-child(n + 3) { width: auto; border-left: 0; text-align: left; }
+    .columns.columns td::before { content: attr(data-label); content: attr(data-label) / ''; display: inline-block; margin-right: 10px; font: 800 17px/1.3 var(--font-body); color: #2b3a2c; }
+    .columns.columns .words { grid-column: span 2; }
+    .columns.columns .words::before { display: block; }
+  }
+  @media (max-width: 760px) {
+    .room { gap: 30px; }
+    .book.book { margin-right: 2px; padding: 24px 14px 26px 44px; }
+    .book::after { background: linear-gradient(90deg, transparent 28px, #b0342a 28px 29px, transparent 29px 32px, #b0342a 32px 33px, transparent 33px), linear-gradient(90deg, rgb(20 30 20 / .5), transparent 22px), #cbdabe url('/look/ledger.webp') 0 0 / 512px; }
+    .book::before { inset: -8px -7px -13px -10px; }
+    .box { margin-inline: -6px; padding: 24px 10px 28px; border-width: 10px 10px 66px; }
+    .box::before { inset-inline: -10px; }
+    .box::after { inset: auto -10px -66px; height: 66px; }
+    .blank.blank { padding: 22px 20px 24px; }
+  }
+  /* On a phone the stub is the top of the ticket, torn off along a line of its own. */
+  @media (max-width: 560px) {
+    .columns tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .columns.columns td { padding-inline: 4px; }
+    .columns.columns td::before { margin-right: 6px; }
+    .ticket.ticket { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+    .ticket::before { background: linear-gradient(90deg, rgb(23 16 11 / .7) 50%, transparent 50%) 0 62px / 12px 2px repeat-x, linear-gradient(var(--stub) 63px, transparent 63px), linear-gradient(rgb(255 252 240 / .34), rgb(255 252 240 / .34)), var(--card) url('/look/manila.webp') 0 0 / 512px; mask: linear-gradient(#000, #000), radial-gradient(circle at 0 63px, #000 0 9px, transparent 10px), radial-gradient(circle at 100% 63px, #000 0 9px, transparent 10px), radial-gradient(circle at calc(100% - 24px) 90px, #000 0 var(--hole, -2px), transparent calc(var(--hole, -2px) + 1px)); mask-composite: exclude; }
+    .stub.stub, .grant.grant, .funder.funder, .marks, .owed.owed, .presses { grid-column: 1; grid-row: auto; }
+    .stub.stub { order: -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; align-self: stretch; height: 63px; padding: 0 16px; font-size: 17px; text-align: left; white-space: pre-wrap; }
+    .stub > b { margin: 0 0 0 auto; font-size: 26px; }
+    .grant.grant { padding: 16px 48px 0 18px; }
+    .funder.funder, .marks, .owed.owed { padding-inline: 18px; }
+    .presses { padding: 16px 18px 20px; }
+  }
+}
+@media screen and (forced-colors: active) { .book.book, .box, .ticket.ticket, .blank.blank, .slip.slip { border: 2px solid; } .stub.stub { border-right: 2px dashed; } }
+/* On paper the book's page is a plain ruled table, and nothing else of the room is there. */
+@media print { .room { display: block; } .words { overflow-wrap: break-word; } .top h1 { font-size: 26px; } .scope { font-weight: 700; } .label { margin-top: 18px; font-weight: 700; } .columns { width: 100%; margin-top: 12px; border-collapse: collapse; } .columns :is(th, td) { padding: 5px 7px; border: 1px solid #000; text-align: left; vertical-align: top; } .columns tr { break-inside: avoid; } }

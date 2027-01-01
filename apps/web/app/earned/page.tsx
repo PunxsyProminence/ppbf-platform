@@ -4,7 +4,10 @@ import { useEffect, useState } from 'react';
 
 import { ADULT_EARNED_PAGE_NAME, ADULT_EARNED_PAGE_SLUG, AdultEarnedCard, type AdultEarnedPayload } from '@/components/EarnedItemsCard';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
+
+import s from './Billfold.module.css';
 
 /*
  * An adult's own earned page (lane FLOORCARD, FC-3b; plan
@@ -65,6 +68,8 @@ async function readOwnCard(signal?: AbortSignal): Promise<AdultEarnedPayload> {
 }
 
 export default function AdultEarnedPage() {
+  // The new look (Billfold.module.css) is the same page in other clothes: an open leather billfold.
+  const newLook = useRoomLook('myCard') === 'new';
   const [earned, setEarned] = useState<AdultEarnedPayload | null>(null);
   const [state, setState] = useState<LoadState>('loading');
 
@@ -100,16 +105,16 @@ export default function AdultEarnedPage() {
       allowedRoles={ADULT_CARD_PAGE_ROLES}
       showShellHeader={false}
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
-          <h1 className="t-command text-[length:var(--t-xl)]">What You Have Earned</h1>
+      <div className={newLook ? s.billfold : 'space-y-[var(--s5)]'}>
+        <header className={newLook ? s.window : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'} data-paper={newLook || undefined}>
+          <h1 className={newLook ? undefined : 't-command text-[length:var(--t-xl)]'}>What You Have Earned</h1>
           <p className="mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
             {/* PROPOSED wording. */}
             What you have earned here yourself, and what earned it.
           </p>
         </header>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+        <section className={newLook ? s.pockets : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'} data-paper={(newLook && state !== 'loading') || undefined}>
           {/* Only the status lines are announced, not the whole card when it lands. PROPOSED wording. */}
           <div aria-live="polite">
             {state === 'loading' && (

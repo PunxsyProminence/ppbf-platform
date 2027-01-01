@@ -1,0 +1,92 @@
+/* THE ATTEMPT LOG: a tally pad, bound at the top with wire, a pencil pushed through the coil. The top page is the one being
+   filled in; beside it are the pages already written, a pencil stroke in the margin for every attempt and every fifth one
+   struck across, so they are read in fives. A stroke says there was an attempt, never how it went: that is the word on its
+   tag. A FLOOR ROOM. Drawn here; no photograph, no logo. Buttons, fields, tags and notices are the house look's. */
+
+.room { --t-xs: 19.2px; --t-sm: 20px; --page: #dbe5cc url('/look/ledger.webp') 0 0 / 512px; --bar: linear-gradient(90deg, transparent 5px, #a3211a 5px 7px, transparent 7px 10px, #a3211a 10px 12px, transparent 12px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px 30px; max-width: 1320px; margin: 0 auto; align-items: start; }
+.room > * { min-width: 0; }
+.room :is(a, button, input, select, [tabindex], [role='alert']) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+
+/* The name. */
+.top > p { max-width: 74ch; margin-top: 12px; line-height: 1.45; }
+.top > h1 { margin: 6px 0 0; font-size: clamp(46px, 8vw, 92px) !important; line-height: .98 !important; }
+
+/* The pad. */
+.pad { position: relative; padding: 58px 20px 24px; background: var(--page); border: 3px solid #17100b; border-width: 0 0 3px; box-shadow: 0 3px 0 #eef2e2, 0 6px 0 #9fb08d, 0 9px 0 #eef2e2, 0 12px 0 #9fb08d, 0 30px 30px rgb(0 0 0 / .7); }
+.pad::before {
+  content: ''; position: absolute; top: -20px; left: 0; right: 0; height: 58px; pointer-events: none;
+  background: repeating-linear-gradient(90deg, transparent 0 11px, #17100b 11px 12px, #f1efe6 13px 14px, #8d8b80 16px 17px, #17100b 18px 19px, transparent 19px 30px) 0 0 / 100% 46px no-repeat, radial-gradient(ellipse at 50% 50%, #17100b 0 8px, transparent 9px) 0 34px / 30px 20px repeat-x;
+}
+.pad::after { content: ''; position: absolute; top: -15px; right: 26px; width: min(62%, 300px); height: 26px; background: url('./pencil.svg') 100% 0 / contain no-repeat; pointer-events: none; filter: drop-shadow(0 5px 3px rgb(0 0 0 / .5)); }
+.form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 16px; }
+.form > * { grid-column: 1 / -1; min-width: 0; margin: 0; }
+.form > .number { grid-column: auto; align-self: end; }
+.pad.pad label { display: block; margin-bottom: 10px; font-size: 20px; line-height: 1.2; }
+.pad.pad :is(input, select) { width: 100%; min-height: 62px; font-size: 22px; font-weight: 700; }
+/* The two numbers, as big as the hand writes them. */
+.pad.pad .number > input { min-height: 84px; font-size: 42px; font-weight: 800; font-variant-numeric: tabular-nums; text-align: center; }
+.form p { font-size: 20px; line-height: 1.4; }
+.partly { display: grid; gap: 16px; margin-top: 20px; }
+.partly > div { gap: 16px; }
+.partly > button { justify-self: start; min-width: 200px; }
+.record { display: grid; gap: 18px; margin-top: 22px; }
+.pad.pad .record > button { width: 100%; min-height: 84px; font-size: 34px !important; }
+
+/* The pages already written, torn off the coil. */
+.pages { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; }
+.pages.pages > * { margin-block: 0; }
+.tally, .blank { margin: 0; padding: 26px 0 10px; list-style: none; background: radial-gradient(ellipse at 50% 0, #17100b 0 8px, transparent 9px) 0 0 / 30px 10px repeat-x, var(--bar) 46px 0 / 20px 100% no-repeat, var(--page); box-shadow: 0 3px 0 #9fb08d, 0 14px 24px rgb(0 0 0 / .6); }
+.blank { padding: 40px 22px 30px 84px; font-size: 22px; }
+/* The attempts could not be read: the notice says so, and no empty page stands beside it. */
+.tally:empty { display: none; }
+.line { display: grid; gap: 12px; padding: 18px 16px 18px 80px; border-bottom: 2px solid #6f8f7c; background: url('./stroke.svg') 7px 16px / 34px 52px no-repeat; }
+.line:nth-child(5n) { border-bottom: 5px solid #17100b; background-image: url('./strike.svg'); }
+.line:last-child { border-bottom: 0; }
+.line.line > * { margin-block: 0; }
+.facts { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.facts > :nth-child(n + 3) { flex: 1 0 100%; }
+.facts.facts > :nth-child(2) { font-size: 30px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.verdicts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); gap: 12px; }
+.line :is(label, input) { display: block; width: 100%; font-size: 20px; }
+.line input { margin-top: 10px; }
+.line input { min-height: 60px; }
+/* A correction or a dispute being written, on the line it is about. */
+.line > div:has(input) { display: grid; gap: 14px; }
+.line > div:has(input) > * { margin-block: 0; }
+.line > div:has(input) > div:last-child { gap: 14px; margin-top: 4px; }
+/* What could not be read or kept, said where it was asked for, also on the bare wall. */
+.form [role='alert'], .line > [role='alert'], .older > [role='alert'] { --ink: #17120e; margin-bottom: 10px; padding: 12px 16px; border: 3px solid #17100b; border-left: 12px solid #6b2a04; background: #fbf6e8; color: #17120e; font-size: 20px; line-height: 1.4; text-shadow: none; }
+.older > button { width: 100%; min-height: 64px; }
+
+@media (min-width: 700px) {
+  .pad { padding-inline: 30px; }
+  .form > .half { grid-column: auto; align-self: end; }
+  .partly > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1100px) {
+  .room { grid-template-columns: minmax(0, 6fr) minmax(0, 7fr); }
+  .room > :not(.pad, .pages) { grid-column: 1 / -1; }
+  .top { display: grid; grid-template-columns: minmax(0, 1fr) 400px; column-gap: 40px; }
+  .top > * { grid-column: 1; }
+  .top::after { grid-area: 1 / 2 / span 3; align-self: center; width: 100%; margin: 0; }
+  /* Nobody picked yet: the next page of the pad, ruled and clean. */
+  .clean { min-height: 560px; background: radial-gradient(ellipse at 50% 0, #17100b 0 8px, transparent 9px) 0 0 / 30px 10px repeat-x, var(--bar) 46px 0 / 20px 100% no-repeat, repeating-linear-gradient(transparent 0 62px, #6f8f7c 62px 64px) 0 26px, var(--page); box-shadow: 0 3px 0 #9fb08d, 0 14px 24px rgb(0 0 0 / .6); }
+}
+@media (max-width: 480px) {
+  .pad { margin-inline: -8px; padding-inline: 14px; }
+  .pages { margin-inline: -8px; }
+  .tally, .blank { background-position: 0 0, 32px 0, 0 0; }
+  .line { padding: 16px 12px 16px 58px; background-position: 1px 16px; background-size: 30px 46px; }
+  .blank { padding: 36px 14px 26px 62px; }
+}
+
+@media print {
+  .room, .pages { display: block; }
+  .pad, .tally, .blank, .clean, .line { padding: 0; background: none; border: 0; box-shadow: none; }
+  .pad::before, .pad::after, .top::after { content: none; }
+  .room.room.room.room :is(h1, h2, p, a, li, span, label, input, select, th, td) { color: #000000; }
+  .top > h1 { font-size: 32px !important; }
+  .pad.pad :is(input, select) { min-height: 55px; border: 1px solid #000; }
+  .line { padding: 10px 0; border-bottom: 1px solid #000; break-inside: avoid; }
+}
+@media (forced-colors: active) { .pad, .tally, .blank { border: 2px solid; } }

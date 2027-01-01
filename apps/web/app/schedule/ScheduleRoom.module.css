@@ -1,0 +1,68 @@
+/* THE SCHEDULE: a tear-off wall calendar on the house look's cork, with the working slips pinned beside it. Drawn here;
+   no photograph, no logo. Buttons, fields, tags and notices are the house look's. */
+
+.board { display: flow-root; max-width: 1480px; margin: 0 auto; --slips: 460px; }
+.board > * + * { margin-top: 24px; }
+.top { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: end; justify-content: space-between; }
+.top > p { flex: 1 1 100%; order: 1; max-width: none; padding-right: max(0px, calc(100% - 760px)); }
+
+.wall > h2 { font-size: 34px; }
+.wall > .days + * { margin-top: 38px; }
+.wall.wall > h3 { font-size: 24px; }
+/* What is reached by keyboard stops clear of the app's bar, and of the one at a phone's foot (a date field, whose
+   parts the browser scrolls to by itself, may not). */
+.board :is(a, button, input, select, textarea, h2, h3) { scroll-margin-block: 280px 90px; }
+
+/* One page a day: the red binding with its two rings, and the edges of the pages still to come under it. */
+.days { display: grid; gap: 30px; margin-top: 16px; }
+.day { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 0 20px; align-items: start; padding: 42px 22px 14px 14px; background: radial-gradient(circle at 22% 13px, #17100b 0 6px, #d9d6cc 7px 9px, transparent 10px), radial-gradient(circle at 78% 13px, #17100b 0 6px, #d9d6cc 7px 9px, transparent 10px), linear-gradient(#8f1c16 0 26px, #5d100c 26px 29px, transparent 29px), #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 3px 0 #dcd4bd, 0 6px 0 #cbc2a8, 0 9px 0 #b9b095, 0 18px 16px rgb(0 0 0 / .55); color: #17120e; text-shadow: none; }
+.date.date { display: grid; justify-items: center; margin: 0; padding-top: 6px; font: 400 24px/1.1 var(--head); letter-spacing: .02em; text-align: center; text-transform: uppercase; }
+.date > b { font: 400 104px/1.02 var(--head); color: #8f1610; }
+.classes { list-style: none; margin: 0; padding: 0; min-width: 0; }
+.day > .classes:only-child { grid-column: 1 / -1; }
+.classes > li + li { border-top: 3px solid #17100b; }
+
+.row { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: center; justify-content: space-between; padding: 12px 0 16px; }
+.row > div:first-child { flex: 1 1 300px; min-width: 0; display: grid; gap: 4px; }
+.row > div + div { flex: 0 1 auto; gap: 12px 10px; }
+.row.row p { margin: 0; max-width: none; font-size: var(--t-md); line-height: 1.35; overflow-wrap: anywhere; }
+.row.row .name { font-size: 28px; line-height: 1.12; }
+.row form fieldset > div { gap: 12px 10px; }
+.tags { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+/* A re-read is out: the tags may be old, so they are not shown, and the rows under them do not jump. */
+.out { visibility: hidden; }
+.tags > span { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+
+/* What is over, or was called off: a torn-off page, with the red gone out of it. */
+.past > .day { padding-top: 30px; background: linear-gradient(#4a4034 0 16px, transparent 16px), #e4dbc4 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 8px 12px rgb(0 0 0 / .5); }
+.past .date > b { font-size: 60px; color: #3b3126; }
+.past .row.row .name { font-size: 24px; }
+
+/* The slips: a ruled pad each, held by a strip of tape. */
+.slips { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 34px 24px; align-items: start; padding-top: 14px; }
+.slip { position: relative; min-width: 0; padding: 34px 22px 24px; background: linear-gradient(rgb(255 253 244 / .5), rgb(255 253 244 / .5)), url('/look/manila.webp') 0 0 / 512px, #dec48e; box-shadow: 0 2px 3px rgb(0 0 0 / .5), 0 12px 18px rgb(0 0 0 / .5); color: #17120e; text-shadow: none; overflow-wrap: anywhere; }
+.slip::before { content: ''; position: absolute; top: -16px; left: calc(50% - 75px); width: 150px; height: 36px; background: url('/look/tape.webp') center / 100% 100% no-repeat; }
+.slip > * + * { margin-top: 16px; }
+.slip.slip h3 { font-size: 28px; }
+.slip.slip div > p { line-height: 1.35; }
+.slip.slip div > div > p:first-child { font-size: 21px; }
+.slip button { margin-right: 10px; margin-bottom: 8px; }
+.slip div > button { margin-top: 10px; }
+.slip div > :is(div, input) { min-width: 0; }
+.slips > .slip:nth-child(even)::before { left: 26px; }
+
+@media (min-width: 1200px) {
+  /* The calendar floats so that each slip starts under the one before it, however long the calendar is. */
+  .wall { float: left; width: calc(100% - var(--slips) - 32px); margin-bottom: 34px; }
+  .slips { grid-template-columns: minmax(0, 1fr); margin-left: calc(100% - var(--slips)); }
+  .board > .slip { clear: both; }
+}
+@media (max-width: 620px) {
+  .day { grid-template-columns: minmax(0, 1fr); padding: 38px 16px 12px; }
+  .date.date { grid-template-columns: auto auto 1fr; gap: 0 14px; align-items: center; justify-items: start; padding: 0 0 6px; border-bottom: 3px solid #17100b; text-align: left; }
+  .date > b { font-size: 72px; }
+  .past > .day { padding-top: 26px; }
+  .slip { padding-inline: 16px; }
+}
+/* Colours the reader's own: every page and slip keeps an edge. */
+@media (forced-colors: active) { .day, .slip { border: 2px solid; } }

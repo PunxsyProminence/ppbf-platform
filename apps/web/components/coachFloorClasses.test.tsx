@@ -13,6 +13,9 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { BOARD_WORDS, buildClassBoard, nextBoardMoment, type BoardClassInput } from '@/src/lib/coachBoardClasses';
 import { boardSaying } from './class-board/saying';
 import CoachWorkspace from './CoachWorkspace';
+import { openDrawersAsTheyAreDrawn, wearTheOldLook } from '@/src/testing/openDrawers';
+
+openDrawersAsTheyAreDrawn();
 
 // The midnight cases run hours of fake time through the whole workspace, near Jest's 5 s default.
 jest.setTimeout(20000);
@@ -301,6 +304,7 @@ describe('the board in the coach workspace', () => {
   });
 
   it('a live session tied to a class that ended before gym midnight keeps its title and seats after the midnight re-read', async () => {
+    wearTheOldLook();
     // 23:50 at the gym on 14 Dec; the class ran 22:00-23:30 and its session is still live.
     jest.setSystemTime(Date.parse('2026-12-15T04:50:00Z'));
     const late = {
@@ -390,6 +394,7 @@ describe('the board in the coach workspace', () => {
   });
 
   it('a failed account read is named in the strip, and its Try again reads the account again (CHALKBOARD-1 PR b)', async () => {
+    wearTheOldLook();
     accountFails = true;
     schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00')] })];
     await mount();

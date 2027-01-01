@@ -1,4 +1,4 @@
-import { decideLessonLabel, watchLessonLabel, type LessonForLabel, type LessonLabelDecision, type LessonTakeBack } from './lessonLabelStep';
+import { decideLessonLabel, takeBacksAsDated, takeBacksTogether, watchLessonAlone, watchLessonLabel, type LessonForLabel, type LessonLabelDecision, type LessonTakeBack } from './lessonLabelStep';
 import { APPROVED_LESSON_POLICY_V2 } from './lessonPolicyApprovedV2';
 import { convertLessonBar } from './lessonPolicyConverter';
 import { assessRulingC } from './patterns/inference/singleCase';
@@ -412,9 +412,9 @@ describe('watching a label', () => {
   const countAll = (readings: readonly BehaviourObservation[]) => (
     new Map(['one', 'two'].map((executionId) => [executionId, new Set(readings.map((reading) => reading.observationId))])));
 
-  function watchAny(readings: readonly BehaviourObservation[], over: Partial<Parameters<typeof watchLessonLabel>[0]> = {}) {
+  function watchAny(readings: readonly BehaviourObservation[], over: Partial<Parameters<typeof watchLessonLabel>[0]> = {}, step = watchLessonLabel) {
     const given = over.readings ?? [...pre, ...post, ...readings];
-    return watchLessonLabel({
+    return step({
       ...SCOPE, improvementDirection: 'decrease', policies, executionId: 'one', lessons: [ONE], asOf: at(60, 2),
       readings: given, counting: countAll(given), savedTakeBacks: new Map(), visitDays: [], ...over,
     });
@@ -787,7 +787,7 @@ describe('watching a label', () => {
         // The window moves past all of coach a's, and by then only coach b counts.
         const moved = { lessons: [looked(mine, before[20].observedAt)], readings, counting: countingBut(mine) };
         expect(watch([], moved).standing).toBe('taken_back');
-        expect(watchAny([], { ...moved, savedTakeBacks: new Map([['one', first.saved]]) })).toEqual({ state: 'refused', reasons: ['NO_BASELINE_SESSION_COUNTS'] });
+        expect(watchAny([], { ...moved, savedTakeBacks: new Map([['one', first.saved]]) })).toEqual({ state: 'refused', reasons: ['NO_BASELINE_SESSION_COUNTS'], about: ['one'] });
       });
 
       test('a correction that moves the window is followed both ways, whoever counts by then', () => {
@@ -853,7 +853,7 @@ describe('watching a label', () => {
         };
         const lessons = looked(edge.slice(2));
         const readings = [...edge, ...before, ...after];
-        const refused = { state: 'refused', reasons: ['LOOK_OUT_OF_DATE'] };
+        const refused = { state: 'refused', reasons: ['LOOK_OUT_OF_DATE'], about: ['one'] };
         expect(watchAny([], { lessons, readings })).toEqual(refused);
         // Whether or not the part outside counts.
         expect(watchAny([], { lessons, readings, counting: countAll(readings.slice(2)) })).toEqual(refused);
@@ -866,6 +866,31 @@ describe('watching a label', () => {
         expect(watch([], { lessons, readings: [mistaken, corrected, ...readings.slice(3)] }).standing).toBe('standing');
       });
 
+      test('a look that compared part of a session under way at the lesson\'s start is out of date, on either side of it', () => {
+        const readings = [readingsOf('one').pre, readingsOf('one').post].flat();
+        const refused = { state: 'refused', reasons: ['LOOK_OUT_OF_DATE'], about: ['one'] };
+        // One more reading of a compared session, on the other side of the start at day 40, that the look was not given.
+        const last = readings.find((each) => each.sessionId === 'one-pre-4')!;
+        const first = readings.find((each) => each.sessionId === 'one-post-0')!;
+        for (const [of, day] of [[last, 40], [first, 39]] as const) {
+          const missed = { ...of, observationId: 'missed', observedAt: at(day) };
+          for (const counting of [countAll([...readings, missed]), countAll(readings)]) {
+            expect(watchAny([], { lessons: [lesson('one')], readings: [...readings, missed], counting })).toEqual(refused);
+          }
+        }
+        expect(watch([], { lessons: [lesson('one')], readings }).standing).toBe('standing');
+      });
+
+      test('a session across the start that no look compared refuses nothing, nor does a reading its own coach has since replaced', () => {
+        const readings = [readingsOf('one').pre, readingsOf('one').post].flat();
+        const across = [39, 40].map((day) => ({ ...readings[0], observationId: `across-${day}`, sessionId: 'across', opportunityKey: `across-${day}`, observedAt: at(day) }));
+        expect(watch([], { lessons: [lesson('one')], readings: [...readings, ...across] }).standing).toBe('standing');
+        // A compared reading first dated after the start, and corrected.
+        const mistaken = { ...readings[0], observationId: 'mistaken', observedAt: at(40) };
+        const corrected = { ...readings[0], supersedesObservationId: 'mistaken' };
+        expect(watch([], { lessons: [lesson('one')], readings: [mistaken, corrected, ...readings.slice(1)] }).standing).toBe('standing');
+      });
+
       test('nor does a label of two lessons stand when either look did', () => {
         const [one, two] = [lesson('one'), lesson('two', { start: 80 })];
         const readings = [readingsOf('one'), readingsOf('two', { start: 80 })].flatMap((made) => [...made.pre, ...made.post]);
@@ -873,7 +898,7 @@ describe('watching a label', () => {
         expect(watch([], { ...over, readings }).decision.label).toBe('likely_worked');
         for (const [id, day] of [['one', 29], ['two', 69]] as const) {
           const outside = { ...readings.find((each) => each.sessionId === `${id}-pre-0`)!, observationId: 'outside', observedAt: at(day) };
-          expect(watchAny([], { ...over, readings: [outside, ...readings] })).toEqual({ state: 'refused', reasons: ['LOOK_OUT_OF_DATE'] });
+          expect(watchAny([], { ...over, readings: [outside, ...readings] })).toEqual({ state: 'refused', reasons: ['LOOK_OUT_OF_DATE'], about: [id] });
         }
       });
 
@@ -1030,6 +1055,49 @@ describe('watching a label', () => {
         expect(weeks(watch([], { ...over, readings: second, savedTakeBacks }))).toEqual([4, 12]);
         const clear = some(twelve, [0, 1, 1, 0]).filter((reading) => reading.polarity === 'occurrence').map((reading) => revise(reading, 'counterexample'));
         expect(weeks(watch([], { ...over, readings: [...second, ...clear], savedTakeBacks }))).toEqual([4]);
+      });
+
+      describe('takeBacksTogether: one list from several, for the caller to store', () => {
+        const named = (counted: boolean, ...ids: string[]) => ids.map((observationId) => ({ observationId, sessionId: 's', counted }));
+        const one = (over: Partial<LessonTakeBack>): LessonTakeBack => ({ rule: 'FAULTS_IN_A_ROW', week: null, at: at(54), sessionId: 's', restedOn: named(true, 'a'), ...over });
+
+        test('each once, by its rule, its week and its session, with every reading any of them named', () => {
+          const [week4, week12] = [4, 12].map((week) => one({ rule: 'EFFECT_RULE_FAILS', week }));
+          const lists = [[one({ restedOn: named(true, 'c', 'a') })], [week12, one({ at: at(60), restedOn: named(true, 'b') }), week4], [one({ sessionId: 't' })]];
+          const together = takeBacksTogether([], lists, []);
+          // The time is the first one's. Those of one time go by week and session.
+          expect(together).toEqual([one({ restedOn: named(true, 'a', 'b', 'c') }), one({ sessionId: 't' }), week4, week12]);
+          expect(takeBacksTogether(together, [], [])).toEqual(together);
+          expect(takeBacksTogether([...together].reverse(), [...lists].reverse(), lists)).toEqual(together);
+          expect(takeBacksTogether([], [], [])).toEqual([]);
+        });
+
+        test('a reading keeps the verdict it was first given: the stored one, then the first list\'s', () => {
+          const stored = [one({ at: at(56), sessionId: 'later', restedOn: named(false, 'a') }), one({ restedOn: named(true, 'a') })];
+          const found = [[one({ restedOn: named(false, 'a', 'b') })], [one({ restedOn: named(true, 'b', 'c') })]];
+          expect(takeBacksTogether(stored, found, [])).toEqual([
+            one({ restedOn: [...named(true, 'a'), ...named(false, 'b'), ...named(true, 'c')] }), one({ at: at(56), sessionId: 'later', restedOn: named(true, 'a') }),
+          ]);
+        });
+
+        test('what moved dates alone show is marked until the record as dated shows it, and its verdict gives way', () => {
+          const moved = [one({ restedOn: named(false, 'a', 'b') }), one({ at: at(58), sessionId: 'moved', restedOn: named(false, 'b') })];
+          const mark = <T extends object>(each: T) => ({ ...each, datesMoved: true as const });
+          const first = takeBacksTogether([], [[one({})]], [moved]);
+          expect(first).toEqual([one({ restedOn: [...named(true, 'a'), ...named(false, 'b').map(mark)] }), mark(one({ at: at(58), sessionId: 'moved', restedOn: named(false, 'b').map(mark) }))]);
+          expect(takeBacksTogether(first, [], [moved])).toEqual(first);
+          // All that the judging of the record as dated is told.
+          expect(takeBacksAsDated(first)).toEqual([one({})]);
+          const found = [[one({}), one({ at: at(58), sessionId: 'moved', restedOn: named(true, 'b') })]];
+          expect(takeBacksTogether(first, found, [moved])).toEqual([one({ restedOn: named(true, 'a', 'b') }), found[0][1]]);
+        });
+
+        test('a stored value nobody can read is handed back as it is', () => {
+          for (const broken of [undefined, null, 'x', [null], [one({ at: 'never' })], [one({ restedOn: [] })], [{ ...one({}), datesMoved: 'yes' }], [one({ restedOn: [{ ...named(true, 'a')[0], datesMoved: false }] as never })]] as never[]) {
+            expect(takeBacksTogether(broken, [[one({})]], [[one({})]])).toBe(broken);
+            expect(takeBacksAsDated(broken)).toBe(broken);
+          }
+        });
       });
 
       describe('only a change to the record moves it, a change in who counts never does', () => {
@@ -1240,7 +1308,7 @@ describe('watching a label', () => {
         const savedTakeBacks = new Map([['one', [{ ...saved, ...broken } as unknown as LessonTakeBack]]]);
         // With no label too: what comes back to be stored is never unreadable.
         for (const lessons of [[ONE], [failed]]) {
-          expect(watchAny(later(54, 4), { lessons, savedTakeBacks })).toEqual({ state: 'refused', reasons: ['SAVED_TAKE_BACK_UNREADABLE'] });
+          expect(watchAny(later(54, 4), { lessons, savedTakeBacks })).toEqual({ state: 'refused', reasons: ['SAVED_TAKE_BACK_UNREADABLE'], about: ['one'] });
         }
       }
     });
@@ -1250,7 +1318,7 @@ describe('watching a label', () => {
       for (const broken of [null, undefined, {}, 'text', [null], [undefined], Array(1), [saved, null]]) {
         const savedTakeBacks = new Map([['one', broken as unknown as readonly LessonTakeBack[]]]);
         for (const lessons of [[ONE], [lesson('one', { after: [4, 4, 4, 4, 4] })]]) {
-          expect(watchAny(later(54, 4), { lessons, savedTakeBacks })).toEqual({ state: 'refused', reasons: ['SAVED_TAKE_BACK_UNREADABLE'] });
+          expect(watchAny(later(54, 4), { lessons, savedTakeBacks })).toEqual({ state: 'refused', reasons: ['SAVED_TAKE_BACK_UNREADABLE'], about: ['one'] });
         }
       }
     });
@@ -1261,13 +1329,103 @@ describe('watching a label', () => {
       const readings = [one, two].flatMap((_each, index) => { const made = readingsOf(index ? 'two' : 'one', index ? { start: 80 } : {}); return [...made.pre, ...made.post]; });
       const over = { executionId: 'two', lessons: [one, two], readings, asOf: at(93) };
       expect(watch([], over).decision.label).toBe('likely_worked');
-      expect(watchAny([], { ...over, savedTakeBacks: new Map([['one', [{ ...saved, at: 'not a time' }]]]) })).toEqual({ state: 'refused', reasons: ['SAVED_TAKE_BACK_UNREADABLE'] });
+      expect(watchAny([], { ...over, savedTakeBacks: new Map([['one', [{ ...saved, at: 'not a time' }]]]) })).toEqual({ state: 'refused', reasons: ['SAVED_TAKE_BACK_UNREADABLE'], about: ['one'] });
       // Nor is it read with no baseline left: all of the earlier lesson's was named as not counting.
       const restedOn = readingsOf('one').pre.map(({ observationId, sessionId }) => ({ observationId, sessionId, counted: false }));
-      expect(watchAny([], { ...over, savedTakeBacks: new Map([['one', [{ ...saved, restedOn }]]]) })).toEqual({ state: 'refused', reasons: ['NO_BASELINE_SESSION_COUNTS'] });
+      expect(watchAny([], { ...over, savedTakeBacks: new Map([['one', [{ ...saved, restedOn }]]]) })).toEqual({ state: 'refused', reasons: ['NO_BASELINE_SESSION_COUNTS'], about: ['one'] });
     });
 
-    test('chances at one moment go by reading id, however the moment is written', () => {
+    describe('an earlier lesson of the same kind holds the label back by what it has against it, whether or not it counts (8243876119)', () => {
+      const [one, two] = [lesson('one'), lesson('two', { start: 80 })];
+      const blocked = (of: LessonForLabel) => withLook(of, { evaluation: { ...of.look!.evaluation, eligible: false, blockers: ['POST_INTERVENTION_REGRESSION'] } });
+      const readings = [readingsOf('one'), readingsOf('two', { start: 80 })].flatMap((made) => [...made.pre, ...made.post]);
+      const over = { executionId: 'two', lessons: [blocked(one), two], readings, asOf: at(93) };
+      const without = (...ids: string[]) => new Set(readings.map((reading) => reading.observationId).filter((id) => !ids.includes(id)));
+      const restedOn = readingsOf('one').pre.map(({ observationId, sessionId }) => ({ observationId, sessionId, counted: false }));
+      const [saved] = watch(later(54, 4)).takenBack;
+      const troubles: [string, Partial<Parameters<typeof watchLessonLabel>[0]>][] = [
+        ['SAVED_TAKE_BACK_UNREADABLE', { savedTakeBacks: new Map([['one', [{ ...saved, at: 'not a time' }]]]) }],
+        ['LOOK_READINGS_NOT_COUNTED', { counting: countAll(readings).set('one', without('one-pre-0-0')) }],
+        ['NO_BASELINE_SESSION_COUNTS', { savedTakeBacks: new Map([['one', [{ ...saved, restedOn }]]]) }],
+      ];
+
+      test('with nothing against it, it holds nothing back', () => {
+        expect(watch([], over)).toMatchObject({ standing: 'standing', decision: { label: 'improved_after', behind: [{ executionId: 'two' }] } });
+      });
+
+      test.each(troubles)('%s, and the answer names the lesson', (reason, trouble) => {
+        expect(watchAny([], { ...over, ...trouble })).toEqual({ state: 'refused', reasons: [reason], about: ['one'] });
+        // Not when it was never given, is another lesson or not known to be the same, or had no look.
+        for (const other of [{ adherence: 'not_delivered' as const }, { protocolId: 'protocol-2' }, { protocolId: null }, { look: null }]) {
+          expect(watch([], { ...over, ...trouble, lessons: [{ ...blocked(one), ...other }, two] })).toMatchObject({ decision: { label: 'improved_after' } });
+        }
+        // Without a label of its own the lesson has nothing to hold back, and says why it has none.
+        expect(watch([], { ...over, ...trouble, lessons: [blocked(one), blocked(two)] }).standing).toBe('no_label');
+      });
+
+      test('a later lesson holds nothing back, and when both have the trouble both are named', () => {
+        const counting = countAll(readings).set('two', without('two-pre-0-0'));
+        expect(watch([], { ...over, executionId: 'one', lessons: [one, blocked(two)], counting }).decision.label).toBe('improved_after');
+        expect(watchAny([], { ...over, counting })).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['two'] });
+        expect(watchAny([], { ...over, counting: counting.set('one', without('one-pre-0-0')) })).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['one', 'two'] });
+        const savedTakeBacks = new Map(['two', 'one'].map((id) => [id, [{ ...saved, at: 'not a time' }]]));
+        for (const lessons of [over.lessons, [...over.lessons].reverse()]) {
+          expect(watchAny([], { ...over, lessons, savedTakeBacks })).toEqual({ state: 'refused', reasons: ['SAVED_TAKE_BACK_UNREADABLE'], about: ['one', 'two'] });
+        }
+      });
+
+      test.each(troubles)('%s: a take-back found that night is handed over, and holds when the coach who saw it no longer counts', (_reason, trouble) => {
+        const relapse = readingsOf('two', { start: 80 }).post.slice(0, 4).map((reading, index) => ({
+          ...reading, observationId: `relapse-${index}`, opportunityKey: `relapse-${index}`, sessionId: 'relapse', polarity: 'occurrence' as const, observedAt: at(94, index),
+        }));
+        const all = [...readings, ...relapse];
+        const night = { ...over, readings: all, asOf: at(95) };
+        const counting = trouble.counting ?? countAll(all);
+        const troubled = { ...night, ...trouble, counting: new Map([...counting, ['two', new Set(all.map(({ observationId }) => observationId))]]) };
+        expect(watchAny([], troubled)).toMatchObject({ state: 'refused', about: ['one'] });
+        const alone = watchAny([], troubled, watchLessonAlone);
+        expect(alone).toMatchObject({ standing: 'taken_back', saved: [{ rule: 'FAULTS_IN_A_ROW', sessionId: 'relapse' }] });
+        // The next night the first lesson has nothing against it, and the relapse no longer counts.
+        const later = { ...night, asOf: at(96), counting: countAll(readings) };
+        expect(watch([], later).standing).toBe('standing');
+        expect(watch([], { ...later, savedTakeBacks: new Map([['two', alone.state === 'watched' ? alone.saved : []]]) }).standing).toBe('taken_back');
+      });
+
+      test('so is one found while a lesson behind the label is in doubt, but not while this one is', () => {
+        const relapse = readingsOf('two', { start: 80 }).post.slice(0, 4).map((reading, index) => ({
+          ...reading, observationId: `relapse-${index}`, opportunityKey: `relapse-${index}`, sessionId: 'relapse', polarity: 'occurrence' as const, observedAt: at(94, index),
+        }));
+        const all = [...readings, ...relapse];
+        const both = { ...over, lessons: [one, two], readings: all, asOf: at(95) };
+        const [found] = watch([], both).takenBack;
+        expect(watch([], both)).toMatchObject({ standing: 'taken_back', decision: { label: 'likely_worked', behind: [{ executionId: 'one' }, { executionId: 'two' }] } });
+        const lapsed = (id: string, reading: string) => countAll(all).set(id, new Set(all.map(({ observationId }) => observationId).filter((each) => each !== reading)));
+        const [other, itself] = [{ ...both, counting: lapsed('one', 'one-pre-0-0') }, { ...both, counting: lapsed('two', 'two-pre-0-0') }];
+        expect(watchAny([], other)).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['one'] });
+        expect(watchAny([], other, watchLessonAlone)).toMatchObject({ standing: 'taken_back', saved: [found] });
+        for (const step of [watchLessonLabel, watchLessonAlone]) expect(watchAny([], itself, step)).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['two'] });
+      });
+
+      test('a baseline that is all under way since the lesson is none, with or without a saved take-back', () => {
+        const stray = readingsOf('one').pre.map((reading, index) => ({ ...reading, observationId: `stray-${index}`, opportunityKey: `stray-${index}`, observedAt: at(60) }));
+        const all = [...readings, ...stray];
+        expect(watchAny([], { ...over, readings: all })).toMatchObject({ state: 'refused', reasons: ['NO_BASELINE_SESSION_COUNTS'], about: ['one'] });
+      });
+
+      test('one whose look had no baseline to compare has lost none', () => {
+        const { compared } = one.look!.evaluation;
+        const never = withLook(blocked(one), { evaluation: { ...blocked(one).look!.evaluation, compared: { before: [], after: compared!.after } } });
+        expect(watch([], { ...over, lessons: [never, two], savedTakeBacks: new Map([['one', [{ ...saved, restedOn }]]]) }).standing).toBe('standing');
+      });
+
+      test('a look that is out of date holds back only a label that rests on it: with right dates no look is', () => {
+        const outside = { ...readings[0], observationId: 'outside', observedAt: at(29) };
+        expect(watch([], { ...over, readings: [outside, ...readings] }).standing).toBe('standing');
+        expect(watchAny([], { ...over, lessons: [one, two], readings: [outside, ...readings] })).toEqual({ state: 'refused', reasons: ['LOOK_OUT_OF_DATE'], about: ['one'] });
+      });
+    });
+
+    test('chances at one moment are one step, however the moment is written: a clear chance among them ends the run (ALGO-TIER-TIES)', () => {
       // The clear chance is second by id. Written without fractions, its time sorts after the others as text.
       const whole = at(54).replace('.000Z', 'Z');
       const four = inOrder(54, [1, 0, 1, 1]);
@@ -1284,15 +1442,48 @@ describe('watching a label', () => {
       for (const time of [at(54), whole]) {
         expect(watch([...faults, twice('c', time, 'coach-a'), twice('z', at(54), 'coach-b')]).standing).toBe('standing');
       }
-      // One attempt a machine and a person both coded stands at the person's reading, after what came between.
+      // One attempt a machine and a person both coded stands at the person's reading: after the faults, the run is
+      // three; at their moment, whatever its id, the clear chance shares it and ends the run.
       const attempt = { ...four[1], opportunityKey: 'one-attempt' };
-      for (const person of [at(54, 0.1), at(54)]) {
-        const both = [{ ...attempt, observationId: 'c', interpretation: 'ai_proposed' as const, observedAt: at(54) }, { ...attempt, observationId: 'z', observedAt: person }];
-        expect(watch([...faults, ...both]).standing).toBe('taken_back');
+      for (const [person, standing] of [[at(54, 0.1), 'taken_back'], [at(54), 'standing']] as const) {
+        for (const id of ['a', 'z']) {
+          const both = [{ ...attempt, observationId: 'c', interpretation: 'ai_proposed' as const, observedAt: at(54) }, { ...attempt, observationId: id, observedAt: person }];
+          expect(watch([...faults, ...both]).standing).toBe(standing);
+        }
       }
-      // By rising id: a fault the day before and the first here make two, and the clear chance ends the run.
+      // A fault the day before and the faults here make two and more, but the clear chance here ends the run.
       const same = inOrder(55, [1, 0, 1, 1]).map((reading) => ({ ...reading, observedAt: at(55) }));
       expect(watch([...inOrder(54, [1]), ...same]).standing).toBe('standing');
+    });
+
+    test('faults alone at one moment all count, and a second coach confirming one, by any id, moves nothing (ALGO-TIER-TIES)', () => {
+      const together = inOrder(55, [1, 1]).map((reading, index) => ({ ...reading, observedAt: at(55), opportunityKey: `rep-${index}` }));
+      const run = [...inOrder(54, [1]), ...together];
+      expect(watch(run).takenBack).toMatchObject([{ rule: 'FAULTS_IN_A_ROW', at: at(55), sessionId: 'later-55' }]);
+      expect(watch(run.slice(0, 2)).standing).toBe('standing');
+      for (const id of ['0', 'later-55-0a', 'z']) {
+        const confirmed = { ...together[1], observationId: id, observerAccountId: 'coach-b' };
+        expect(watch([...run, confirmed]).takenBack).toMatchObject([{ rule: 'FAULTS_IN_A_ROW', at: at(55), sessionId: 'later-55' }]);
+      }
+      // A run reached at one moment tells every session at it. By id, only the session whose chance came third was told.
+      const elsewhere = { ...together[0], observationId: 'x-a', sessionId: 'a-55' };
+      expect(watch([...inOrder(54, [1]), elsewhere, together[1]]).takenBack).toMatchObject([{ sessionId: 'a-55' }, { sessionId: 'later-55' }]);
+      // With a clear chance at that moment, no confirming report makes it a run: by id the moment went fault,
+      // clear, fault, fault, and a report on the third with a lower id put two faults first.
+      const mixed = [...inOrder(54, [1]), ...inOrder(55, [1, 0, 1, 1]).map((reading, index) => ({ ...reading, observedAt: at(55), opportunityKey: `rep-${index}` }))];
+      expect(watch(mixed).standing).toBe('standing');
+      for (const id of ['0', 'later-55-0a', 'z']) {
+        expect(watch([...mixed, { ...mixed[3], observationId: id, observerAccountId: 'coach-b' }]).standing).toBe('standing');
+      }
+    });
+
+    test("an attempt a machine read days before a person stands at the person's time in the run", () => {
+      const person = { ...inOrder(55, [0])[0], opportunityKey: 'one-attempt' };
+      const machine = { ...person, observationId: 'machine', interpretation: 'ai_proposed' as const, observedAt: at(53) };
+      // In time: two faults, the clear chance, one fault. By the machine's time the clear chance would come first.
+      const record = [...inOrder(54, [1, 1]), machine, person, ...inOrder(56, [1])];
+      expect(watch(record).standing).toBe('standing');
+      expect(watch([...record, ...inOrder(57, [1, 1])]).takenBack).toMatchObject([{ sessionId: 'later-57' }]);
     });
 
     test('a reading made after asOf has not happened yet', () => {
@@ -1581,7 +1772,7 @@ describe('watching a label', () => {
     // What an earlier lesson's look compared must count too.
     expect(watchLessonLabel({
       ...SCOPE, improvementDirection: 'decrease', policies, visitDays: [], savedTakeBacks: new Map(), ...input, counting: countAll(input.readings).set('one', new Set([...first.pre.slice(1), ...first.post].map((reading) => reading.observationId))),
-    })).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'] });
+    })).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['one'] });
   });
 
   test('it refuses what the label refuses, another athlete\'s reading, and a time before the look or that cannot be read', () => {
@@ -1589,9 +1780,9 @@ describe('watching a label', () => {
       ...SCOPE, improvementDirection: 'decrease', policies, executionId: 'one', lessons: [ONE], asOf: at(60), readings: [...pre, ...post], counting: countAll([...pre, ...post]), savedTakeBacks: new Map(), visitDays: [], ...over,
     });
     expect(ask({ asOf: at(52, 1) }).state).toBe('watched');
-    expect(ask({ improvementDirection: 'increase' })).toEqual({ state: 'refused', reasons: ['BETTER_IS_NOT_LESS_OFTEN'] });
-    expect(ask({ readings: [{ ...pre[0], athleteId: 'athlete-2' }] })).toEqual({ state: 'refused', reasons: ['RECORD_OUT_OF_SCOPE'] });
-    for (const asOf of [at(51), 'not a time']) expect(ask({ asOf })).toEqual({ state: 'refused', reasons: ['TIME_NOT_AFTER_LOOK'] });
+    expect(ask({ improvementDirection: 'increase' })).toEqual({ state: 'refused', reasons: ['BETTER_IS_NOT_LESS_OFTEN'], about: [] });
+    expect(ask({ readings: [{ ...pre[0], athleteId: 'athlete-2' }] })).toEqual({ state: 'refused', reasons: ['RECORD_OUT_OF_SCOPE'], about: [] });
+    for (const asOf of [at(51), 'not a time']) expect(ask({ asOf })).toEqual({ state: 'refused', reasons: ['TIME_NOT_AFTER_LOOK'], about: ['one'] });
   });
 
   describe('call C: an earlier lesson behind the label is watched by the same rules', () => {
@@ -1673,7 +1864,7 @@ describe('watching a label', () => {
       ask(all, new Map([['one', new Set(ids.filter((id) => id !== pre[0].observationId))]])),
       ask(all, new Map([['one', new Set(ids.filter((id) => id !== post[0].observationId))]])),
       ask(all.slice(1), countAll(all)), ask([...all, revised], countAll([...all, revised])),
-    ]) expect(result).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'] });
+    ]) expect(result).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['one'] });
   });
 
   test('its answer names no coach and carries no note', () => {

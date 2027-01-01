@@ -1,0 +1,89 @@
+/* OMEGA, THE PLATFORM DESK: a telephone exchange. A DESK ROOM. The operator picks a gym and is through to that gym and
+   to no other: a walnut switchboard holds the picker and the gym's figures, and every sheet that acts on the gym has a
+   black plate along its head with a cord plugged in and that gym's name engraved on it. The plate stays in sight for as
+   long as any of its sheet is, so which gym a button is for can be read beside every press. Until a gym is picked the
+   plate is blank and the cord hangs loose. The two sheets that reach past the picked gym have a steel plate with every
+   line plugged in, and no name. Drawn here and in public/look; no photograph, no logo. Buttons, fields, tags and notices
+   are the house look's. */
+
+.room { --bar: 0px; }
+.room :is(a, button, input, select) { scroll-margin-block: min(calc(var(--bar) + 120px), 60vh) min(96px, 20vh); }
+.said { scroll-margin-block: min(calc(var(--bar) + 120px), 60vh) min(110px, 20vh); }
+
+@media screen {
+  .room { --t-xs: 17px; --t-sm: 18px; --cream: #fff4d9; display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; align-items: start; max-width: 1360px; margin: 0 auto; padding: 30px clamp(8px, 3vw, 40px) 64px; }
+  .room > *, .lines > * { min-width: 0; }
+  .top { display: grid; justify-items: start; gap: 10px; }
+  .top > p { max-width: 70ch; font-size: 19px; line-height: 1.45; }
+
+  /* The switchboard: a walnut case round a black panel, jacks along its foot. */
+  .board { padding: 24px 20px 74px; border: 16px solid; border-color: #6b4424 #4a2c16 #341d0d #5b3820; border-radius: 5px; background: radial-gradient(circle, #050403 0 5px, #c9a24f 6px 9px, #6b4d18 10px, transparent 11px) center bottom 14px / 38px 38px repeat-x, linear-gradient(rgb(255 255 255 / .08), transparent 30%), #17130f; box-shadow: 0 0 0 3px #17100b, inset 0 0 0 3px #0a0705, inset 0 10px 20px #000, 0 18px 24px rgb(0 0 0 / .65); text-shadow: none; }
+  .board label > span { color: var(--cream); font-size: 20px; }
+  .board select { width: 100%; min-width: 0; min-height: 56px; font-size: 19px; text-overflow: ellipsis; }
+  .reading.reading { margin: 20px 0 0; color: var(--cream); font: 400 19px/1.4 var(--typed); }
+
+  /* The drops: a little window for each figure. A word stands on a paper slip in its window, so it is never a number. */
+  .drops { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); gap: 12px; margin-top: 22px; }
+  .drops[data-gym]::before { content: attr(data-gym); grid-column: 1 / -1; padding: 0 2px 2px; color: #ffd98c; font: 400 25px/1.14 var(--head); letter-spacing: .02em; overflow-wrap: anywhere; }
+  .drop.drop { --ink: var(--cream); display: flex; flex-direction: column; justify-content: space-between; gap: 8px; min-width: 0; padding: 10px 12px 12px; border: 3px solid #b48d3f; background: linear-gradient(rgb(255 255 255 / .1), transparent 40%), #2a221a; box-shadow: inset 0 3px 8px #000; }
+  .drop.drop > p { margin: 0; }
+  .drop.drop > p:first-child { font: 700 16.5px/1.2 var(--font-body); letter-spacing: 0; }
+  .number.number { --ink: #17120e; padding: 5px 10px 3px; background: linear-gradient(transparent 48%, rgb(23 16 11 / .35) 49% 51%, transparent 52%), #f6f2e6; font: 400 30px/1.15 var(--head); overflow-wrap: anywhere; }
+  .word.word { --ink: #17120e; padding: 9px 10px 8px; border-inline: 3px dotted #8a7a58; background: #dec48e url('/look/manila.webp') 0 0 / 512px; font: 700 17px/1.2 var(--font-body); }
+
+  /* A sheet, under the plate of the line it acts on. */
+  .lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; }
+  .line { --in: clamp(16px, 3vw, 30px); padding: 0 var(--in) 30px; background: #f1ead7 url('/look/white.webp') 0 0 / 512px; background-blend-mode: multiply; box-shadow: inset 0 0 34px rgb(120 84 40 / .24), 0 14px 22px rgb(0 0 0 / .6); text-shadow: none; }
+  .line::before { content: ''; position: sticky; z-index: 5; top: var(--bar-now, var(--bar)); display: flex; align-items: center; min-height: 54px; margin: 0 calc(var(--in) * -1) 24px; padding: 9px 18px 8px 86px; border: 3px solid #17100b;
+    background: radial-gradient(circle at 36px 50%, #000 0 6px, #c9a24f 7px 11px, #6b4d18 12px 13px, transparent 14px), linear-gradient(rgb(255 255 255 / .14), transparent 45%), #1a1613;
+    box-shadow: 0 6px 9px rgb(0 0 0 / .45); color: var(--cream); font: 400 24px/1.14 var(--head); letter-spacing: .02em; overflow-wrap: anywhere; }
+  /* Through: the plug is in its jack, and the red cord runs off the plate. */
+  .line[data-gym]::before { content: attr(data-gym);
+    background: linear-gradient(90deg, #7a1a12, #d8452f 45%, #7a1a12) 32px 100% / 9px calc(50% - 8px) no-repeat, linear-gradient(90deg, #6b4d18, #f0d489 45%, #6b4d18) 28px 50% / 17px 22px no-repeat, radial-gradient(circle at 36px 50%, #000 0 6px, #c9a24f 7px 13px, #6b4d18 14px 15px, transparent 16px), linear-gradient(rgb(255 255 255 / .14), transparent 45%), #1a1613; }
+  /* Every line at once: steel, and no gym's name. */
+  .trunk::before { position: relative; top: 0; padding: 0; background: linear-gradient(90deg, transparent 14px, #7a1a12 14px, #d8452f 18px, #7a1a12 23px, transparent 23px) 0 100% / 38px calc(50% - 8px) repeat-x, linear-gradient(90deg, transparent 10px, #6b4d18 10px, #f0d489 18px, #6b4d18 27px, transparent 27px) 0 50% / 38px 22px repeat-x, linear-gradient(#c3c6b8, #868a7b 60%, #6a6f60); }
+  .line p, .line li, .stand.stand { font-size: 18px; line-height: 1.45; }
+  .stand { overflow-wrap: anywhere; }
+  .line p span { font-size: inherit; }
+  .line div:has(> button + button) { gap: 16px; }
+  .line label > span { font-size: 18px; }
+  .line :is(input, select) { width: 100%; min-width: 0; min-height: 52px; font-size: 19px; }
+  .line button { min-height: 52px; white-space: normal; overflow-wrap: anywhere; }
+  /* Pressed once: the frame goes yellow, and the button itself says what the next press does and to which gym. */
+  .line button[data-armed] { outline: 5px solid #ffd23f; outline-offset: 3px; box-shadow: 0 0 0 11px #17100b; margin-block: 8px; }
+
+  /* What came of a press, on the sheet it was pressed on. */
+  .said.said { margin-top: 22px; overflow-wrap: anywhere; }
+  .said.said > span { font-size: 19px; line-height: 1.4; }
+  /* Moved to the head of the page: the gym it was pressed for, over the message. */
+  .about { display: block; margin-bottom: 4px; font: 400 24px/1.14 var(--head); letter-spacing: .02em; }
+
+  /* The slip that asks. Nothing else on the page has this frame. */
+  .slip.slip { padding: 0 20px 24px; border: 5px solid #17100b; background: #fffaec; box-shadow: 0 0 0 5px #ffd23f, 0 16px 24px rgb(0 0 0 / .6); border-radius: 0; }
+  .slip button { scroll-margin-block: min(calc(var(--bar) + 420px), 100vh - 190px) 130px; }
+  /* The slip names the gym at its own head, so the plate gives it the room. */
+  .line:has(> .slip)::before { position: relative; top: 0; }
+  .slip::before { content: ''; display: block; height: 22px; margin: 0 -20px 18px; background: repeating-linear-gradient(135deg, #17100b 0 16px, #ffd23f 16px 32px); }
+  /* The question names the gym, and stays in sight over its two answers. */
+  .slip.slip h3 { position: sticky; z-index: 1; top: var(--bar-now, var(--bar)); margin-top: 0; padding-block: 8px; box-shadow: inset 0 0 0 300px #fffaec; font-size: 27px; overflow-wrap: anywhere; }
+  .slip.slip p, .slip.slip li { font: 500 18px/1.42 var(--font-body); color: #17120e; }
+
+  @media (min-width: 1100px) {
+    .room { grid-template-columns: minmax(330px, 4fr) minmax(0, 8fr); gap: 34px 38px; }
+    .top, .room > .said { grid-column: 1 / -1; }
+  }
+  /* The board stands still beside the sheets where the window is tall enough to hold all of it. */
+  @media (min-width: 1100px) and (min-height: 760px) { .board { position: sticky; top: calc(var(--bar-now, var(--bar)) + 18px); } }
+  /* A window this short has no room for a plate that stays: it goes with its sheet. */
+  @media (max-height: 560px) { .line::before, .slip.slip h3 { position: relative; top: 0; } }
+  @media (max-width: 620px) {
+    .board { padding: 18px 12px 62px; border-width: 11px; }
+    .line::before { padding: 8px 14px 7px 66px; min-height: 48px; font-size: 20px; }
+    .trunk::before { padding: 0; }
+    .slip.slip { padding-inline: 14px; }
+    .slip.slip h3 { font-size: 23px; }
+    .slip::before { margin-inline: -14px; }
+  }
+}
+@media (forced-colors: active) { .board, .line, .drop.drop, .slip.slip { border: 2px solid; } .line::before { border: 2px solid; background: Canvas; } }
+@media print { .line { break-inside: avoid; padding-block: 12px; border-top: 2px solid #000; } .line[data-gym]::before { content: attr(data-gym); font-weight: 700; } }

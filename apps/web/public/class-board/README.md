@@ -10,6 +10,8 @@ They are not room plates: the plate laws (`AGENT_KERNEL.md`, "Binary assets
 (plates)") cover the JPEG room plates in `public/plates/`, and these are WebP
 textures and props. Each one is named once, as a custom property at the top of
 `design-system/current/ppbf-class-board.css`, so swapping a picture is one edit.
+The drill cabinet hangs the same `wood-wall.webp`
+(`apps/web/app/coach/drills/DrillCabinet.module.css`).
 
 | File | What it is | Size (px) | Bytes |
 |---|---|---|---|
