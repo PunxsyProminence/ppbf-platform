@@ -1020,41 +1020,85 @@ describe('when the athlete goes', () => {
     }
   });
 
-  test('after the purge no time joins a list to its decision\'s audit row, and so to the athlete', async () => {
+  test('after the purge no maker and day lead from a list through the decision log to the athlete', async () => {
     const athlete = 'ath-id-timed';
+    const neighbour = 'ath-id-timed-2';
     await addAthlete(athlete);
-    const status = randomUUID();
-    // The athlete's medical status entry, as shadowMedicalStatus.ts writes it.
-    await db.query(
+    await addAthlete(neighbour);
+    await addAthlete(athlete, OTHER_ORG);
+    // A status row, as shadowMedicalStatus.ts writes it; and a decision log entry, as the writers write theirs.
+    const statusOf = async (who: string, org = ORG, by = COACH) => (await db.query<{ id: string }>(
+      `insert into pilot.shadow_medical_administrative_status (organization_id, athlete_id, status, set_by_account_id, set_by_role)
+       values ($1, $2, 'cleared', $3, 'coach') returning status_id::text as id`, [org, who, by])).rows[0].id;
+    const entry = (org: string, kind: string, id: string, by: string, state: Record<string, unknown>) => db.query(
       `insert into pilot.shadow_audit_entries (organization_id, entity_type, entity_id, action, actor_account_id, actor_role, after_state)
-       values ($1, 'medical_status', $2, 'set_status', $3, 'coach', jsonb_build_object('status', 'cleared', 'athleteId', $4::text))`,
-      [ORG, status, COACH, athlete],
-    );
+       values ($1, $2, $3, 'fixture', $4, 'coach', $5::jsonb)`, [org, kind, id, by, JSON.stringify(state)]);
+    const onFile = (id: string) => ({ medicalStatusOnFile: 'cleared', medicalStatusId: id, medicalStatusExpiresAt: null });
+    const status = await statusOf(athlete);
+    // A status row with no entry of its own, found from the row; and an entry whose row is not there, found from the entry.
+    const unentered = await statusOf(athlete);
+    const rowless = randomUUID();
+    await entry(ORG, 'medical_status', status, COACH, { status: 'cleared', athleteId: athlete, expiresAt: null });
+    await entry(ORG, 'medical_status', rowless, COACH, { status: 'pending', athleteId: athlete, expiresAt: null });
+    await entry(ORG, 'recommendation', randomUUID(), COACH, { status: 'provisional', expiresAt: null, ...onFile(unentered) });
+    await entry(ORG, 'recommendation', randomUUID(), COACH, { status: 'accepted', ...onFile(rowless) });
+    // Not the purged athlete's: a neighbour's in the same gym, and the other gym's under the same athlete id and ids.
+    const theirs = await statusOf(neighbour);
+    await entry(ORG, 'medical_status', theirs, COACH, { status: 'cleared', athleteId: neighbour, expiresAt: null });
+    await entry(ORG, 'decision', randomUUID(), COACH, { recommendationId: null, status: 'recorded', ...onFile(theirs) });
+    const far = await statusOf(athlete, OTHER_ORG, OTHER_GYM_COACH);
+    await entry(OTHER_ORG, 'medical_status', far, OTHER_GYM_COACH, { status: 'cleared', athleteId: athlete, expiresAt: null });
+    await entry(OTHER_ORG, 'decision', randomUUID(), OTHER_GYM_COACH, { recommendationId: null, status: 'recorded', ...onFile(far) });
+    await entry(OTHER_ORG, 'recommendation', randomUUID(), OTHER_GYM_COACH, { status: 'provisional', ...onFile(status) });
     const draft = await ask({ athlete_id: athlete, gap_id: null });
-    // The decision, its audit entry (shadowDecisions.ts) and the acceptance in one transaction, so at one now().
+    // The decision, its entry (shadowDecisions.ts) and the acceptance in one transaction, by one maker on one day.
     await db.query('begin');
     const theirDecision = await addDecision(athlete);
-    await db.query(
-      `insert into pilot.shadow_audit_entries (organization_id, entity_type, entity_id, action, actor_account_id, actor_role, after_state)
-       values ($1, 'decision', $2, 'recorded', $3, 'coach', jsonb_build_object('medicalStatusId', $4::text))`,
-      [ORG, theirDecision, COACH, status],
-    );
+    await entry(ORG, 'decision', theirDecision, COACH, { recommendationId: null, status: 'recorded', ...onFile(status) });
     await insertRow(acceptedRow(draft, { athlete_id: athlete, decision_id: theirDecision }));
     await db.query('commit');
-    // The whole join: a list's time to a decision's audit row, its medical status entry, and the athlete it names.
-    const joined = async (where: string, params: unknown[]) => (await db.query<{ athlete: string }>(
+    // From a list's maker and day to an entry of that maker and day, the status entry it names, and that entry's athlete.
+    const joined = async (where: string) => (await db.query<{ athlete: string }>(
       `select distinct m.after_state->>'athleteId' as athlete
          from pilot.improvement_drafts d
-         join pilot.shadow_audit_entries a on a.organization_id = d.organization_id and a.entity_type = 'decision' and a.created_at = d.created_at
+         join pilot.shadow_audit_entries a on a.organization_id = d.organization_id and a.entity_type in ('decision', 'recommendation')
+                                          and a.actor_account_id = d.created_by_account_id
+                                          and date_trunc('day', a.created_at) = date_trunc('day', d.created_at)
          join pilot.shadow_audit_entries m on m.organization_id = a.organization_id and m.entity_type = 'medical_status'
                                           and m.entity_id = a.after_state->>'medicalStatusId'
-        where ${where}`, params)).rows.map((row) => row.athlete);
-    expect(await joined('d.organization_id = $1 and d.draft_id = $2', [ORG, draft])).toEqual([athlete]);
+        where d.organization_id = $1 and ${where}`, [ORG])).rows.map((row) => row.athlete).sort();
+    expect(await joined(`d.draft_id = '${draft}'`)).toEqual([athlete, neighbour]);
+    const entries = async () => new Map((await db.query<{ id: string; row: Row }>(
+      'select audit_entry_id::text as id, to_jsonb(a) as row from pilot.shadow_audit_entries a')).rows.map(({ id, row }) => [id, row]));
+    const before = await entries();
 
     await db.query(`update pilot.athletes set active_flag = false, deleted_at = now() - interval '3 years' where organization_id = $1 and athlete_id = $2`, [ORG, athlete]);
-    expect(await runCleanup(true)).toEqual(expect.objectContaining({ event: 'retention.cleanup.completed', improvement_drafts_deidentified: 2 }));
-    expect(await joined('d.deidentified_at is not null', [])).toEqual([]);
+    const dry = await runCleanup(false);
+    expect(dry).toEqual(expect.objectContaining({ event: 'retention.cleanup.dry-run', would_deidentify_shadow_audit_entries: 5 }));
+    expect(await entries()).toEqual(before);
+    expect(await runCleanup(true)).toEqual(expect.objectContaining({
+      event: 'retention.cleanup.completed', improvement_drafts_deidentified: 2, shadow_audit_entries_deidentified: 5,
+    }));
     expect((await readRow(draft))?.athlete_id).toMatch(/^anon_/);
+    // The list's maker and day still reach the neighbour's entries, and nothing of the purged athlete's.
+    expect(await joined('d.deidentified_at is not null')).toEqual([neighbour]);
+    const { rows } = await db.query(
+      `select 1 from pilot.shadow_audit_entries a where a.organization_id = $1
+          and (to_jsonb(a)::text like $2 or a.after_state::text like any ($3::text[]))`,
+      [ORG, `%"${athlete}"%`, [status, unentered, rowless].map((id) => `%${id}%`)],
+    );
+    expect(rows).toEqual([]);
+    // Each entry of the athlete's loses that one key and keeps the rest; every other entry is as it was.
+    const after = await entries();
+    expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
+    for (const [id, row] of before) {
+      const state = row.after_state as Record<string, unknown>;
+      const key = row.entity_type === 'medical_status' ? 'athleteId' : 'medicalStatusId';
+      const theAthletes = row.organization_id === ORG
+        && (state?.athleteId === athlete || [status, unentered, rowless].includes(state?.medicalStatusId as string));
+      expect(after.get(id)).toEqual(theAthletes
+        ? { ...row, after_state: Object.fromEntries(Object.entries(state).filter(([name]) => name !== key)) } : row);
+    }
   });
 
   test('a gym is never deleted around a live athlete\'s list; with only purged lists left, they go with it', async () => {

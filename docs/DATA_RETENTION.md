@@ -402,16 +402,18 @@ version where a coach edited something else, because their words are often surna
 for a member's name. A value counts as typed when an in-app edit's audit row names its version and no imported
 version of its lineage holds the same value; so any change to an imported name, a letter's case or a word added,
 makes it typed, a value changed back to one an imported version holds is left, and with no audit table every match
-is scrubbed. A scrubbed current name that would equal another current name takes its own row's id. This step
-leaves: a part of the name under 3 letters, or a particle (de, van, of ...), standing alone (the whole name still
+is scrubbed. A scrubbed current name that would equal another current name takes its own row's id. No drill or
+workout is edited while a full manual purge runs, because a new version written meanwhile can keep the name. This
+step leaves: a part of the name under 3 letters, or a particle (de, van, of ...), standing alone (the whole name still
 goes as a phrase); a template step's coach note; a gym drill's own name (`pilot.drills`), an adopted copy of a
 library drill included; and a workout's name as copied when it is issued, into the issued workout
 (`pilot.workout_issues`) and its audit row. A purged list keeps the gym, the maker, the target,
 its days, whether the athlete was a minor, what the limits check recorded (a limit's own value only where an
-option went past it), counts of earlier work, the options and the outcome. The maker, the day and the option can
-still lead to the athlete's id through the audit log, which keeps the decision's medical status entry, so slice
-13, which writes the first outcome, must close that first. The trigger `pilot_improvement_drafts_follow_athlete`
-deletes any list still naming the athlete when the athlete row goes.
+option went past it), counts of earlier work, the options and the outcome. The maker and the day still match the
+decision's entry in SHADOW's decision log (`pilot.shadow_audit_entries`), so the cleanup (ALGO-IMPROVE slice 13)
+takes the athlete's id out of their medical status entries there, and that status's id out of the recommendation
+and decision entries, and keeps the rest of each entry; the log's other entries hold neither id. The trigger
+`pilot_improvement_drafts_follow_athlete` deletes any list still naming the athlete when the athlete row goes.
 
 **Marked deleted -- no screen shows them after the deletion:**
 - Videos: the video lists (coach and admin), any read of one video (publishing, clipping,

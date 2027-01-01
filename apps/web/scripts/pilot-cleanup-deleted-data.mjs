@@ -327,7 +327,7 @@ function emptyShadowCounts() {
     shadowFlaggedConversations: 0, shadowFlaggedMessagesDeleted: 0,
     shadowGymMessagesScrubbed: 0, shadowGymTitlesScrubbed: 0, shadowGymFeedbackScrubbed: 0,
     shadowGymFlagNotesScrubbed: 0, shadowGymResearchScrubbed: 0, shadowGymReviewSummariesScrubbed: 0,
-    shadowEventsDeleted: 0, behaviourObservations: 0, behaviourObservationsWindows: 0, behaviourObservationsDrafts: 0, improvementDrafts: 0, shadowGymBehaviourNotesScrubbed: 0,
+    shadowEventsDeleted: 0, behaviourObservations: 0, behaviourObservationsWindows: 0, behaviourObservationsDrafts: 0, improvementDrafts: 0, shadowAuditEntries: 0, shadowGymBehaviourNotesScrubbed: 0,
     shadowGymBehaviourLabelsScrubbed: 0, shadowGymPainNotesScrubbed: 0, shadowTelemetryDeleted: 0,
     shadowGymPartnerNotesScrubbed: 0, shadowGymVoidReasonsScrubbed: 0,
     shadowGymSegmentNotesScrubbed: 0, shadowGymIncidentNotesScrubbed: 0,
@@ -1520,6 +1520,35 @@ async function deidentifyImprovementDrafts(client, tables, athlete, token) {
   return result.rowCount ?? 0;
 }
 
+/* SHADOW's decision log (pilot.shadow_audit_entries) keeps its rows, and the ids that lead from them to the athlete
+   go (ALGO-IMPROVE slice 13, 8275279160): the athlete's id on their medical status entries, and that status's id on
+   the recommendation and decision entries (readMedicalStatusOnFile's spread), which a purged list's maker and day
+   can still reach. The other entries hold neither. Before the athlete row goes, while their status rows stand. */
+async function deidentifyShadowAuditEntries(client, tables, athlete) {
+  if (!tables.shadowAuditEntries) return 0;
+  const result = await client.query(
+    `with status as (
+       select s.status_id::text as id from pilot.shadow_medical_administrative_status s
+        where s.organization_id = $1 and s.athlete_id = $2
+       union
+       select e.entity_id from pilot.shadow_audit_entries e
+        where e.organization_id = $1 and e.entity_type = 'medical_status' and e.after_state->>'athleteId' = $2
+     ), statuses as (
+       update pilot.shadow_audit_entries e set after_state = e.after_state - 'medicalStatusId'
+        where e.organization_id = $1 and e.entity_type in ('recommendation', 'decision')
+          and e.after_state->>'medicalStatusId' in (select id from status)
+       returning 1
+     ), athletes as (
+       update pilot.shadow_audit_entries e set after_state = e.after_state - 'athleteId'
+        where e.organization_id = $1 and e.entity_type = 'medical_status' and e.after_state->>'athleteId' = $2
+       returning 1
+     )
+     select (select count(*) from statuses)::int + (select count(*) from athletes)::int as changed`,
+    [athlete.organization_id, athlete.athlete_id],
+  );
+  return result.rows[0].changed;
+}
+
 /* The learning-loop tables admit a name scrub only as exactly what the purge's
    pattern makes of the text (their guards read pilot.name_scrub_pattern), so
    the pattern is set for the transaction around the scrub and cleared after:
@@ -1793,6 +1822,7 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
       const windowsHere = await deidentifyBehaviourObservationsWindows(client, tables, athlete, token);
       const draftsHere = await deidentifyBehaviourObservationsDrafts(client, tables, athlete, token);
       const improvementDraftsHere = await deidentifyImprovementDrafts(client, tables, athlete, token);
+      const auditEntriesHere = await deidentifyShadowAuditEntries(client, tables, athlete);
       const removed = await client.query(
         'delete from pilot.athletes where organization_id = $1 and athlete_id = $2 returning athlete_id',
         key,
@@ -1818,6 +1848,7 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
       shadowHere.behaviourObservationsWindows = windowsHere;
       shadowHere.behaviourObservationsDrafts = draftsHere;
       shadowHere.improvementDrafts = improvementDraftsHere;
+      shadowHere.shadowAuditEntries = auditEntriesHere;
       if (removed.rows.length > 0) {
         for (const login of linked.rows) {
           /* A retired athlete login keeps only what refusing its sign-in needs:
@@ -2438,6 +2469,7 @@ function shadowCountsFor(shadow, prefix, suffix) {
     [`${prefix.replace('delete_', 'deidentify_')}behaviour_observations_windows${suffix.replace('_deleted', '_deidentified')}`]: shadow.behaviourObservationsWindows,
     [`${prefix.replace('delete_', 'deidentify_')}behaviour_observations_drafts${suffix.replace('_deleted', '_deidentified')}`]: shadow.behaviourObservationsDrafts,
     [`${prefix.replace('delete_', 'deidentify_')}improvement_drafts${suffix.replace('_deleted', '_deidentified')}`]: shadow.improvementDrafts,
+    [`${prefix.replace('delete_', 'deidentify_')}shadow_audit_entries${suffix.replace('_deleted', '_deidentified')}`]: shadow.shadowAuditEntries,
   };
 }
 
@@ -2541,6 +2573,8 @@ async function main() {
               to_regclass('pilot.behaviour_observations_windows') is not null as "behaviourObservationsWindows",
               to_regclass('pilot.behaviour_observations_drafts') is not null as "behaviourObservationsDrafts",
               to_regclass('pilot.improvement_drafts') is not null as "improvementDrafts",
+              to_regclass('pilot.shadow_audit_entries') is not null
+                and to_regclass('pilot.shadow_medical_administrative_status') is not null as "shadowAuditEntries",
               to_regclass('pilot.workout_template_items') is not null and to_regclass('pilot.drill_library') is not null
                 as "libraryNames",
               to_regclass('pilot.audit_events') is not null as "auditEvents",
