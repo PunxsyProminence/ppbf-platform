@@ -5,6 +5,10 @@ module.exports = {
   // startup cost. Component tests opt into a DOM per file with a
   // `@jest-environment jsdom` docblock -- see shadowMessageRender.test.tsx.
   testEnvironment: 'node',
+  // Jest's own 5 s was too tight for the long page tests at three workers on a slow
+  // runner (main's run 53193506325: markBenchNewLook.test.tsx timed out). A test's own
+  // limit and the --testTimeout of the test:migrations:* scripts still win over this.
+  testTimeout: 15000,
   // .test.tsx was absent here, and the environment had no jsdom, so every file
   // under app/ and components/ was untestable by construction: the whole client
   // layer sat outside the suite while it reported green. The transform below
