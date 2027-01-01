@@ -276,7 +276,7 @@ function withoutLaneRs(files: Record<string, string>): Record<string, string> {
 }
 /**
  * Lane N72 (2026-12-17, the owner's "All 72" pages, batch 1) rewrote 12
- * existing class pages after this lane. These four steps are N72's own
+ * existing class pages after this lane. The first four steps are N72's own
  * links to Backbone drills (a youth drill, a Long Road drill and two FT1
  * drills), which a library loaded before this lane did not hold, so the
  * stripped files drop them, as for CONTENT-1. The lane's PR carries its
@@ -287,6 +287,7 @@ const LANE_N72_ITEMS: Record<string, string> = {
   wti_fed770855af0c4: 'wtp_f35ff87b3529ab', // step 7
   wti_6045605db77dcb: 'wtp_46173e84b09d7c', // step 6
   wti_0f45d1e7ddb402: 'wtp_46173e84b09d7c', // step 8
+  wti_8ae81213d2cec0: 'wtp_46173e84b09d7c', // step 5: Mirror Slip Drill in place of a parked drill (parkedDrills.ts, 2026-12-28)
 };
 // Lane N72 (2026-12-17, batch 1) rewrote exactly these twelve pre-Backbone pages.
 const LANE_N72_PAGES = [

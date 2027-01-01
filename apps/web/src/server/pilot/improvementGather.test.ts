@@ -6,8 +6,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { GATHER_WORDS, type GatherInput, gatherImprovementOptions, gatherOptionKey, limitsGate } from './improvementGather';
+import {
+  GATHER_WORDS, type GatherDrill, type GatherInput, gatherImprovementOptions, gatherOptionKey, limitsGate,
+} from './improvementGather';
 import { checkImprovementLimits } from './improvementLimits';
+import { PARKED_DRILL_LINEAGES } from './parkedDrills';
 import type { ShadowAthleteLimits } from './shadowContextBuilder';
 
 const NO_LIMITS = { heat_exposure_minutes_per_session: null, weight_cut_max_percent_body_weight: null, supervision: null };
@@ -81,6 +84,66 @@ describe('words', () => {
     expect(strings("const a = 'it worked'; // best\n/* ready */ const b = \"x_recommended\"; const c = `proved`;").filter((t) => RULED_OUT.test(t)))
       .toEqual(["'it worked'", '"x_recommended"', '`proved`']);
     expect(strings("'already done' 'bestow' 'unready'").filter((t) => RULED_OUT.test(t))).toEqual([]);
+  });
+});
+
+// A parked drill (parkedDrills.ts) is hidden: nothing here may offer it. Only the athlete's own earlier work on one,
+// while the gym itself still runs that drill, does.
+describe('a parked drill', () => {
+  const PARKED = Object.keys(PARKED_DRILL_LINEAGES)[0];
+  const drill = (lineage: string, skill_id = 'SK-FAKE-02'): GatherDrill => ({
+    drill_id: `lib-${lineage}`, lineage_id: lineage, version: 1, superseded_at: null, name: `Drill ${lineage}`, discipline: 'boxing',
+    skill_id, contact_level: 'none', requires_coach_authorization: false, active: true,
+    scale_levels: (['A', 'B'] as const).map((scale_level) => ({ scale_level, contact_level: 'none', authoring_state: 'authored' })),
+    stop_rules: [], universal_stop_rules: [], cues: [{ cue_text: 'made-up cue' }], secondary_skills: [],
+  });
+  const HIDDEN = drill(PARKED, 'SK-FAKE-01');
+  const SHOWN = drill('shown', 'SK-FAKE-01');
+  const link = (drill_lineage_id: string, easier_lineage_id: string) => ({ drill_lineage_id, easier_lineage_id, removed_at: null });
+  const workout: GatherInput['templates'][number] = {
+    lineage_id: 't-parked', version: 1, name: 'Workout with a parked step', active: true, superseded_at: null, requires_coach_authorization: false,
+    items: [{ ordinal: 1, drill_id: HIDDEN.drill_id, drill_lineage_id: PARKED, free_text_drill: null, scale_level: 'B', contact_level: 'none' }],
+  };
+  const done = { state: 'read' as const, executions: [{ option: { kind: 'drill' as const, lineage: PARKED, version: 1, demandLevel: 'A' as const }, delivery: 'delivered' as const }] };
+  const list = (over: Partial<GatherInput>) => {
+    const result = gatherImprovementOptions({
+      target: { kind: 'behaviour', behaviourKey: 'bk_fake', skillId: 'SK-FAKE-01' }, harderThan: null, limits: { reading: adult, hardOpenDaysIn7: 0 },
+      drills: [HIDDEN, SHOWN], gymDrills: [], easierLinks: [], templates: [], earlierWork: { state: 'read', executions: [] }, uncodedDrills: 0, ...over,
+    });
+    if (result.kind !== 'listed') throw new Error(result.kind);
+    const options = [...result.options, ...result.pastALimit];
+    return { lineages: [...new Set(options.map((option) => option.identity.lineage))].sort(), notes: result.notes.map((note) => note.note) };
+  };
+
+  it('is not brought in by its skill code', () => {
+    expect(list({}).lineages).toEqual(['shown']);
+  });
+
+  it('is not brought in by a recorded easier link, and no note says it has no current version', () => {
+    const got = list({ easierLinks: [link('shown', PARKED)] });
+    expect(got.lineages).toEqual(['shown']);
+    expect(got.notes).not.toContain('linked_drill_has_no_current_version');
+  });
+
+  it('is not a harder option, by a link or by its own next demand level', () => {
+    const harderThan = { lineage: 'shown', version: 1, demandLevel: 'A' as const };
+    const byLink = list({ harderThan, easierLinks: [link(PARKED, 'shown')] });
+    expect(byLink.lineages).toEqual(['shown']);
+    expect(byLink.notes).not.toContain('linked_drill_has_no_current_version');
+    expect(list({ harderThan: { ...harderThan, lineage: PARKED }, templates: [workout] }).lineages).toEqual([]);
+  });
+
+  it('brings in no workout through a step on it', () => {
+    expect(list({ drills: [HIDDEN], templates: [workout] }).lineages).toEqual([]);
+  });
+
+  it('is not offered from earlier work once the gym runs none of it', () => {
+    expect(list({ earlierWork: done }).lineages).toEqual(['shown']);
+  });
+
+  it('is offered from earlier work while the gym still runs it', () => {
+    const gymDrills = [{ drill_id: 'gym-parked', reference_lineage_id: PARKED, reference_version: 1, active: true, cues: ['made-up cue'] }];
+    expect(list({ earlierWork: done, gymDrills }).lineages).toEqual([PARKED, 'shown'].sort());
   });
 });
 

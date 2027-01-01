@@ -61,6 +61,7 @@ import {
   listCueLibrary,
   listDrillLibrary,
 } from './drillLibraryV3';
+import { PARKED_DRILL_LINEAGES } from './parkedDrills';
 import { memberCodesForFamily, SKILL_FAMILY_IDS } from './skillFamilies';
 import {
   committedRows,
@@ -1186,6 +1187,8 @@ describe('drill secondary skills, loaded through the content-import core', () =>
     await gymWithLibrary(organizationId);
     activeClient = seedDb;
     const secondary = APPROVED.skill_id;
+    // A drill parked for now (parkedDrills.ts) is loaded with its links, and left out of every list.
+    const shown = (drillId: string) => !Object.keys(PARKED_DRILL_LINEAGES).includes(drillId);
 
     // C. The primary is read straight out of the column: loading a secondary
     // must not move it.
@@ -1197,7 +1200,7 @@ describe('drill secondary skills, loaded through the content-import core', () =>
 
     // D. skillId means PRIMARY OWNER and still does: the linked drill is not
     // among the owners of its secondary code.
-    const owners = LIBRARY.filter((row) => row.skill_id === secondary).map((row) => row.drill_id).sort();
+    const owners = LIBRARY.filter((row) => row.skill_id === secondary).map((row) => row.drill_id).filter(shown).sort();
     const owned = await listDrillLibrary(organizationId, { skillId: secondary });
     expect(owned.map((row) => row.drill_id).sort()).toEqual(owners);
     expect(owners).not.toContain(APPROVED.drill_id);
@@ -1205,7 +1208,7 @@ describe('drill secondary skills, loaded through the content-import core', () =>
     // E. relatedSkillId finds it THROUGH the relationship, beside the owners.
     const linkedTo = (code: string) => LINKS.filter((row) => row.skill_id === code).map((row) => row.drill_id);
     const related = await listDrillLibrary(organizationId, { relatedSkillId: secondary });
-    expect(related.map((row) => row.drill_id).sort()).toEqual([...new Set([...owners, ...linkedTo(secondary)])].sort());
+    expect(related.map((row) => row.drill_id).sort()).toEqual([...new Set([...owners, ...linkedTo(secondary)])].filter(shown).sort());
 
     // F. Family discovery reaches the drill through the secondary relation even
     // when its primary sits outside that family.
@@ -1213,6 +1216,7 @@ describe('drill secondary skills, loaded through the content-import core', () =>
     const members = memberCodesForFamily(family);
     const inFamily = LIBRARY.filter((row) => members.includes(row.skill_id) || LINKS.some((link) => link.drill_id === row.drill_id && members.includes(link.skill_id)))
       .map((row) => row.drill_id)
+      .filter(shown)
       .sort();
     const byFamily = await listDrillLibrary(organizationId, { familyId: family });
     expect(byFamily.map((row) => row.drill_id).sort()).toEqual(inFamily);
