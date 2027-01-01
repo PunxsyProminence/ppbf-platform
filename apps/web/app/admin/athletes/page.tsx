@@ -1,12 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import AdminAthleteCoachNotes from '@/components/AdminAthleteCoachNotes';
 import NameForFamiliesField, { type NameForFamiliesOutcome } from '@/components/NameForFamiliesField';
 import TrackAssignmentControl from '@/components/TrackAssignmentControl';
 import RoleSessionGate from '@/components/RoleSessionGate';
+import { useRoomLook } from '@/components/look/roomLook';
 import { isOrganizationAdminSessionRole, usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
@@ -18,6 +19,8 @@ import {
 } from '@/src/shared/coachDisplayName';
 import { formatGymDateShort } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
+
+import s from './FileCabinet.module.css';
 
 /** A row of pilot.athletes as GET /api/pilot/athletes/list returns it. */
 interface RosterAthlete {
@@ -242,7 +245,28 @@ function WrongRoleNotice() {
   );
 }
 
+/** The question asked inside a folder stands in a drawer that scrolls: it is brought into sight once, as it is asked. */
+const intoSight = (asked: HTMLElement | null) => asked?.scrollIntoView?.({ block: 'nearest' });
+
+/** The open file in the new look: one folder round every paper of this athlete, their name on its tab. */
+function OpenFile({ files, name, children }: { files: boolean; name: string; children: ReactNode }) {
+  return files ? <div className={s.file} data-name={name}>{children}</div> : <>{children}</>;
+}
+
 function AthleteRecordsConsoleContent() {
+  const files = useRoomLook('athleteFiles') === 'new';
+  const room = useRef<HTMLDivElement | null>(null);
+  // The app's bar stays at the top of the window, one row high or three, and the open file's tab stops under it.
+  useEffect(() => {
+    const bar = document.querySelector('[data-session-bar]');
+    if (!files || !bar) return undefined;
+    const measure = () => room.current?.style.setProperty('--bar', `${bar.getBoundingClientRect().height}px`);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const watch = new ResizeObserver(measure);
+    watch.observe(bar);
+    return () => watch.disconnect();
+  }, [files]);
   const [roster, setRoster] = useState<RosterAthlete[]>([]);
   const [unreadableRows, setUnreadableRows] = useState(0);
   const [rosterLoad, setRosterLoad] = useState<RosterLoadState>('loading');
@@ -856,8 +880,8 @@ function AthleteRecordsConsoleContent() {
 
   return (
     <main className="room room--office min-h-screen bg-[var(--hide-950)] px-[var(--s4)] py-[var(--s6)] text-[color:var(--bone-200)] sm:px-[var(--s5)]">
-      <div className="mx-auto w-full max-w-5xl space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+      <div ref={room} className={files ? s.room : 'mx-auto w-full max-w-5xl space-y-[var(--s5)]'} data-open={files ? Boolean(selected) : undefined}>
+        <header className={files ? s.top : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]'}>
           <div className="flex flex-wrap items-start justify-between gap-[var(--s4)]">
             <div>
               <p className="t-eyebrow">Athlete Records</p>
@@ -898,18 +922,24 @@ function AthleteRecordsConsoleContent() {
           </div>
         )}
 
-        <section className="frame">
-          <span className="rivet rivet--tl" />
-          <span className="rivet rivet--tr" />
-          <span className="rivet rivet--bl" />
-          <span className="rivet rivet--br" />
-          <div className="frame-in mat-leather space-y-[var(--s4)] p-[var(--s5)]">
-          <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Choose an athlete</h2>
+        <section className={files ? s.cabinet : 'frame'}>
+          {files ? null : (
+            <>
+              <span className="rivet rivet--tl" />
+              <span className="rivet rivet--tr" />
+              <span className="rivet rivet--bl" />
+              <span className="rivet rivet--br" />
+            </>
+          )}
+          <div className={files ? undefined : 'frame-in mat-leather space-y-[var(--s4)] p-[var(--s5)]'}>
+          {files
+            ? <div className={s.label} data-paper><h2>Choose an athlete</h2></div>
+            : <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Choose an athlete</h2>}
 
           {rosterLoad === 'loading' ? (
-            <p className="t-body">Loading your athlete records...</p>
+            <p className={files ? s.note : 't-body'} data-paper={files ? true : undefined}>Loading your athlete records...</p>
           ) : rosterLoad === 'unavailable' ? (
-            <div className="space-y-[var(--s3)]">
+            <div className={files ? s.note : 'space-y-[var(--s3)]'} data-paper={files ? true : undefined}>
               <p className="text-[length:var(--t-sm)] font-semibold text-[color:var(--restricted-ink)]">
                 ▲ Your athlete records could not be read. That is a problem reaching the app, not a sign that your gym
                 has none, so nothing is listed below.
@@ -923,24 +953,24 @@ function AthleteRecordsConsoleContent() {
               </button>
             </div>
           ) : roster.length === 0 ? (
-            <p className="t-body">
+            <p className={files ? s.note : 't-body'} data-paper={files ? true : undefined}>
               There are no athlete records in your gym yet. Add one on Gym Office first.
             </p>
           ) : (
             <>
               {rosterStale && (
-                <p role="status" className="rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[color:var(--restricted-ink)]">
+                <p role="status" className={files ? `${s.note} ${s.warned}` : 'rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[color:var(--restricted-ink)]'} data-paper={files ? true : undefined}>
                   ▲ The athlete list could not be read again. It shows what was read before, and may miss changes made since.
                 </p>
               )}
               {unreadableRows > 0 && (
-                <p className="rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[color:var(--restricted-ink)]">
+                <p className={files ? `${s.note} ${s.warned}` : 'rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[color:var(--restricted-ink)]'} data-paper={files ? true : undefined}>
                   ▲ {unreadableRows} record{unreadableRows === 1 ? '' : 's'} could not be read and {unreadableRows === 1 ? 'is' : 'are'} not
                   listed below. They still exist — this screen cannot correct them.
                 </p>
               )}
 
-              <div className="field">
+              <div className={files ? `field ${s.find}` : 'field'}>
                 <label htmlFor="athlete-filter" className="t-label">
                   Find an athlete
                 </label>
@@ -955,19 +985,25 @@ function AthleteRecordsConsoleContent() {
               </div>
 
               {visibleRoster.length === 0 ? (
-                <p className="t-body">
+                <p className={files ? s.note : 't-body'} data-paper={files ? true : undefined}>
                   No athlete matches “{filter.trim()}”. All {roster.length} records are still there — clear the box to
                   see them.
                 </p>
               ) : (
-                <ul className="divide-y divide-[color:var(--hide-700)] overflow-hidden rounded-[var(--r-md)] border border-[color:var(--hide-700)]">
+                <ul className={files ? s.drawer : 'divide-y divide-[color:var(--hide-700)] overflow-hidden rounded-[var(--r-md)] border border-[color:var(--hide-700)]'}>
                   {visibleRoster.map((athlete) => {
                     const attendanceRate = attendanceRateByAthlete[athlete.athlete_id];
                     return (
-                    <li key={athlete.athlete_id} className="flex flex-wrap items-center justify-between gap-[var(--s3)] px-[var(--s4)] py-[var(--s3)]">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]">{athlete.full_name}</p>
-                        <p className="t-data mt-[var(--s2)] text-[color:var(--bone-400)]">
+                    <li
+                      key={athlete.athlete_id}
+                      data-paper={files ? true : undefined}
+                      className={files
+                        ? [s.folder, selectedId === athlete.athlete_id ? s.out : '', athlete.active_flag ? '' : s.gone].filter(Boolean).join(' ')
+                        : 'flex flex-wrap items-center justify-between gap-[var(--s3)] px-[var(--s4)] py-[var(--s3)]'}
+                    >
+                      <div className={files ? s.front : 'min-w-0 flex-1'}>
+                        <p className={files ? s.tab : 'truncate text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]'}>{athlete.full_name}</p>
+                        <p className={files ? s.line : 't-data mt-[var(--s2)] text-[color:var(--bone-400)]'}>
                           {athlete.athlete_id} · born {formatCalendarDay(athlete.dob.slice(0, 10))} · {coachNameFor(athlete.coach_id)}
                           {typeof attendanceRate === 'number' && (
                             <> · attendance {Math.round(attendanceRate * 100)}%</>
@@ -976,7 +1012,7 @@ function AthleteRecordsConsoleContent() {
                         {/* Left the gym is an office state, not a medical stop:
                             the administrative rung, not --locked (UXB-10). */}
                         {!athlete.active_flag && (
-                          <p className="mt-[var(--s2)]">
+                          <p className={files ? s.line : 'mt-[var(--s2)]'}>
                             <span className="badge badge--filed"><i>◌</i>Left the gym</span>
                           </p>
                         )}
@@ -989,7 +1025,7 @@ function AthleteRecordsConsoleContent() {
                         {selectedId === athlete.athlete_id ? 'Editing' : 'Correct Record'}
                       </button>
                       {pendingSwitch?.athlete_id === athlete.athlete_id && selected && (
-                        <div className="w-full space-y-[var(--s2)]" role="alert">
+                        <div ref={files ? intoSight : undefined} className={files ? s.asked : 'w-full space-y-[var(--s2)]'} role="alert">
                           <p className="t-body">Discard changes to {selected.full_name}?</p>
                           <div className="flex flex-wrap gap-[var(--s2)]">
                             <button type="button" onClick={() => openRecord(athlete)} className="btn">
@@ -1012,7 +1048,7 @@ function AthleteRecordsConsoleContent() {
         </section>
 
         {selected && (
-          <>
+          <OpenFile files={files} name={selected.full_name}>
             {/* CT-15: the authoritative emergency contact record, shown
                 separately from -- and above -- the free-text note this form
                 corrects below. Structured contacts are the record; the note
@@ -1311,14 +1347,14 @@ function AthleteRecordsConsoleContent() {
                 </button>
               )}
             </section>
-          </>
+          </OpenFile>
         )}
 
         {/* Who Trains On What, moved here from the foot of the Capabilities
             Overview tab (lane AS-10, AS10-4; app scrub OFF-13; Overwatch Q8 A).
             This console renders only for the gym's own admin, the role the
             track-assignments route admits. */}
-        <TrackAssignmentControl canAssign />
+        {files ? <div className={s.tracks}><TrackAssignmentControl canAssign /></div> : <TrackAssignmentControl canAssign />}
       </div>
     </main>
   );

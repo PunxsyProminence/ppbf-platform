@@ -13,6 +13,9 @@ import type {
   CompetenceLevelRow,
 } from '@/src/server/pilot/competenceCohorts';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './Corridor.module.css';
 
 // Which room an athlete stands in, and why.
 //
@@ -71,6 +74,12 @@ function signoffLine(fit: CohortFit): string {
 }
 
 function CoachCohorts() {
+  // THE CORRIDOR (Corridor.module.css) or the page from before it: one
+  // drawing, dressed twice, so no word, control or refusal can differ.
+  const newLook = useRoomLook('coachGroups') === 'new';
+  const hang = (old: string, hall: string, paper = false) =>
+    newLook ? { className: hall, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+
   const [levels, setLevels] = useState<Level[]>([]);
   const [cohorts, setCohorts] = useState<Cohort[]>([]);
   const [loading, setLoading] = useState(true);
@@ -292,10 +301,10 @@ function CoachCohorts() {
 
   return (
     <main className="room room--office min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]">
-      <div className="mx-auto max-w-5xl">
-        <header className="border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
+      <div {...hang('mx-auto max-w-5xl', s.room)}>
+        <header {...hang('border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Coach</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-2xl)]">Cohorts</h1>
+          <h1 {...hang('t-command mt-[var(--s3)] text-[length:var(--t-2xl)]', 't-command mt-[var(--s3)]')}>Cohorts</h1>
           <div className="mt-[var(--s3)]"><BackHome /></div>
           <p className="t-body mt-[var(--s3)] max-w-3xl text-[color:var(--bone-300)]">
             Athletes group by what they can do and how long they have actually trained -- not by age.
@@ -307,9 +316,9 @@ function CoachCohorts() {
           </Link>
         </header>
 
-        <section className="mat-leather mt-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]">
-          <h2 className="t-command text-[length:var(--t-lg)]">Where does an athlete fit?</h2>
-          <div className="mt-[var(--s4)] flex flex-wrap items-end gap-[var(--s3)]">
+        <section {...hang('mat-leather mt-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]', s.card, true)}>
+          <h2 {...hang('t-command text-[length:var(--t-lg)]', s.name)}>Where does an athlete fit?</h2>
+          <div {...hang('mt-[var(--s4)] flex flex-wrap items-end gap-[var(--s3)]', s.ask)}>
             <div className="field">
               <label htmlFor="athlete-id" className="t-label">Athlete id</label>
               <input
@@ -346,29 +355,29 @@ function CoachCohorts() {
           </div>
 
           {reportError && (
-            <p role="alert" className="mt-[var(--s4)] rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]">
+            <p role="alert" {...hang('mt-[var(--s4)] rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]', s.bad)}>
               {reportError}
             </p>
           )}
 
           {report && (
-            <div className="mt-[var(--s5)]">
-              <p className="t-label">
+            <div {...hang('mt-[var(--s5)]', s.report)}>
+              <p {...hang('t-label', s.time)}>
                 {report.tenure
                   ? `${report.tenure.sessions_logged} sessions logged, ${Number(report.tenure.hours_logged).toFixed(1)} hours -- ${report.tenure.tenure_band.replace(/_/g, ' ')}`
                   : 'No logged training yet.'}
               </p>
 
               {report.competence.length === 0 ? (
-                <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+                <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', s.says)}>
                   No assessed competence levels yet.
                 </p>
               ) : (
-                <ul className="mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]">
+                <ul {...hang('mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]', s.levels)}>
                   {report.competence.map((row) => (
                     <li
                       key={row.competence_id}
-                      className="rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]"
+                      {...hang('rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]', s.level)}
                     >
                       {row.domain.replace(/_/g, ' ')}: {row.display_name}
                     </li>
@@ -378,14 +387,14 @@ function CoachCohorts() {
 
               {levels.length > 0 && (
                 <form
-                  className="mt-[var(--s5)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]"
+                  {...hang('mt-[var(--s5)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]', s.set)}
                   onSubmit={(event) => {
                     event.preventDefault();
                     void saveLevel();
                   }}
                 >
-                  <h3 className="t-command text-[length:var(--t-md)]">Set a level</h3>
-                  <div className="mt-[var(--s3)] flex flex-wrap items-end gap-[var(--s3)]">
+                  <h3 {...hang('t-command text-[length:var(--t-md)]', s.small)}>Set a level</h3>
+                  <div {...hang('mt-[var(--s3)] flex flex-wrap items-end gap-[var(--s3)]', s.fields)}>
                     <div className="field">
                       <label htmlFor="level-domain" className="t-label">Area</label>
                       <select
@@ -437,44 +446,44 @@ function CoachCohorts() {
                     </button>
                   </div>
                   {saveError && (
-                    <p role="alert" className="mt-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]">
+                    <p role="alert" {...hang('mt-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]', s.bad)}>
                       {saveError}
                     </p>
                   )}
                   {saveMessage && (
-                    <p role="status" className="t-body mt-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]">
+                    <p role="status" {...hang('t-body mt-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]', s.done)}>
                       {saveMessage}
                     </p>
                   )}
                 </form>
               )}
 
-              <h3 className="t-command mt-[var(--s5)] text-[length:var(--t-md)]">Rooms</h3>
-              <ul className="mt-[var(--s3)] flex flex-col gap-[var(--s3)]">
+              <h3 {...hang('t-command mt-[var(--s5)] text-[length:var(--t-md)]', s.small)}>Rooms</h3>
+              <ul {...hang('mt-[var(--s3)] flex flex-col gap-[var(--s3)]', s.passes)}>
                 {report.fits.map((fit) => (
                   <li
                     key={fit.cohort_id}
-                    className={`rounded-[var(--r-md)] border-2 bg-[rgba(0,0,0,.28)] p-[var(--s4)] ${
+                    {...hang(`rounded-[var(--r-md)] border-2 bg-[rgba(0,0,0,.28)] p-[var(--s4)] ${
                       fit.eligible ? 'border-[var(--cleared)]' : 'border-[color:rgb(var(--brass-400-rgb)_/_.22)]'
-                    }`}
+                    }`, `${s.pass} ${fit.eligible ? s.fits : s.notYet}`)}
                   >
-                    <div className="flex flex-wrap items-baseline justify-between gap-[var(--s3)]">
-                      <h4 className="t-command text-[length:var(--t-sm)]">{fit.cohort_name}</h4>
-                      <span className={fit.eligible ? 'text-[var(--cleared-ink)]' : 'text-[color:var(--bone-300)]'}>
+                    <div {...hang('flex flex-wrap items-baseline justify-between gap-[var(--s3)]', s.head)}>
+                      <h4 {...hang('t-command text-[length:var(--t-sm)]', s.small)}>{fit.cohort_name}</h4>
+                      <span {...hang(fit.eligible ? 'text-[var(--cleared-ink)]' : 'text-[color:var(--bone-300)]', s.mark)}>
                         {fit.eligible ? 'Fits' : 'Not yet'}
                       </span>
                     </div>
 
                     {fit.eligible && fit.requires_coach_approval && !fit.signoff && (
-                      <p className="t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]">
+                      <p {...hang('t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]', s.needs)}>
                         Still needs a coach to sign off before this room.
                       </p>
                     )}
 
                     {fit.unmet.length > 0 && (
-                      <ul className="mt-[var(--s2)] flex flex-col gap-[var(--s2)]">
+                      <ul {...hang('mt-[var(--s2)] flex flex-col gap-[var(--s2)]', s.why)}>
                         {fit.unmet.map((reason) => (
-                          <li key={`${fit.cohort_id}-${reason}`} className="t-body text-[length:var(--t-xs)] text-[color:var(--bone-300)]">
+                          <li key={`${fit.cohort_id}-${reason}`} {...hang('t-body text-[length:var(--t-xs)] text-[color:var(--bone-300)]', s.reason)}>
                             {reason}
                           </li>
                         ))}
@@ -482,7 +491,7 @@ function CoachCohorts() {
                     )}
 
                     {fit.signoff && (
-                      <p className="t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-200)]">
+                      <p {...hang('t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-200)]', s.signed)}>
                         {signoffLine(fit)}
                       </p>
                     )}
@@ -501,13 +510,13 @@ function CoachCohorts() {
                     )}
 
                     {signoffNotice?.cohortId === fit.cohort_id && (
-                      <p role="status" className="t-body mt-[var(--s2)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]">
+                      <p role="status" {...hang('t-body mt-[var(--s2)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]', s.done)}>
                         {signoffNotice.message}
                       </p>
                     )}
 
                     {signoffError?.cohortId === fit.cohort_id && (
-                      <p role="alert" className="mt-[var(--s2)] text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]">
+                      <p role="alert" {...hang('mt-[var(--s2)] text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]', s.bad)}>
                         {signoffError.message}
                       </p>
                     )}
@@ -518,44 +527,44 @@ function CoachCohorts() {
           )}
         </section>
 
-        <section className="mt-[var(--s6)]">
-          <h2 className="t-command text-[length:var(--t-lg)]">The rooms</h2>
+        <section {...hang('mt-[var(--s6)]', s.hall)}>
+          <h2 {...hang('t-command text-[length:var(--t-lg)]', s.sign)}>The rooms</h2>
 
-          {loading && <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">Loading...</p>}
+          {loading && <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', s.slip, true)}>Loading...</p>}
 
           {!loading && loadError && (
-            <div className="mt-[var(--s3)] rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]">
-              <p className="text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]">{loadError}</p>
-              <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
+            <div {...hang('mt-[var(--s3)] rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]', `${s.slip} ${s.failed}`, true)}>
+              <p {...hang('text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]', s.what)}>{loadError}</p>
+              <p {...hang('t-body mt-[var(--s2)] text-[color:var(--bone-300)]', s.says)}>
                 This is a failure to load, not an empty set of rooms.
               </p>
             </div>
           )}
 
           {!loading && !loadError && cohorts.length === 0 && (
-            <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">No cohorts defined yet.</p>
+            <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', s.slip, true)}>No cohorts defined yet.</p>
           )}
 
-          <div className="mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2">
+          <div {...hang('mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2', s.doors)}>
             {cohorts.map((cohort) => (
-              <article key={cohort.cohort_id} className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]">
-                <div className="flex items-baseline justify-between gap-[var(--s3)]">
-                  <h3 className="t-command text-[length:var(--t-md)]">{cohort.cohort_name}</h3>
+              <article key={cohort.cohort_id} {...hang('mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]', s.door, true)}>
+                <div {...hang('flex items-baseline justify-between gap-[var(--s3)]', s.head)}>
+                  <h3 {...hang('t-command text-[length:var(--t-md)]', s.painted)}>{cohort.cohort_name}</h3>
                   <span className="plaque">{cohort.contact_permitted.replace(/_/g, ' ')}</span>
                 </div>
-                <p className="t-label mt-[var(--s2)]">{levelRange(cohort)}</p>
+                <p {...hang('t-label mt-[var(--s2)]', s.rule)}>{levelRange(cohort)}</p>
                 {cohort.required_domains.trim() !== '' && (
-                  <p className="t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]">
+                  <p {...hang('t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]', s.says)}>
                     Requires: {cohort.required_domains.split(',').map((d) => d.trim().replace(/_/g, ' ')).join(', ')}
                   </p>
                 )}
                 {cohort.notes.trim() !== '' && (
-                  <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">{cohort.notes}</p>
+                  <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', s.says)}>{cohort.notes}</p>
                 )}
                 {(cohort.min_age_regulatory !== null || cohort.max_age_regulatory !== null) && (
                   // Never rendered without its citation: an age bound with no
                   // cited rulebook is an invented age band.
-                  <p className="t-body mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]">
+                  <p {...hang('t-body mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]', s.says)}>
                     Regulatory age bound
                     {cohort.min_age_regulatory !== null ? ` from ${cohort.min_age_regulatory}` : ''}
                     {cohort.max_age_regulatory !== null ? ` to ${cohort.max_age_regulatory}` : ''}
@@ -568,21 +577,21 @@ function CoachCohorts() {
         </section>
 
         {levels.length > 0 && (
-          <section className="mt-[var(--s6)]">
-            <h2 className="t-command text-[length:var(--t-lg)]">The ladder</h2>
-            <ol className="mt-[var(--s4)] flex flex-col gap-[var(--s3)]">
+          <section {...hang('mt-[var(--s6)]', s.climb)}>
+            <h2 {...hang('t-command text-[length:var(--t-lg)]', s.sign)}>The ladder</h2>
+            <ol {...hang('mt-[var(--s4)] flex flex-col gap-[var(--s3)]', s.ladder)}>
               {levels.map((level) => (
                 <li
                   key={level.level_key}
-                  className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]"
+                  {...hang('rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]', s.rung, true)}
                 >
-                  <div className="flex items-baseline gap-[var(--s3)]">
+                  <div {...hang('flex items-baseline gap-[var(--s3)]', s.step)}>
                     <span className="plaque">{level.ordinal}</span>
-                    <h3 className="t-command text-[length:var(--t-sm)]">{level.display_name}</h3>
+                    <h3 {...hang('t-command text-[length:var(--t-sm)]', s.small)}>{level.display_name}</h3>
                   </div>
                   {/* The observable test is the whole point of a level: what a
                       coach must SEE to assign it, rather than a feeling. */}
-                  <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">{level.observable_test}</p>
+                  <p {...hang('t-body mt-[var(--s2)] text-[color:var(--bone-300)]', s.says)}>{level.observable_test}</p>
                 </li>
               ))}
             </ol>

@@ -47,6 +47,7 @@ test('the store has a way back to the front page', async () => {
   });
 
   expect(screen.getByRole('link', { name: 'Back to the front page' }).getAttribute('href')).toBe('/');
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Gear Store');
 });
 
 // A signed-in reader goes to their own home, not the public page (layout

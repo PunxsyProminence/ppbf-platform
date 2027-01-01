@@ -1,13 +1,15 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { isOrganizationAdminSessionRole, usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
 import { fetchAllResearchRequirements } from '@/client/researchRequirementsList';
 import { evidenceReviewLine, type EvidenceApprovalState, type EvidenceVerificationState } from '../researchLabels';
+import s from '../ReadingDesk.module.css';
 
 // The missing surface for issue #345's submission-review lifecycle. The
 // requirement/gap workspace (/research) already lets a curator SUBMIT a
@@ -93,13 +95,20 @@ function formatProvenance(provenance: Record<string, unknown> | undefined): stri
 }
 
 export default function ResearchSubmissionReviewPage() {
+  // The page's own drawing in the new look: the reading desk, with a tray for each question and what was sent in for it as
+  // sheets. One page, two drawings: the reads, the actions and the words are the same lines below. A verdict is only ever
+  // told by its tag; every sheet is drawn alike.
+  const newLook = useRoomLook('researchDesk') === 'new';
+  const hang = (old: string, desk: string, paper = false, own = false) =>
+    newLook ? { className: desk, ...(paper ? { 'data-paper': true } : {}), ...(own ? { 'data-own': true } : {}) } : { className: old };
   const [requirements, setRequirements] = useState<OpenRequirement[]>([]);
   const [submissionsByRequirement, setSubmissionsByRequirement] = useState<Record<number, SubmissionRow[]>>({});
   const [sourceTitles, setSourceTitles] = useState<Record<string, LibrarySourceOption>>({});
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
   const [reviewNoteDrafts, setReviewNoteDrafts] = useState<Record<string, string>>({});
-  const [busySubmissionId, setBusySubmissionId] = useState<string | null>(null);
+  // Every submission whose verdict is on its way: one answered never lets go of another.
+  const [busySubmissionIds, setBusySubmissionIds] = useState<ReadonlySet<string>>(new Set());
   const [submissionMessages, setSubmissionMessages] = useState<Record<string, string>>({});
   // Closing is a coach's or organization admin's act (OD-2026-10-06-003); the
   // platform owner reviews its own shelf here but closes no gym requirement.
@@ -107,6 +116,16 @@ export default function ResearchSubmissionReviewPage() {
   const mayClose = isOrganizationAdminSessionRole(session.role);
   const [closingSubmissionId, setClosingSubmissionId] = useState<string | null>(null);
   const [closedRequirements, setClosedRequirements] = useState<Record<number, string>>({});
+  // A closed question leaves the desk with the button that was pressed. In the new look the line that says so, at the top of
+  // the page, is brought into sight and takes the keyboard with it.
+  const closedRef = useRef<HTMLElement>(null);
+  const closedCount = Object.keys(closedRequirements).length;
+  useEffect(() => {
+    // Only when the keyboard was left on nothing, never from somebody who has gone on to something else.
+    if (!newLook || closedCount === 0 || (document.activeElement && document.activeElement !== document.body)) return;
+    closedRef.current?.focus({ preventScroll: true });
+    closedRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [newLook, closedCount]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -176,7 +195,7 @@ export default function ResearchSubmissionReviewPage() {
   }, []);
 
   async function handleReview(submissionId: string, requirementId: number, applicabilityState: Exclude<ApplicabilityState, 'unreviewed'>) {
-    setBusySubmissionId(submissionId);
+    setBusySubmissionIds((current) => new Set(current).add(submissionId));
     setSubmissionMessages((current) => ({ ...current, [submissionId]: '' }));
     try {
       const reviewNote = (reviewNoteDrafts[submissionId] ?? '').trim();
@@ -217,7 +236,7 @@ export default function ResearchSubmissionReviewPage() {
         [submissionId]: error instanceof Error ? error.message : 'Unable to record the review.',
       }));
     } finally {
-      setBusySubmissionId(null);
+      setBusySubmissionIds((current) => new Set([...current].filter((id) => id !== submissionId)));
     }
   }
 
@@ -269,6 +288,134 @@ export default function ResearchSubmissionReviewPage() {
     0,
   );
   const countsKnown = !loading && !errorMessage;
+  const nothingRead = !countsKnown && requirementsWithSubmissions.length === 0;
+
+  const trays = requirementsWithSubmissions.map((requirement) => {
+    const submissions = submissionsByRequirement[requirement.research_requirement_id] ?? [];
+    return (
+      <section
+        key={requirement.research_requirement_id}
+        {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)] space-y-[var(--s4)]', s.tray)}
+      >
+        <div {...(newLook ? { className: s.question, 'data-paper': true } : {})}>
+          {/* PAPER_LABEL sets --hide-600, which is a paper ink. This
+              label stands on mat-leather, where the sheet's own .t-label
+              (bone-300) is the tuned voice; the paper ink was dark on
+              dark. */}
+          <p {...hang('t-label', '')}>{requirement.source_event_name}</p>
+          <h2 {...(newLook ? { className: 't-command' } : { className: 't-command mt-[var(--s2)]', style: { fontSize: 'var(--t-md)' } })}>
+            {requirement.research_requirement}
+          </h2>
+          <p {...hang('t-muted mt-[var(--s2)]', '')}>Gap: {requirement.knowledge_gap}</p>
+        </div>
+
+        <div {...hang('space-y-[var(--s3)]', s.sheets)}>
+          {submissions.map((submission) => {
+            const badge = APPLICABILITY_BADGES[submission.applicability_state];
+            const source = submission.source_id ? sourceTitles[submission.source_id] : undefined;
+            const sourceLabel = source
+              ? `${source.title} (${source.source_type})`
+              : submission.source_id ? `Source ${submission.source_id}` : 'Unnamed source';
+            const provenanceLine = formatProvenance(submission.provenance);
+            const evidenceReview = evidenceReviewLine(source);
+            const busy = busySubmissionIds.has(submission.submission_id);
+            const message = submissionMessages[submission.submission_id];
+            return (
+              <article
+                key={submission.submission_id}
+                {...hang('mat-paper rounded-[var(--r-sm)] p-[var(--s5)] relative', s.sheet, true)}
+              >
+                {newLook ? null : <span className="pin pin--brass" aria-hidden="true" />}
+                <div {...hang('flex flex-wrap items-start justify-between gap-[var(--s3)]', s.about)}>
+                  <div>
+                    <p {...hang('t-typed text-[length:var(--t-md)] font-bold', s.title)}>
+                      {sourceLabel}
+                    </p>
+                    {evidenceReview ? (
+                      <p {...hang('t-typed mt-[var(--s2)] text-[length:var(--t-sm)]', s.line)}>
+                        {evidenceReview}{' '}
+                        <Link href="/evidence" className="underline">Evidence Review Queue</Link>
+                      </p>
+                    ) : null}
+                    {submission.submission_note ? (
+                      <p {...hang('t-typed mt-[var(--s2)] text-[length:var(--t-sm)]', s.line)}>{submission.submission_note}</p>
+                    ) : null}
+                    {provenanceLine ? (
+                      <p {...hang('t-data mt-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--hide-700)]', s.line)}>{provenanceLine}</p>
+                    ) : null}
+                  </div>
+                  <span className={badge.className}>
+                    <i aria-hidden="true">{badge.glyph}</i>
+                    {badge.label}
+                  </span>
+                </div>
+
+                {/* .t-muted pins --bone-400, tuned for leather; this
+                    article is mat-paper, and the sheet restates
+                    t-body/t-label/t-command/t-eyebrow for paper but not
+                    t-muted, so these three lines were bone on paper at
+                    about 2:1. They take the typed paper voice and the
+                    caption ink the rest of this card already uses. */}
+                {submission.applicability_state !== 'unreviewed' && submission.review_note ? (
+                  <p {...hang('t-typed mt-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--hide-600)]', s.wrote)}>
+                    Review note: {submission.review_note}
+                  </p>
+                ) : null}
+
+                <div {...hang('mt-[var(--s4)] space-y-[var(--s3)] border-t border-[color:rgba(51,41,27,.26)] pt-[var(--s4)]', s.act)}>
+                  <label {...hang('field', s.note)}>
+                    <span {...hang(PAPER_LABEL, s.kind)}>Review note (optional)</span>
+                    <textarea
+                      className={newLook ? 'textarea' : 'textarea h-[55px]'}
+                      value={reviewNoteDrafts[submission.submission_id] ?? ''}
+                      onChange={(event) =>
+                        setReviewNoteDrafts((current) => ({ ...current, [submission.submission_id]: event.target.value }))
+                      }
+                    />
+                  </label>
+                  <div {...hang('flex flex-wrap gap-[var(--s3)]', s.verdicts)}>
+                    {REVIEW_VERDICTS.map((verdict) => (
+                      <button
+                        key={verdict}
+                        type="button"
+                        // Not while a close is in flight: a verdict changed under it
+                        // would land on a requirement that has just left the queue.
+                        disabled={busy || closingSubmissionId !== null}
+                        onClick={() => void handleReview(submission.submission_id, requirement.research_requirement_id, verdict)}
+                        className={`${verdict === submission.applicability_state ? 'btn' : 'btn btn--ghost'} disabled:cursor-not-allowed disabled:opacity-60`}
+                      >
+                        {`Mark ${VERDICT_LABEL[verdict]}`}
+                      </button>
+                    ))}
+                  </div>
+                  {mayClose && submission.applicability_state === 'responsive' ? (
+                    <button
+                      type="button"
+                      disabled={busy || closingSubmissionId !== null}
+                      onClick={() => void handleClose(submission.submission_id, requirement)}
+                      className="btn disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {closingSubmissionId === submission.submission_id ? 'Closing…' : 'Close requirement with this submission'}
+                    </button>
+                  ) : null}
+                  {busy ? (
+                    <p {...hang('t-typed text-[length:var(--t-sm)] text-[color:var(--hide-600)]', '')} role="status">
+                      Saving…
+                    </p>
+                  ) : null}
+                  {!busy && message ? (
+                    <p {...hang('t-typed text-[length:var(--t-sm)] text-[color:var(--hide-600)]', '')} role="status">
+                      {message}
+                    </p>
+                  ) : null}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+    );
+  });
 
   return (
     <RoleStandaloneView
@@ -278,18 +425,18 @@ export default function ResearchSubmissionReviewPage() {
       room="file"
       breadcrumbs={[{ label: 'Research Inbox', href: '/research' }, { label: 'Submission Review' }]}
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+      <div {...hang('space-y-[var(--s5)]', s.room)}>
+        <header {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.head)}>
           <p className="t-eyebrow">SHADOW Research</p>
-          <h1 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-xl)' }}>
+          <h1 className="t-command mt-[var(--s2)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>
             Submission Review
           </h1>
-          <p className="t-body mt-[var(--s3)] max-w-[64ch]">
+          <p {...hang('t-body mt-[var(--s3)] max-w-[64ch]', s.lead)}>
             Sources submitted against open research requirements. A submission never resolves a
             requirement by itself -- review it here as responsive, partially responsive, not
             responsive, or a duplicate link.
           </p>
-          <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
+          <div {...hang('mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]', s.counts)}>
             {/* Withheld as '--' unless every read answered: a partial or
                 failed load would print an undercount that looks measured. */}
             <span className="plaque">SUBMISSIONS: {countsKnown ? String(totalSubmissions) : '--'}</span>
@@ -298,157 +445,40 @@ export default function ResearchSubmissionReviewPage() {
         </header>
 
         {errorMessage ? (
-          <section role="alert" className="mat-leather rounded-[var(--r-md)] border-2 border-[color:var(--restricted)] p-[var(--s4)]">
+          <section role="alert" {...hang('mat-leather rounded-[var(--r-md)] border-2 border-[color:var(--restricted)] p-[var(--s4)]', s.failed, true)}>
             <span className="badge badge--restricted">
               <i>▲</i>Unable to Load
             </span>
-            <p className="t-body mt-[var(--s3)]">{errorMessage}</p>
+            <p {...hang('t-body mt-[var(--s3)]', '')}>{errorMessage}</p>
           </section>
         ) : null}
 
-        {Object.keys(closedRequirements).length > 0 ? (
-          <section role="status" aria-label="Closed requirements" className="mat-leather rounded-[var(--r-md)] p-[var(--s4)] space-y-[var(--s1)]">
+        {closedCount > 0 ? (
+          <section role="status" aria-label="Closed requirements" {...(newLook ? { ref: closedRef, tabIndex: -1 } : {})} {...hang('mat-leather rounded-[var(--r-md)] p-[var(--s4)] space-y-[var(--s1)]', s.closed, true)}>
             {Object.entries(closedRequirements).map(([id, text]) => (
-              <p key={id} className="t-body">Closed on a Responsive submission: {text}</p>
+              <p key={id} {...hang('t-body', '')}>Closed on a Responsive submission: {text}</p>
             ))}
           </section>
         ) : null}
 
         {!loading && !errorMessage && requirementsWithSubmissions.length === 0 ? (
-          <section className="mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]">
-            <p className={PAPER_LABEL}>Empty State</p>
-            <p className="t-typed mt-[var(--s2)] text-[length:var(--t-sm)]">
+          <section {...hang('mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]', s.slip, true)}>
+            <p {...hang(PAPER_LABEL, s.kind)}>Empty State</p>
+            <p {...hang('t-typed mt-[var(--s2)] text-[length:var(--t-sm)]', '')}>
               No sources have been submitted against an open requirement yet.
             </p>
           </section>
         ) : null}
 
-        {requirementsWithSubmissions.map((requirement) => {
-          const submissions = submissionsByRequirement[requirement.research_requirement_id] ?? [];
-          return (
-            <section
-              key={requirement.research_requirement_id}
-              className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)] space-y-[var(--s4)]"
-            >
-              <div>
-                {/* PAPER_LABEL sets --hide-600, which is a paper ink. This
-                    label stands on mat-leather, where the sheet's own .t-label
-                    (bone-300) is the tuned voice; the paper ink was dark on
-                    dark. */}
-                <p className="t-label">{requirement.source_event_name}</p>
-                <h2 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-md)' }}>
-                  {requirement.research_requirement}
-                </h2>
-                <p className="t-muted mt-[var(--s2)]">Gap: {requirement.knowledge_gap}</p>
-              </div>
-
-              <div className="space-y-[var(--s3)]">
-                {submissions.map((submission) => {
-                  const badge = APPLICABILITY_BADGES[submission.applicability_state];
-                  const source = submission.source_id ? sourceTitles[submission.source_id] : undefined;
-                  const sourceLabel = source
-                    ? `${source.title} (${source.source_type})`
-                    : submission.source_id ? `Source ${submission.source_id}` : 'Unnamed source';
-                  const provenanceLine = formatProvenance(submission.provenance);
-                  const evidenceReview = evidenceReviewLine(source);
-                  const busy = busySubmissionId === submission.submission_id;
-                  const message = submissionMessages[submission.submission_id];
-                  return (
-                    <article
-                      key={submission.submission_id}
-                      className="mat-paper rounded-[var(--r-sm)] p-[var(--s5)] relative"
-                    >
-                      <span className="pin pin--brass" aria-hidden="true" />
-                      <div className="flex flex-wrap items-start justify-between gap-[var(--s3)]">
-                        <div>
-                          <p className="t-typed text-[length:var(--t-md)] font-bold">
-                            {sourceLabel}
-                          </p>
-                          {evidenceReview ? (
-                            <p className="t-typed mt-[var(--s2)] text-[length:var(--t-sm)]">
-                              {evidenceReview}{' '}
-                              <Link href="/evidence" className="underline">Evidence Review Queue</Link>
-                            </p>
-                          ) : null}
-                          {submission.submission_note ? (
-                            <p className="t-typed mt-[var(--s2)] text-[length:var(--t-sm)]">{submission.submission_note}</p>
-                          ) : null}
-                          {provenanceLine ? (
-                            <p className="t-data mt-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--hide-700)]">{provenanceLine}</p>
-                          ) : null}
-                        </div>
-                        <span className={badge.className}>
-                          <i aria-hidden="true">{badge.glyph}</i>
-                          {badge.label}
-                        </span>
-                      </div>
-
-                      {/* .t-muted pins --bone-400, tuned for leather; this
-                          article is mat-paper, and the sheet restates
-                          t-body/t-label/t-command/t-eyebrow for paper but not
-                          t-muted, so these three lines were bone on paper at
-                          about 2:1. They take the typed paper voice and the
-                          caption ink the rest of this card already uses. */}
-                      {submission.applicability_state !== 'unreviewed' && submission.review_note ? (
-                        <p className="t-typed mt-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--hide-600)]">
-                          Review note: {submission.review_note}
-                        </p>
-                      ) : null}
-
-                      <div className="mt-[var(--s4)] space-y-[var(--s3)] border-t border-[color:rgba(51,41,27,.26)] pt-[var(--s4)]">
-                        <label className="field">
-                          <span className={PAPER_LABEL}>Review note (optional)</span>
-                          <textarea
-                            className="textarea h-[55px]"
-                            value={reviewNoteDrafts[submission.submission_id] ?? ''}
-                            onChange={(event) =>
-                              setReviewNoteDrafts((current) => ({ ...current, [submission.submission_id]: event.target.value }))
-                            }
-                          />
-                        </label>
-                        <div className="flex flex-wrap gap-[var(--s3)]">
-                          {REVIEW_VERDICTS.map((verdict) => (
-                            <button
-                              key={verdict}
-                              type="button"
-                              // Not while a close is in flight: a verdict changed under it
-                              // would land on a requirement that has just left the queue.
-                              disabled={busy || closingSubmissionId !== null}
-                              onClick={() => void handleReview(submission.submission_id, requirement.research_requirement_id, verdict)}
-                              className={`${verdict === submission.applicability_state ? 'btn' : 'btn btn--ghost'} disabled:cursor-not-allowed disabled:opacity-60`}
-                            >
-                              {`Mark ${VERDICT_LABEL[verdict]}`}
-                            </button>
-                          ))}
-                        </div>
-                        {mayClose && submission.applicability_state === 'responsive' ? (
-                          <button
-                            type="button"
-                            disabled={busy || closingSubmissionId !== null}
-                            onClick={() => void handleClose(submission.submission_id, requirement)}
-                            className="btn disabled:cursor-not-allowed disabled:opacity-60"
-                          >
-                            {closingSubmissionId === submission.submission_id ? 'Closing…' : 'Close requirement with this submission'}
-                          </button>
-                        ) : null}
-                        {busy ? (
-                          <p className="t-typed text-[length:var(--t-sm)] text-[color:var(--hide-600)]" role="status">
-                            Saving…
-                          </p>
-                        ) : null}
-                        {!busy && message ? (
-                          <p className="t-typed text-[length:var(--t-sm)] text-[color:var(--hide-600)]" role="status">
-                            {message}
-                          </p>
-                        ) : null}
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            </section>
-          );
-        })}
+        {newLook ? (
+          <div className={s.desk}>
+            <div className={`${s.ground} ${s.trays}`}>
+              {/* Down while the questions are on their way or could not be read, and nothing is on the desk. */}
+              {nothingRead ? <div className={s.rolltop} aria-hidden="true" /> : null}
+              {trays}
+            </div>
+          </div>
+        ) : trays}
       </div>
     </RoleStandaloneView>
   );

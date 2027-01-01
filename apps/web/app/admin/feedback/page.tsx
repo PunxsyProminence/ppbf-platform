@@ -6,6 +6,10 @@ import { apiBase } from '@/lib/apiBase';
 import { FEEDBACK_ACKNOWLEDGEMENT } from '@/lib/feedbackWording';
 import { formatGymStamp } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import { clearOfTheBars } from '../../coach/class-plans/clearOfTheBars';
+import s from './SuggestionBox.module.css';
 
 /**
  * The queue an administrator works.
@@ -23,6 +27,12 @@ import BackHome from '@/components/BackHome';
  * arrive first from the server, and they render first, in their own banded
  * section, above everything else on the page.
  */
+
+/** One page, two drawings: the reads, the order, the words and the buttons are the same lines below, and only what a
+    part is drawn on is chosen here. `paper` is a sheet of the room's own: dark ink on it. */
+type Draw = (old: string, tin: string, paper?: boolean) => { className: string; 'data-paper'?: true };
+const drawIn = (newLook: boolean): Draw => (old, tin, paper = false) =>
+  newLook ? { className: tin, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
 
 const TRIAGE_STATUSES = ['new', 'triaged', 'planned', 'declined', 'done'] as const;
 type TriageStatus = (typeof TRIAGE_STATUSES)[number];
@@ -91,6 +101,9 @@ function triageBadge(status: TriageStatus): { className: string; glyph: string }
 }
 
 interface SubmissionCardProps {
+  readonly newLook: boolean;
+  /** It hangs with the closed ones: once done or declined, its slip is on the spike. */
+  readonly amongClosed?: boolean;
   readonly item: FeedbackItem;
   readonly scope: Scope;
   /** Sends this report's status and its typed note; the page keeps the note, the answer and the saving mark. */
@@ -125,7 +138,8 @@ function noteEntries(note: string): string[] {
   return note.split(/\n\n(?=Added [^\n]* by [^\n]*:\n)/);
 }
 
-function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSaving, choice }: SubmissionCardProps) {
+function SubmissionCard({ newLook, amongClosed = false, item, scope, onSave, note, setNote, answerLine, isSaving, choice }: SubmissionCardProps) {
+  const draw = drawIn(newLook);
   const isSafeguarding = item.route === 'safeguarding';
   // The box follows the report until this person changes it. Once they have,
   // their choice is kept with the status the report had when they made it.
@@ -140,36 +154,43 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
 
   return (
     <article
-      className={
+      {...draw(
         isSafeguarding
           ? 'mat-leather--raised rounded-[var(--r-lg)] border border-[color:var(--restricted)] p-[var(--s4)]'
-          : 'mat-leather rounded-[var(--r-lg)] border border-[color:var(--hide-700)] p-[var(--s4)]'
-      }
+          : 'mat-leather rounded-[var(--r-lg)] border border-[color:var(--hide-700)] p-[var(--s4)]',
+        [
+          s.slip,
+          isSafeguarding ? s.person : s.plain,
+          scope === 'organization' ? s.worked : '',
+          amongClosed && !OPEN_STATUSES.has(item.triage_status) ? s.spiked : '',
+        ].filter(Boolean).join(' '),
+        true,
+      )}
     >
       {isSafeguarding ? (
-        <p className="mb-[var(--s3)]">
+        <p {...draw('mb-[var(--s3)]', s.flag)}>
           <span className="badge badge--restricted"><i>▲</i>Safeguarding — a person must read this</span>
         </p>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-[var(--s2)] font-mono text-[length:var(--t-xs)] uppercase tracking-[0.12em] text-[color:var(--bone-400)]">
-        <span className="rounded-[var(--r-sm)] border border-[color:var(--hide-600)] bg-[var(--hide-900)] px-[var(--s2)] py-[var(--s1)] text-[color:var(--bone-300)]">
+      <div {...draw('flex flex-wrap items-center gap-[var(--s2)] font-mono text-[length:var(--t-xs)] uppercase tracking-[0.12em] text-[color:var(--bone-400)]', s.facts)}>
+        <span {...draw('rounded-[var(--r-sm)] border border-[color:var(--hide-600)] bg-[var(--hide-900)] px-[var(--s2)] py-[var(--s1)] text-[color:var(--bone-300)]', s.fact)}>
           {item.submitted_by_role}
         </span>
-        <span className="rounded-[var(--r-sm)] border border-[color:var(--hide-600)] bg-[var(--hide-900)] px-[var(--s2)] py-[var(--s1)] text-[color:var(--bone-300)]">
+        <span {...draw('rounded-[var(--r-sm)] border border-[color:var(--hide-600)] bg-[var(--hide-900)] px-[var(--s2)] py-[var(--s1)] text-[color:var(--bone-300)]', s.fact)}>
           {item.kind}
         </span>
         {scope === 'platform' && item.organization_name ? (
-          <span className="rounded-[var(--r-sm)] border border-[color:var(--hide-600)] bg-[var(--hide-900)] px-[var(--s2)] py-[var(--s1)] text-[color:var(--bone-300)]">
+          <span {...draw('rounded-[var(--r-sm)] border border-[color:var(--hide-600)] bg-[var(--hide-900)] px-[var(--s2)] py-[var(--s1)] text-[color:var(--bone-300)]', s.fact)}>
             {item.organization_name}
           </span>
         ) : null}
         {scope === 'organization' && item.submitter_name ? (
-          <span className="rounded-[var(--r-sm)] border border-[color:var(--hide-600)] bg-[var(--hide-900)] px-[var(--s2)] py-[var(--s1)] text-[color:var(--bone-300)]">
+          <span {...draw('rounded-[var(--r-sm)] border border-[color:var(--hide-600)] bg-[var(--hide-900)] px-[var(--s2)] py-[var(--s1)] text-[color:var(--bone-300)]', s.fact)}>
             {item.submitter_name}
           </span>
         ) : null}
-        <span className="t-data text-[color:var(--bone-400)]">{formatWhen(item.created_at)}</span>
+        <span {...draw('t-data text-[color:var(--bone-400)]', s.when)}>{formatWhen(item.created_at)}</span>
         <span className={statusBadge.className}><i>{statusBadge.glyph}</i>{item.triage_status}</span>
       </div>
 
@@ -182,19 +203,19 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
         text somewhere it should not be found.
       */}
       {item.body === null || item.body === '' ? (
-        <p className="mt-[var(--s3)] border-l-2 border-[color:var(--hide-600)] bg-[var(--hide-900)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-sm)] leading-6 text-[color:var(--bone-400)]">
+        <p {...draw('mt-[var(--s3)] border-l-2 border-[color:var(--hide-600)] bg-[var(--hide-900)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-sm)] leading-6 text-[color:var(--bone-400)]', s.withheld)}>
           Withheld. This was routed to a person at {item.organization_name ?? 'the gym'}, and what the
           submitter wrote stays with them. Nothing failed to load and there is nothing to open.
         </p>
       ) : (
-        <p className="t-body mt-[var(--s3)] whitespace-pre-wrap">{item.body}</p>
+        <p {...draw('t-body mt-[var(--s3)] whitespace-pre-wrap', s.words)}>{item.body}</p>
       )}
 
       {item.triage_note ? (
         // Oldest first, newest last.
-        <div className="mt-[var(--s3)] space-y-[var(--s2)]">
+        <div {...draw('mt-[var(--s3)] space-y-[var(--s2)]', s.notes)}>
           {noteEntries(item.triage_note).map((entry, index) => (
-            <p key={index} className="whitespace-pre-wrap border-l-2 border-[color:var(--brass-700)] bg-[var(--hide-900)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-sm)] leading-6 text-[color:var(--bone-300)] [overflow-wrap:anywhere]">
+            <p key={index} {...draw('whitespace-pre-wrap border-l-2 border-[color:var(--brass-700)] bg-[var(--hide-900)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-sm)] leading-6 text-[color:var(--bone-300)] [overflow-wrap:anywhere]', s.note)}>
               {entry}
             </p>
           ))}
@@ -202,7 +223,7 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
       ) : null}
 
       {scope === 'organization' ? (
-        <div className="mt-[var(--s4)] space-y-[var(--s2)] border-t border-[color:var(--hide-600)] pt-[var(--s3)]">
+        <div {...draw('mt-[var(--s4)] space-y-[var(--s2)] border-t border-[color:var(--hide-600)] pt-[var(--s3)]', s.ticket)}>
           <label className="t-label block">
             Status
             <select
@@ -222,7 +243,7 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
             </select>
           </label>
           {movedSince ? (
-            <div id={`moved-${item.submission_id}`} tabIndex={-1} role={askedToChoose ? 'alert' : undefined} className="space-y-[var(--s2)] text-[length:var(--t-sm)] text-[color:var(--bone-100)]">
+            <div id={`moved-${item.submission_id}`} tabIndex={-1} role={askedToChoose ? 'alert' : undefined} {...draw('space-y-[var(--s2)] text-[length:var(--t-sm)] text-[color:var(--bone-100)]', s.moved)}>
               <p>This report was marked {item.triage_status} while you were here. You chose {status}.</p>
               <div className="flex flex-wrap gap-[var(--s2)]">
                 <button type="button" className="btn btn--ghost" onClick={() => { setChosen({ status, from: item.triage_status }); setAskedToChoose(false); }}>
@@ -276,7 +297,7 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
           </button>
           {answerLine ? (
             // tabIndex -1: focus is sent here when the card has moved and its button has gone.
-            <p id={`answer-${item.submission_id}`} tabIndex={-1} role="status" className="text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]">{answerLine}</p>
+            <p id={`answer-${item.submission_id}`} tabIndex={-1} role="status" {...draw('text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]', s.answer)}>{answerLine}</p>
           ) : null}
         </div>
       ) : null}
@@ -285,6 +306,9 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
 }
 
 export default function FeedbackTriagePage() {
+  // The page's own drawing in the new look: the tin box on the wall, opened, and every slip out of it unfolded.
+  const newLook = useRoomLook('suggestionBox') === 'new';
+  const draw = drawIn(newLook);
   const [scope, setScope] = useState<Scope>('organization');
   // Open reports (the gym's view), or the owner's whole cross-gym list.
   const [items, setItemsState] = useState<FeedbackItem[]>([]);
@@ -398,6 +422,11 @@ export default function FeedbackTriagePage() {
     [notes, allRows],
   );
 
+  // The box on the wall stays shut until a list has come out of it, and is locked when one could not be read, so that is
+  // never taken for an empty one. Until there is an answer it has no lock on it: nothing has been refused yet. Slips from
+  // the last list that could be read keep it open, with the failure said on its front.
+  const lid = !isLoaded ? 'waiting' : !errorMessage || allRows.length > 0 ? 'up' : 'shut';
+
   const statusNow = (submissionId: string): TriageStatus | null =>
     [...itemsRef.current, ...closedRef.current].find((item) => item.submission_id === submissionId)?.triage_status ?? null;
 
@@ -510,7 +539,7 @@ export default function FeedbackTriagePage() {
   return (
     <RoleSessionGate allowedRoles={['admin', 'platform_owner']}>
       <main className="room room--clinic min-h-screen">
-        <div className="mx-auto w-full max-w-5xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
+        <div {...draw('mx-auto w-full max-w-5xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', s.room)} onKeyUp={newLook ? clearOfTheBars : undefined}>
           {/* Room DNA (clinic): cabinetry, the green banker's shade, and the
               blackletter reserved for the clinic masthead at display size only.
               The eyebrow states --brass-200 because --brass-400 is 3.34:1 on
@@ -518,11 +547,14 @@ export default function FeedbackTriagePage() {
           {/* Never nearer the edge than 73px: the shade is 89px and its pool of
               light 233px, centred, so 8% alone put the light past a phone's
               screen and widened the page (#1482 item 5). Unchanged above ~900px. */}
-          <i aria-hidden="true" className="lamp lamp--green right-[max(8%,73px)]" />
-          <header className="mat-wood space-y-[var(--s3)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+          {newLook ? null : <i aria-hidden="true" className="lamp lamp--green right-[max(8%,73px)]" />}
+          <header
+            {...draw('mat-wood space-y-[var(--s3)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.box)}
+            {...(newLook ? { 'data-own': true, 'data-lid': lid } : {})}
+          >
             <p className="t-eyebrow text-[color:var(--brass-200)]">Safety</p>
-            <h1 className="t-gothic text-[color:var(--bone-100)]" style={{ fontSize: 'var(--t-2xl)' }}>Feedback Triage</h1>
-            <p className="t-body max-w-3xl">
+            <h1 {...draw('t-gothic text-[color:var(--bone-100)]', s.nameplate)} style={newLook ? undefined : { fontSize: 'var(--t-2xl)' }}>Feedback Triage</h1>
+            <p {...draw('t-body max-w-3xl', s.card)}>
               {scope === 'platform'
                 ? 'Every gym, with the person who wrote each one reduced to their role and their gym. This view shows whether a frustration is one person or a pattern; the gym that received a submission is the one that works it.'
                 : 'Every open report this gym has been told about, with anything an athlete wrote about being hurt or frightened at the top. Closed reports are below.'}
@@ -544,8 +576,11 @@ export default function FeedbackTriagePage() {
             ) : null}
           </header>
 
+          {/* The old look says nothing while the list is on its way; here a shut box would say it for us, wrongly. */}
+          {newLook && !isLoaded ? <p role="status" className={s.slate} data-paper>Loading…</p> : null}
+
           {notesNotSent.map(([id, text]) => (
-            <div key={id} role="status" className="alert alert--warning mt-[var(--s5)]">
+            <div key={id} role="status" className={newLook ? 'alert alert--warning' : 'alert alert--warning mt-[var(--s5)]'}>
               <span className="alert-icon" aria-hidden="true">▲</span>
               <div className="alert-body">
                 <p className="alert-title">No longer in the list</p>
@@ -560,9 +595,9 @@ export default function FeedbackTriagePage() {
 
           {/* Counted by status over every row on the page, wherever it sits: only open safeguarding reports. None open, no banner. */}
           {openSafeguarding > 0 ? (
-            <section className="mt-[var(--s5)]">
-              <div className="mat-leather--raised rounded-[var(--r-lg)] border border-[color:var(--restricted)] px-[var(--s4)] py-[var(--s3)]">
-                <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+            <section className={newLook ? undefined : 'mt-[var(--s5)]'}>
+              <div {...draw('mat-leather--raised rounded-[var(--r-lg)] border border-[color:var(--restricted)] px-[var(--s4)] py-[var(--s3)]', s.today, true)}>
+                <h2 className="t-command" style={newLook ? undefined : { fontSize: 'var(--t-lg)' }}>
                   {openSafeguarding === 1
                     ? '1 submission needs a person today'
                     : `${openSafeguarding} submissions need a person today`}
@@ -582,10 +617,11 @@ export default function FeedbackTriagePage() {
           ) : null}
 
           {safeguarding.length > 0 ? (
-            <section className="mt-[var(--s5)]">
-              <div className="grid gap-[var(--s4)]">
+            <section className={newLook ? undefined : 'mt-[var(--s5)]'}>
+              <div {...draw('grid gap-[var(--s4)]', s.slips)}>
                 {safeguarding.map((item) => (
                   <SubmissionCard
+                    newLook={newLook}
                     key={item.submission_id}
                     item={item}
                     scope={scope}
@@ -602,13 +638,14 @@ export default function FeedbackTriagePage() {
           ) : null}
 
           {product.length > 0 ? (
-            <section className="mt-[var(--s6)]">
-              <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+            <section className={newLook ? undefined : 'mt-[var(--s6)]'}>
+              <h2 {...draw('t-command', s.strip)} style={newLook ? undefined : { fontSize: 'var(--t-lg)' }}>
                 Bugs, frustrations and ideas
               </h2>
-              <div className="mt-[var(--s4)] grid gap-[var(--s4)]">
+              <div {...draw('mt-[var(--s4)] grid gap-[var(--s4)]', s.slips)}>
                 {product.map((item) => (
                   <SubmissionCard
+                    newLook={newLook}
                     key={item.submission_id}
                     item={item}
                     scope={scope}
@@ -625,29 +662,31 @@ export default function FeedbackTriagePage() {
           ) : null}
 
           {scope === 'organization' && isLoaded && !errorMessage && items.length === 0 && (closed.length > 0 || closedMore) ? (
-            <p className="t-body mt-[var(--s5)]">No open reports.</p>
+            <p {...draw('t-body mt-[var(--s5)]', s.slate, true)}>No open reports.</p>
           ) : null}
 
           {scope === 'organization' && (closed.length > 0 || closedMore) ? (
-            <section className="mt-[var(--s6)]">
-              <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Closed reports</h2>
+            <section {...draw('mt-[var(--s6)]', s.closed)}>
+              <h2 {...draw('t-command', s.strip)} style={newLook ? undefined : { fontSize: 'var(--t-lg)' }}>Closed reports</h2>
               <button
                 type="button"
-                className="btn btn--ghost mt-[var(--s3)]"
+                className={newLook ? 'btn btn--ghost' : 'btn btn--ghost mt-[var(--s3)]'}
                 aria-expanded={showClosed}
                 onClick={() => setShowClosed((shown) => !shown)}
               >
                 {showClosed ? 'Hide closed' : 'Show closed'}
               </button>
               {showClosed && closedMore ? (
-                <p className="t-body mt-[var(--s3)]">
+                <p {...draw('t-body mt-[var(--s3)]', s.slate, true)}>
                   Showing the newest {CLOSED_SHOWN} closed reports. Older closed reports are not shown here.
                 </p>
               ) : null}
               {closedShown.length > 0 ? (
-                <div className="mt-[var(--s4)] grid gap-[var(--s4)]">
+                <div {...draw('mt-[var(--s4)] grid gap-[var(--s4)]', s.slips)}>
                   {closedShown.map((item) => (
                     <SubmissionCard
+                      newLook={newLook}
+                      amongClosed
                       key={item.submission_id}
                       item={item}
                       scope={scope}
@@ -665,10 +704,10 @@ export default function FeedbackTriagePage() {
           ) : null}
 
           {isLoaded && !errorMessage && items.length === 0 && closed.length === 0 ? (
-            <p className="t-body mt-[var(--s6)]">Nobody has sent anything yet.</p>
+            <p {...draw('t-body mt-[var(--s6)]', s.slate, true)}>Nobody has sent anything yet.</p>
           ) : null}
 
-          <div className="mt-[var(--s6)]">
+          <div className={newLook ? undefined : 'mt-[var(--s6)]'}>
             <BackHome />
           </div>
         </div>

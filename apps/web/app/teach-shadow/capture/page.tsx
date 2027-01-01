@@ -20,7 +20,12 @@ import {
   type CameraAngle,
   type CameraHeight,
 } from '@/src/server/pilot/teachShadow/cameraFacts';
+import { Laid, Pulled, useBench } from '../bench';
+import s from '../TapeBench.module.css';
+import t from './CameraBench.module.css';
 import TakeMarksPanel, { type TakeMarksWire } from './TakeMarksPanel';
+import { useUnderTheBar } from '@/components/useUnderTheBar';
+import { useInSight, useStayed } from './useWordInSight';
 
 /*
  * TEACH SHADOW: the capture surface.
@@ -201,6 +206,9 @@ async function appendHowFilmed(form: FormData, file: Blob, context: TakeContext)
 }
 
 export default function TeachShadowCapturePage() {
+  const { newLook, lay } = useBench('teachShadow');
+  const [bench, setBench] = useState<HTMLDivElement | null>(null);
+  useUnderTheBar(newLook ? bench : null);
   const [session, setSession] = useState<SessionState | null>(null);
   const [trainingContext, setTrainingContext] = useState('shadowboxing');
   const [joinCodeInput, setJoinCodeInput] = useState('');
@@ -628,6 +636,10 @@ export default function TeachShadowCapturePage() {
     }
   }
 
+  const stayed = useStayed();
+  const wrongRef = useInSight<HTMLDivElement>(newLook && errorMessage, stayed);
+  // The plate that says it is recording stands over Stop, and pushes it down as the recording begins.
+  const stopRef = useInSight<HTMLButtonElement>(newLook && phase === 'recording', stayed);
   const take = session?.current_take ?? null;
   /*
    * NEXT TAKE AND FINISH WAIT FOR A HELD FILE OF THE OPEN TAKE (FILMCAP-1,
@@ -647,6 +659,76 @@ export default function TeachShadowCapturePage() {
   const megabytes = (recordedBytes / (1024 * 1024)).toFixed(1);
   const limitMb = Math.round(CAPTURE_MAX_BLOB_BYTES / (1024 * 1024));
 
+  /* What went wrong, and what is kept on this page. On the bench both stand under the camera's own buttons while a session
+     is open, where the press was made, and not at the head of the page; with no session, where they always were. */
+  const wrong = errorMessage ? (
+    <div {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]', s.alarms)}>
+      <div ref={wrongRef} role="alert" className="alert alert--warning">
+        <span className="alert-icon" aria-hidden="true">▲</span>
+        <div className="alert-body">
+          <p className="alert-title">Attention</p>
+          <p className="alert-msg">{errorMessage}</p>
+        </div>
+      </div>
+    </div>
+  ) : null;
+  const kept = held ? (
+    <div
+      ref={heldPanelRef}
+      tabIndex={-1}
+      data-testid="held-panel"
+      {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]', t.held, true)}
+    >
+      <p role="status" className="t-body" data-testid="held-recording">
+        {/* A lost answer is not "did not upload": it may have arrived (GO 13). */}
+        {held.notKnown
+          ? (held.uploadId
+            ? 'It is not known whether this recording arrived. Try again: it is never stored twice. '
+            : 'It is not known whether this recording arrived. ')
+          : 'A recording did not upload. '}
+        It is being kept on this page ({(held.file.size / (1024 * 1024)).toFixed(1)} MB
+        {held.context.marksOn
+          ? held.context.cameraAngle ? `, ${ANGLE_WORDS[held.context.cameraAngle]}` : ''
+          : held.context.cameraView ? `, ${held.context.cameraView}` : ''}) and nothing has been thrown away.{' '}
+        {heldSavedToPhone
+          ? 'Save to this phone was pressed. Check that the copy is on your phone before you discard it here or close this page. When the recording is in the app, delete the copy on this phone.'
+          : 'It is not saved to your phone yet: use Save to this phone, and do not close or reload this page until you have.'}
+      </p>
+      {heldTakeClosed ? (
+        <p role="status" className="t-body mt-[var(--s2)]" data-testid="held-take-closed">
+          {heldMayHaveArrived
+            ? 'The take it was recorded for has since been closed. If it arrived before that, Try again says so; if it did not, it will be refused. Save it to this phone to keep it.'
+            : 'The take it was recorded for has since been closed, so it will be refused. Save it to this phone to keep it.'}
+        </p>
+      ) : null}
+      <div {...lay('mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]', t.presses)}>
+        <button
+          type="button"
+          className="btn"
+          disabled={phase !== 'idle' || (heldTakeClosed && !heldMayHaveArrived)}
+          onClick={() => void retryHeld()}
+        >
+          {phase === 'uploading' ? 'Uploading…' : 'Try again'}
+        </button>
+        <button type="button" className="btn btn--ghost" onClick={saveHeld}>Save to this phone</button>
+        <button
+          type="button"
+          className="btn btn--ghost"
+          disabled={phase !== 'idle'}
+          onClick={() => {
+            if (window.confirm(heldSavedToPhone
+              ? 'Discard this recording? Check first that the copy is on this phone.'
+              : held.notKnown
+                ? 'Discard this recording? It is not known whether it arrived, and it is not saved on this phone.'
+                : 'Discard this recording? It is not saved anywhere else.')) discardHeld();
+          }}
+        >
+          Discard recording
+        </button>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
       {/* No room modifier class here. Rooms were retired as a VISUAL concept
@@ -657,14 +739,18 @@ export default function TeachShadowCapturePage() {
           comments included, which is why this note does not spell the class
           out; the cap is gone (OD-2026-10-02-004). */}
       <main className="min-h-screen">
-        <div className="mx-auto w-full max-w-4xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
-          <header className="mat-wood rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
-            <p className="t-eyebrow text-[color:var(--brass-200)]">Teach Shadow</p>
-            <h1 className="t-gothic mt-[var(--s3)] text-[color:var(--bone-100)]" style={{ fontSize: 'var(--t-2xl)' }}>
+        <div ref={setBench} {...lay('mx-auto w-full max-w-4xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', `${s.room} ${t.filming}`)}>
+          <header {...lay('mat-wood rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.bench)}>
+            <Laid on={newLook}>
+            <p {...lay('t-eyebrow text-[color:var(--brass-200)]', s.eyebrow)}>Teach Shadow</p>
+            <Pulled on={newLook}>
+            <h1 {...lay('t-gothic mt-[var(--s3)] text-[color:var(--bone-100)]', undefined)} style={{ fontSize: newLook ? 'clamp(28px, 8.4vw, 54px)' : 'var(--t-2xl)' }}>
               Capture Examples
             </h1>
+            </Pulled>
             <ClusterNav cluster="teach-shadow" />
-            <p className="t-body mt-[var(--s3)] max-w-3xl">
+            </Laid>
+            <p {...lay('t-body mt-[var(--s3)] max-w-3xl', undefined)}>
               Short teaching captures. Recording stops itself at {limitMb} MB, which is a deliberate margin under
               the upload limit rather than the limit itself, so a take is never lost to a refused upload. Several
               coaches can film the same punch from different positions: one starts a session, the others join it
@@ -683,7 +769,7 @@ export default function TeachShadowCapturePage() {
               under `.on-canvas` and `.mat-paper`. Standing alone on the page
               background it was cream on cream -- unreadable, on the one
               paragraph the owner made an acceptance requirement. */}
-          <div className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]">
+          <div {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]', t.note, true)}>
             <p role="note" className="t-body">
             For teaching Shadow. Media recorded here belongs to the recognition-teaching workflow, not Film Study.
             </p>
@@ -692,87 +778,24 @@ export default function TeachShadowCapturePage() {
           {/* ON A MATERIAL, not the bare wall: .alert--warning is only a
               tint with light type, so standing alone on the page ground it
               was unreadable (same fault #1108 fixed on Label Agreement). */}
-          {errorMessage ? (
-            <div className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]">
-              <div role="alert" className="alert alert--warning">
-                <span className="alert-icon" aria-hidden="true">▲</span>
-                <div className="alert-body">
-                  <p className="alert-title">Attention</p>
-                  <p className="alert-msg">{errorMessage}</p>
-                </div>
-              </div>
-            </div>
-          ) : null}
+          {newLook && session ? null : wrong}
 
           {/* OUTSIDE the session branch on purpose: the footage is kept
               whether or not the session is still open, and this is the only
-              place it can be sent again, saved, or let go. */}
-          {held ? (
-            <div
-              ref={heldPanelRef}
-              tabIndex={-1}
-              data-testid="held-panel"
-              className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]"
-            >
-              <p role="status" className="t-body" data-testid="held-recording">
-                {/* A lost answer is not "did not upload": it may have arrived (GO 13). */}
-                {held.notKnown
-                  ? (held.uploadId
-                    ? 'It is not known whether this recording arrived. Try again: it is never stored twice. '
-                    : 'It is not known whether this recording arrived. ')
-                  : 'A recording did not upload. '}
-                It is being kept on this page ({(held.file.size / (1024 * 1024)).toFixed(1)} MB
-                {held.context.marksOn
-                  ? held.context.cameraAngle ? `, ${ANGLE_WORDS[held.context.cameraAngle]}` : ''
-                  : held.context.cameraView ? `, ${held.context.cameraView}` : ''}) and nothing has been thrown away.{' '}
-                {heldSavedToPhone
-                  ? 'Save to this phone was pressed. Check that the copy is on your phone before you discard it here or close this page. When the recording is in the app, delete the copy on this phone.'
-                  : 'It is not saved to your phone yet: use Save to this phone, and do not close or reload this page until you have.'}
-              </p>
-              {heldTakeClosed ? (
-                <p role="status" className="t-body mt-[var(--s2)]" data-testid="held-take-closed">
-                  {heldMayHaveArrived
-                    ? 'The take it was recorded for has since been closed. If it arrived before that, Try again says so; if it did not, it will be refused. Save it to this phone to keep it.'
-                    : 'The take it was recorded for has since been closed, so it will be refused. Save it to this phone to keep it.'}
-                </p>
-              ) : null}
-              <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={phase !== 'idle' || (heldTakeClosed && !heldMayHaveArrived)}
-                  onClick={() => void retryHeld()}
-                >
-                  {phase === 'uploading' ? 'Uploading…' : 'Try again'}
-                </button>
-                <button type="button" className="btn btn--ghost" onClick={saveHeld}>Save to this phone</button>
-                <button
-                  type="button"
-                  className="btn btn--ghost"
-                  disabled={phase !== 'idle'}
-                  onClick={() => {
-                    if (window.confirm(heldSavedToPhone
-                      ? 'Discard this recording? Check first that the copy is on this phone.'
-                      : held.notKnown
-                        ? 'Discard this recording? It is not known whether it arrived, and it is not saved on this phone.'
-                        : 'Discard this recording? It is not saved anywhere else.')) discardHeld();
-                  }}
-                >
-                  Discard recording
-                </button>
-              </div>
-            </div>
-          ) : null}
+              place it can be sent again, saved, or let go. On the bench it
+              stands under the camera while a session is open, and here when
+              none is. */}
+          {newLook && session ? null : kept}
 
           {!session ? (
-            <section className="mt-[var(--s5)] flex flex-col gap-[var(--s5)]">
-              <div className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-                <h2 className="t-eyebrow">Start a session</h2>
+            <section {...lay('mt-[var(--s5)] flex flex-col gap-[var(--s5)]', t.ways)}>
+              <div {...lay('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.sheet, true)}>
+                <h2 {...lay('t-eyebrow', s.name)}>Start a session</h2>
                 {/* NOTHING STANDS IN FRONT OF THIS. Filming to teach the
                     recognizer is not gated: no consent, no clearance, no
                     participant, no page to pass through first. Choose what is
                     being filmed and record. */}
-                <label className="t-eyebrow mt-[var(--s3)] flex flex-col gap-[var(--s2)]">
+                <label {...lay('t-eyebrow mt-[var(--s3)] flex flex-col gap-[var(--s2)]', undefined)}>
                   What is being filmed
                   <select className="input" value={trainingContext} onChange={(e) => setTrainingContext(e.target.value)}>
                     {TRAINING_CONTEXTS.map((context) => (
@@ -794,15 +817,15 @@ export default function TeachShadowCapturePage() {
                 </button>
               </div>
 
-              <div className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-                <h2 className="t-eyebrow">Join a session</h2>
+              <div {...lay('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.sheet, true)}>
+                <h2 {...lay('t-eyebrow', s.name)}>Join a session</h2>
                 {/* The code says WHICH session, never that this device may
                     join it -- the server checks the signed-in coach and the
                     organization independently. */}
                 <p className="t-body mt-[var(--s2)]">
                   Enter the code shown on the phone that started the session. You still need to be signed in.
                 </p>
-                <label className="t-eyebrow mt-[var(--s3)] flex flex-col gap-[var(--s2)]">
+                <label {...lay('t-eyebrow mt-[var(--s3)] flex flex-col gap-[var(--s2)]', undefined)}>
                   Join code
                   <input
                     className="input"
@@ -829,8 +852,8 @@ export default function TeachShadowCapturePage() {
               </div>
             </section>
           ) : (
-            <section className="mt-[var(--s5)] flex flex-col gap-[var(--s5)]">
-              <div className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+            <section {...lay('mt-[var(--s5)] flex flex-col gap-[var(--s5)]', t.open)}>
+              <div {...lay('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', t.code, true)}>
                 {resumedFrom && resumedJoined ? (
                   <p role="status" className="t-body mb-[var(--s3)]" data-testid="session-resumed">
                     Picked up the session you joined. Finish session ends it for every phone; Leave on this phone
@@ -850,8 +873,8 @@ export default function TeachShadowCapturePage() {
                     This session was finished on another phone. Press Finish session to leave it.
                   </p>
                 ) : null}
-                <p className="t-eyebrow">Join code</p>
-                <p className="t-gothic text-[color:var(--bone-100)]" style={{ fontSize: 'var(--t-2xl)', letterSpacing: '0.18em' }}>
+                <p {...lay('t-eyebrow', undefined)}>Join code</p>
+                <p {...lay('t-gothic text-[color:var(--bone-100)]', t.letters)} style={newLook ? undefined : { fontSize: 'var(--t-2xl)', letterSpacing: '0.18em' }}>
                   {session.join_code}
                 </p>
                 <p className="t-body mt-[var(--s2)]">
@@ -860,6 +883,7 @@ export default function TeachShadowCapturePage() {
               </div>
 
               {marksOn && take?.marks ? (
+                <Laid on={newLook} className={t.who}>
                 <TakeMarksPanel
                   key={take.capture_take_id}
                   captureTakeId={take.capture_take_id}
@@ -884,16 +908,17 @@ export default function TeachShadowCapturePage() {
                     void refresh(session.recording_session_id);
                   }}
                 />
+                </Laid>
               ) : null}
 
-              <div className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+              <div {...lay('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', phase === 'recording' ? `${t.bed} ${t.running}` : t.bed)}>
                 {marksOn ? (
                   /* THE FIXED LISTS REPLACE THE TYPED VIEW (T7 A, plan #2390
                      item 2): the free-text "This camera's view" box is not
                      shown while marks are available. Both stay optional, and
                      the choice is settled when RECORD is pressed. */
-                  <div data-surface="kiosk" className="flex flex-col gap-[var(--s3)]">
-                    <label className="t-eyebrow mt-[var(--s3)] flex flex-col gap-[var(--s2)]">
+                  <div data-surface="kiosk" {...lay('flex flex-col gap-[var(--s3)]', t.stand)}>
+                    <label {...lay('t-eyebrow mt-[var(--s3)] flex flex-col gap-[var(--s2)]', undefined)}>
                       This phone&rsquo;s angle, as seen from Fighter 1
                       <select
                         className="input"
@@ -906,7 +931,7 @@ export default function TeachShadowCapturePage() {
                         ))}
                       </select>
                     </label>
-                    <label className="t-eyebrow flex flex-col gap-[var(--s2)]">
+                    <label {...lay('t-eyebrow flex flex-col gap-[var(--s2)]', undefined)}>
                       This phone&rsquo;s height
                       <select
                         className="input"
@@ -921,7 +946,7 @@ export default function TeachShadowCapturePage() {
                     </label>
                   </div>
                 ) : (
-                  <label className="t-eyebrow mt-[var(--s3)] flex flex-col gap-[var(--s2)]">
+                  <label {...lay('t-eyebrow mt-[var(--s3)] flex flex-col gap-[var(--s2)]', undefined)}>
                     This camera&rsquo;s view (optional)
                     {/* Free text and allowed to stay empty. Only a human in the
                         gym can say "side on, southpaw side"; the browser knows
@@ -939,12 +964,12 @@ export default function TeachShadowCapturePage() {
                   ref={videoRef}
                   muted
                   playsInline
-                  className="mt-[var(--s4)] w-full rounded-[var(--r-md)] bg-[color:var(--hide-900)]"
+                  {...lay('mt-[var(--s4)] w-full rounded-[var(--r-md)] bg-[color:var(--hide-900)]', t.preview)}
                   style={{ aspectRatio: '16 / 9' }}
                 />
 
                 {phase === 'recording' ? (
-                  <p role="status" className="t-data mt-[var(--s3)] uppercase tracking-[0.14em] text-[color:var(--brass-300)]">
+                  <p role="status" {...lay('t-data mt-[var(--s3)] uppercase tracking-[0.14em] text-[color:var(--brass-300)]', t.rolling)}>
                     Recording · {megabytes} MB of {limitMb} MB
                   </p>
                 ) : null}
@@ -960,9 +985,9 @@ export default function TeachShadowCapturePage() {
                   </p>
                 ) : null}
 
-                <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
+                <div {...lay('mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]', `${t.presses} ${t.shutter}`)}>
                   {phase === 'recording' ? (
-                    <button type="button" className="btn" onClick={stop}>Stop</button>
+                    <button ref={stopRef} type="button" className="btn" onClick={stop}>Stop</button>
                   ) : (
                     <button
                       type="button"
@@ -1077,17 +1102,19 @@ export default function TeachShadowCapturePage() {
                     {leaveWaitReason}
                   </p>
                 ) : null}
+                {newLook ? wrong : null}
               </div>
+              {newLook ? kept : null}
 
-              <div className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-                <h2 className="t-eyebrow">Angles on this take</h2>
+              <div {...lay('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.sheet, true)}>
+                <h2 {...lay('t-eyebrow', s.name)}>Angles on this take</h2>
                 {anglesUnreadable ? (
                   <p className="t-body mt-[var(--s2)]" role="status" data-testid="angles-unreadable">
                     This take could not be re-read just now, so the list may be missing angles. It tries again every few seconds.
                   </p>
                 ) : null}
                 {take && take.files.length > 0 ? (
-                  <ul className="mt-[var(--s3)] flex flex-col gap-[var(--s2)]" data-surface={marksOn ? 'kiosk' : undefined}>
+                  <ul {...lay('mt-[var(--s3)] flex flex-col gap-[var(--s2)]', t.angles)} data-surface={marksOn ? 'kiosk' : undefined}>
                     {take.files.map((takeFile) =>
                       marksOn ? (
                         <li key={takeFile.videoSessionId} className="t-body" data-testid="take-file">
@@ -1116,7 +1143,7 @@ export default function TeachShadowCapturePage() {
             </section>
           )}
 
-          <div className="mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]">
+          <div {...lay('mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]', s.doors)}>
             {/* Leaving by anchor: a soft navigation would carry
                 camera=(self) onto the home page, which was never granted
                 it, for as long as the tab lives. */}

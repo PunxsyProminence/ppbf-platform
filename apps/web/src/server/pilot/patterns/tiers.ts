@@ -22,6 +22,7 @@
  *                    their place, a share of the sessions double-coded by a
  *                    calibrated pair
  *   P6 lapse         the latest coded chances all missed: the tier lapses
+ *                    (counted an instant at a time: a hit at the last ends it)
  *
  * NOT UNTIL CALIBRATED (pick 3; Overwatch Q1 A on the PATTERN-1 plan,
  * PunxsyProminence/ppbf-platform#2082). A person's reading counts only when it
@@ -76,7 +77,7 @@ import type {
   PatternTier,
   PatternTierBar,
 } from '../learningPolicies';
-import { collapseToEpisodes, episodeKeyOf, type EpisodeCollapse } from './episodes';
+import { collapseToEpisodes, episodeKeyOf, instantOf, plainOrder, type EpisodeCollapse } from './episodes';
 import { admitObservations, detectVideoContradiction, summarizeAttribution } from './evidence';
 import {
   applyOngoingDoubleCoding,
@@ -120,7 +121,7 @@ export interface TierCounts {
   readonly spanDays: number | null;
   readonly coaches: number;
   readonly doubleCodedShare: number | null;
-  /** Latest coded chances in a row, newest backwards, in which it did not show. */
+  /** Latest coded chances in a row, newest backwards, in which it did not show; an instant that holds a hit ends them. */
   readonly trailingMisses: number;
 }
 
@@ -238,7 +239,7 @@ function codedChancesOf(collapse: EpisodeCollapse): BehaviourObservation[] {
   return collapse.episodes
     .filter((episode) => (collapse.readingsOf.get(episode.observationId) ?? [episode])
       .some((reading) => reading.interpretation === 'human_observed'))
-    .sort((left, right) => Date.parse(left.observedAt) - Date.parse(right.observedAt));
+    .sort((left, right) => plainOrder(instantOf(left), instantOf(right)));
 }
 
 function admitCalibrationReadings(input: EvaluatePatternTiersInput): BehaviourObservation[] {
@@ -364,9 +365,13 @@ export function evaluatePatternTiers(input: EvaluatePatternTiersInput): PatternT
   const episodes = codedChancesOf(collapse);
   const occurrences = episodes.filter((episode) => episode.polarity === 'occurrence');
   const days = episodes.map((episode) => gymDayNumber(episode.observedAt));
+  // P6: the latest chances that missed, an instant at a time. Nobody knows which of the chances at one
+  // instant came last, so an instant that holds a hit ends the count, and one of misses alone adds all of them.
   let trailingMisses = 0;
-  for (let index = episodes.length - 1; index >= 0 && episodes[index].polarity === 'counterexample'; index -= 1) {
-    trailingMisses += 1;
+  for (let end = episodes.length, start = end; end > 0 && episodes[end - 1].polarity === 'counterexample'; end = start) {
+    while (start > 0 && instantOf(episodes[start - 1]) === instantOf(episodes[end - 1])) start -= 1;
+    if (episodes.slice(start, end).some((episode) => episode.polarity !== 'counterexample')) break;
+    trailingMisses += end - start;
   }
 
   // P5: who saw it. Sessions per coach count every coded chance they read,

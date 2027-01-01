@@ -1,9 +1,12 @@
 'use client';
 
-import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 
+import KeyWindow from '@/components/KeyWindow';
+import s from '@/components/KeyWindow.module.css';
+import { useRoomLook } from '@/components/look/roomLook';
 import { persistAuthoritativeRoleSession, loadAuthoritativeRoleSession } from '@/components/roleSession';
 import { markSessionBoundary } from '@/src/lib/gymTabletMark';
 import { changingSession } from '@/src/lib/sessionChanged';
@@ -238,8 +241,31 @@ async function sessionAlreadyHere() {
   }
 }
 
+/**
+ * The page in the new look: the key window (KeyWindow.tsx). The envelope is on its
+ * ledge while the server is asked, the shutter is down for a refusal, and once the
+ * link has signed somebody in there is a key on the hook.
+ */
+function LinkBooth({ state, children }: { readonly state: 'asking' | 'refused' | 'in'; readonly children: ReactNode }) {
+  return (
+    <main className={s.page}>
+      <div className={s.booth}>
+        <header className={s.sign}><h1>Sign In</h1></header>
+        <KeyWindow
+          cuts={state === 'in' ? 'all' : 0}
+          tagged={state === 'in'}
+          shut={state === 'refused'}
+          letter={state === 'in' ? 'opened' : 'sealed'}
+        />
+        <div className={s.slip} data-paper>{children}</div>
+      </div>
+    </main>
+  );
+}
+
 function LinkPageContent() {
   const router = useRouter();
+  const rebuilt = useRoomLook('firstTimeIn') === 'new';
   const searchParams = useSearchParams();
   const [error, setError] = useState('');
   // Set once the link has signed the parent in AND the server offered a
@@ -325,6 +351,31 @@ function LinkPageContent() {
   // fact rather than an effect outcome.
   const displayedError = token ? error : REASON_COPY.TOKEN_MISSING;
 
+  const body = displayedError ? (
+    <div
+      className="rounded-[var(--r-md)] border-2 border-[color:var(--restricted)] bg-[rgba(192,90,30,0.10)] p-[var(--s4)]"
+      role="alert"
+    >
+      <span className="badge badge--restricted">
+        <i>▲</i>Sign-in refused
+      </span>
+      <p className="t-body mt-[var(--s3)]">{displayedError}</p>
+      <Link href="/login" className="btn btn--kiosk mt-[var(--s4)] inline-block">
+        Back To Sign In
+      </Link>
+    </div>
+  ) : offerDestination !== null ? (
+    <PasswordPrompt onDone={() => router.replace(offerDestination)} />
+  ) : (
+    <p className="t-body" role="status">
+      Signing you in…
+    </p>
+  );
+
+  if (rebuilt) {
+    return <LinkBooth state={displayedError ? 'refused' : offerDestination !== null ? 'in' : 'asking'}>{body}</LinkBooth>;
+  }
+
   return (
     <main className="mx-auto max-w-[42rem] p-[var(--s6)]">
       {/* "Sign In", not The Bell: Jason's Q3 "A: Sign In" (lane SIGNIN-FIX #2143, scrub FAM-15). */}
@@ -346,33 +397,21 @@ function LinkPageContent() {
 
           --locked is left to mean a child is in danger. Red itself is not
           reserved (OD-2026-09-29-001). */}
-      {displayedError ? (
-        <div
-          className="rounded-[var(--r-md)] border-2 border-[color:var(--restricted)] bg-[rgba(192,90,30,0.10)] p-[var(--s4)]"
-          role="alert"
-        >
-          <span className="badge badge--restricted">
-            <i>▲</i>Sign-in refused
-          </span>
-          <p className="t-body mt-[var(--s3)]">{displayedError}</p>
-          <Link href="/login" className="btn btn--kiosk mt-[var(--s4)] inline-block">
-            Back To Sign In
-          </Link>
-        </div>
-      ) : offerDestination !== null ? (
-        <PasswordPrompt onDone={() => router.replace(offerDestination)} />
-      ) : (
-        <p className="t-body" role="status">
-          Signing you in…
-        </p>
-      )}
+      {body}
     </main>
   );
 }
 
+/** What the server draws, before the browser has read the link out of the address. */
+function LinkOnItsWay() {
+  const waiting = <p className="t-body">Signing you in…</p>;
+  if (useRoomLook('firstTimeIn') === 'new') return <LinkBooth state="asking">{waiting}</LinkBooth>;
+  return <main className="mx-auto max-w-[42rem] p-[var(--s6)]">{waiting}</main>;
+}
+
 export default function MagicLinkPage() {
   return (
-    <Suspense fallback={<main className="mx-auto max-w-[42rem] p-[var(--s6)]"><p className="t-body">Signing you in…</p></main>}>
+    <Suspense fallback={<LinkOnItsWay />}>
       <LinkPageContent />
     </Suspense>
   );
