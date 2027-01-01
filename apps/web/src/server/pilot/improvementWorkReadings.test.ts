@@ -5,7 +5,7 @@
 
 import { gymDayIso, parseInstantAsGymTime } from '../../lib/gymTime';
 import { APPROVED_OBSERVER_CALIBRATION_V1 } from './learningPolicyApprovedV1';
-import { pieceOfWork, workEpisodes, type KeptPiece, type WorkExecution, type WorkRecord } from './improvementWorkReadings';
+import { pieceOfWork, workEpisodes, workSetting, type KeptPiece, type WorkExecution, type WorkRecord } from './improvementWorkReadings';
 import { settingStanding, type WorkCosts } from './improvementRawFacts';
 import type { BehaviourObservation } from './patterns/types';
 
@@ -366,5 +366,86 @@ describe('the answer is true about the sessions it leaves out (8284867659)', () 
       { days: ['2026-03-09'], phase: 'before', reasons: ['CAPTURE_FAILED'] },
     ]);
     expect(shown.holds).toEqual([{ kind: 'all_training', from_day: '2026-03-03', to_day: '2026-03-03' }]);
+  });
+});
+
+describe('practice only is said only where no report, counted or not, shows the wanted side elsewhere (8285340808)', () => {
+  const trained = 'context:drill_assignment';
+  // Every reading in the trained setting, and the window after the work (03-16 to 03-20) shows the wanted side there.
+  const base = () => onePiece().map((each) => (each.athleteId === ATHLETE ? { ...each, taskContextKey: trained, polarity: 'counterexample' as const } : each));
+  const setting = (reports: BehaviourObservation[]) => {
+    const input = record(reports, [{ ...ONE, trainedSettingKey: trained }]);
+    const [piece] = read(input).pieces;
+    const standing = (from: readonly BehaviourObservation[]) => settingStanding({
+      organizationId: ORG, athleteId: ATHLETE, behaviourKey: KEY, direction: 'decrease', trainedSettingKey: trained,
+      lastSessionDay: piece.episode.lastSessionDay, reports: from, asOf: AS_OF,
+    });
+    return { piece, counted: standing(piece.settingReports), setting: workSetting(standing(piece.settingReports), () => standing(input.reports)) };
+  };
+  const elsewhere = (overrides: Partial<BehaviourObservation>) => report('2026-03-17', {
+    sessionId: 's-elsewhere', opportunityKey: 'elsewhere-1', taskContextKey: 'context:open_floor', polarity: 'counterexample', ...overrides,
+  });
+
+  test('with no such report the work is practice only', () => {
+    expect(setting(base()).setting).toMatchObject({ standing: 'practice_only' });
+  });
+
+  test('a checked coach and a new coach both see it in Open floor on one chance: the attempt is held, and the standing is not known', () => {
+    const both = [elsewhere({}), elsewhere({ observerAccountId: 'coach-c' })];
+    const { piece, counted, setting: shown } = setting([...base(), ...both]);
+    expect(piece.counted.map((each) => each.observationId)).not.toContain(both[0].observationId);
+    expect(piece.uncounted).toContainEqual({ sessionId: 's-elsewhere', days: ['2026-03-17'], reasons: ['ATTEMPT_HELD', 'COACHES_NOT_CHECKED'] });
+    expect(counted.standing).toBe('practice_only');
+    expect(shown).toEqual({ standing: 'not_known', reasons: ['NOT_COUNTED_DIFFER'] });
+  });
+
+  test('only a coach in no checked pair sees it there: the standing is not known', () => {
+    const { counted, setting: shown } = setting([...base(), elsewhere({ observerAccountId: 'coach-c' })]);
+    expect(counted.standing).toBe('practice_only');
+    expect(shown).toEqual({ standing: 'not_known', reasons: ['NOT_COUNTED_DIFFER'] });
+  });
+
+  test('a sighting still comes from the reports that count only, and every other answer stands as read', () => {
+    const sighted = setting([...base(), elsewhere({})]).setting;
+    expect(sighted).toMatchObject({ standing: 'shown_elsewhere', sightings: [{ day: '2026-03-17', setting: 'context:open_floor' }] });
+    const never = () => { throw new Error('asked again'); };
+    const notKnown = { standing: 'not_known' as const, reasons: ['NOT_SHOWN' as const], leftOut: [] };
+    expect(workSetting(notKnown, never)).toBe(notKnown);
+  });
+});
+
+describe('the planted faults the outside reviews found missed (8285340808)', () => {
+  const facts = { optionName: null, costs: {} as WorkCosts, setting: null, holds: [], restrictions: [] };
+  const failed = (day: string, sessionId: string) => report(day, { sessionId, source: { type: 'coach_tag', quality: 'failed', referenceId: `ref-${sessionId}-${day}` } });
+
+  test('a report its coach replaced is not a failed capture', () => {
+    // Coach-a's 03-09 report is replaced by a revision filed in the 03-10 session: 03-09's session has no report left.
+    const replaced = report('2026-03-09', { sessionId: 's-replaced' });
+    const revision = report('2026-03-10', { sessionId: 's-2026-03-10', supersedesObservationId: replaced.observationId });
+    const [piece] = read(record([...onePiece(), replaced, revision], [ONE])).pieces;
+    expect(piece.uncounted).toEqual([]);
+  });
+
+  test('a session of failed captures only on two days is listed with both days', () => {
+    const [piece] = read(record([...onePiece(), failed('2026-03-07', 's-failed-two'), failed('2026-03-09', 's-failed-two')], [ONE])).pieces;
+    expect(pieceOfWork(piece, facts).sessions_without_reading).toEqual([{ days: ['2026-03-07', '2026-03-09'], phase: 'before', reasons: ['CAPTURE_FAILED'] }]);
+  });
+
+  test('with "before" short, a session on two days long before it refuses the piece and is listed', () => {
+    // Four readings before the work and a coach in no checked pair on 03-01: the fifth session before the work.
+    const reports = [...onePiece().filter((each) => gymDayIso(each.observedAt) !== '2026-03-02'), report('2026-03-01', { observerAccountId: 'coach-c' })];
+    const far = [report('2026-02-01', { sessionId: 's-far' }), report('2026-02-02', { sessionId: 's-far' })];
+    const [piece] = read(record([...reports, ...far], [ONE])).pieces;
+    expect(piece.episode.reasons).toEqual(expect.arrayContaining(['TOO_FEW_BEFORE', 'SESSION_ON_TWO_DAYS']));
+    expect(pieceOfWork(piece, facts).sessions_without_reading).toEqual([
+      { days: ['2026-02-01', '2026-02-02'], phase: 'before', reasons: ['ON_TWO_DAYS'] },
+      { days: ['2026-03-01'], phase: 'before', reasons: ['COACHES_NOT_CHECKED'] },
+    ]);
+  });
+
+  test('with five readings before, the same session is before the span, refuses nothing, and is not listed', () => {
+    const [piece] = read(record([...onePiece(), report('2026-02-01', { sessionId: 's-far' }), report('2026-02-02', { sessionId: 's-far' })], [ONE])).pieces;
+    expect(piece.episode).toMatchObject({ usable: true, reasons: [] });
+    expect(pieceOfWork(piece, facts).sessions_without_reading).toEqual([]);
   });
 });

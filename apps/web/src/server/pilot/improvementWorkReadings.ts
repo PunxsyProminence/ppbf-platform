@@ -23,7 +23,7 @@ import { gymDayIso, parseInstantAsGymTime } from '../../lib/gymTime';
 import {
   buildEpisodes, type Episode, type EpisodeExecution, type EpisodeReason, type EpisodeRules, type EpisodeTarget, type TargetReason,
 } from './improvementEpisodes';
-import { behaviourReadings, type ImprovementReading, type ReadingReason, type SettingStanding, type WorkCosts } from './improvementRawFacts';
+import { behaviourReadings, type ImprovementReading, type ReadingReason, type SettingReason, type SettingStanding, type WorkCosts } from './improvementRawFacts';
 import type { ObserverCalibrationBar } from './learningPolicies';
 import { APPROVED_ATHLETE_LESSON_V1 } from './learningPolicyApprovedV1';
 import { lessonBaselineWindows } from './lessonTestedRange';
@@ -231,10 +231,31 @@ export interface DaySpan {
   readonly toDay: string | null;
 }
 
+/** The setting reasons this read adds to slice 6's. */
+export const WORK_SETTING_REASONS = [
+  // Read over every report of the athlete's, counted or not, the standing is not practice_only (8191315834; 8285340808).
+  'NOT_COUNTED_DIFFER',
+] as const;
+export type WorkSettingReason = SettingReason | (typeof WORK_SETTING_REASONS)[number];
+export type WorkSetting =
+  | { readonly standing: 'shown_elsewhere'; readonly sightings: readonly { readonly day: string; readonly setting: string }[] }
+  | { readonly standing: 'practice_only' }
+  | { readonly standing: 'not_known'; readonly reasons: readonly WorkSettingReason[] };
+
+/**
+ * A piece's setting (3.1). Sightings come from the reports that count only, as `counted` was read (settingReports). But
+ * practice_only says no report shows the wanted side in another setting, so it stands only where the same question over
+ * every report of the athlete's, counted or not, also gives it. Otherwise it is not known, with its own reason (8285340808).
+ */
+export function workSetting(counted: SettingStanding, everyReport: () => SettingStanding): WorkSetting {
+  if (counted.standing !== 'practice_only' || everyReport().standing === 'practice_only') return counted;
+  return Object.freeze({ standing: 'not_known' as const, reasons: Object.freeze(['NOT_COUNTED_DIFFER' as const]) });
+}
+
 export interface PieceFacts {
   readonly optionName: string | null;
   readonly costs: WorkCosts;
-  readonly setting: SettingStanding | null;
+  readonly setting: WorkSetting | null;
   readonly holds: readonly DaySpan[];
   readonly restrictions: readonly DaySpan[];
 }

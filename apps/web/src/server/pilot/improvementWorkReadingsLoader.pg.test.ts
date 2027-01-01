@@ -453,6 +453,33 @@ describe('the read', () => {
     });
   });
 
+  describe('practice only is said only where no report, counted or not, shows the wanted side elsewhere (8285340808)', () => {
+    // Every reading in the trained setting, the wanted side (less often: a counterexample) in the window after the work.
+    async function practised(id: string): Promise<void> {
+      await athlete(GYM, id);
+      for (const day of [...BEFORE, ...AFTER]) await observe(id, day, 'acct-wr-coach-a', `${id}-${day}`, `${id}-${day}`, 'counterexample', 'context:drill_assignment');
+      await work(id, `exe-${id}`, ['2026-03-12', '2026-03-14'], '2026-03-01', { trained: 'context:drill_assignment' });
+    }
+    const settingOf = async (id: string) => (await answer(`?athlete_id=${id}&behaviour_key=${KEY}`)).targets[0].pieces[0].setting;
+
+    test('only a coach in no checked pair sees it in Open floor: practice only before, not known after', async () => {
+      const ALONE = 'ath-wr-alone';
+      await practised(ALONE);
+      expect(await settingOf(ALONE)).toEqual({ standing: 'practice_only' });
+      await observe(ALONE, '2026-03-17', COACH(GYM), `${ALONE}-open`, `${ALONE}-open`, 'counterexample', 'context:open_floor');
+      expect(await settingOf(ALONE)).toEqual({ standing: 'not_known', reasons: ['NOT_COUNTED_DIFFER'] });
+    });
+
+    test('a checked coach and a new coach both see it there on one chance: the attempt is held, and the standing is not known', async () => {
+      const HELD = 'ath-wr-held';
+      await practised(HELD);
+      for (const coach of ['acct-wr-coach-a', COACH(GYM)]) await observe(HELD, '2026-03-17', coach, `${HELD}-open`, `${HELD}-open`, 'counterexample', 'context:open_floor');
+      const [piece] = (await answer(`?athlete_id=${HELD}&behaviour_key=${KEY}`)).targets[0].pieces;
+      expect(piece.sessions_without_reading).toEqual([{ days: ['2026-03-17'], phase: 'after', reasons: ['ATTEMPT_HELD', 'COACHES_NOT_CHECKED'] }]);
+      expect(piece.setting).toEqual({ standing: 'not_known', reasons: ['NOT_COUNTED_DIFFER'] });
+    });
+  });
+
   test('an unreadable target says so too: a session keyed to a day that does not exist, in the gym with no check', async () => {
     const BAD = 'ath-wr-bad-day';
     await athlete(OTHER_GYM, BAD);

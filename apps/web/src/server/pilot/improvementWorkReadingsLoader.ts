@@ -23,10 +23,11 @@ import { query, queryOne, readOnClient, withTransaction } from './db';
 import { startDayEvaluationDay } from './gapStartDay';
 import type { ImprovementDirection } from './patterns/inference/singleCase';
 import { loadReadRefusal, settingStanding, workCosts } from './improvementRawFacts';
-import { type DaySpan, type PieceOfWork, type WorkExecution, pieceOfWork, workEpisodes } from './improvementWorkReadings';
+import { type DaySpan, type PieceOfWork, type WorkExecution, pieceOfWork, workEpisodes, workSetting } from './improvementWorkReadings';
 import { listExecutions } from './interventionExecutions';
 import { barFor, listActiveLearningPolicies, type ObserverCalibrationBar } from './learningPolicies';
 import { barInForce, observationFromStored } from './patterns/fromStore';
+import type { BehaviourObservation } from './patterns/types';
 import { readBehaviourReadingsWithReplaced } from './behaviourObservations';
 import { liveRows } from './lessonJudgement';
 import { readHolds } from './retestTraining';
@@ -145,10 +146,11 @@ async function behaviourTarget(client: Client, org: string, athleteId: string, b
       sessionDays: [...execution.sessionDays], actualExposure: execution.actualExposure, plannedExposure: execution.plannedExposure,
       span, athleteId, loadRead: span === null ? null : await loadReadAt(org, athleteId, span.lastDay),
     });
-    const setting = settingStanding({
+    const standing = (from: readonly BehaviourObservation[]) => settingStanding({
       organizationId: org, athleteId, behaviourKey, direction: key.improvement_direction, trainedSettingKey: execution.trainedSettingKey,
-      lastSessionDay: episode.lastSessionDay, reports: piece.settingReports, asOf,
+      lastSessionDay: episode.lastSessionDay, reports: from, asOf,
     });
+    const setting = workSetting(standing(piece.settingReports), () => standing(reports));
     pieces.push(pieceOfWork(piece, { optionName: await optionName(org, execution), costs, setting, holds, restrictions }));
   }
   return { target, state: 'read', check_in_force: read.checkInForce, pieces, removed_by_rule_4: read.removedByRule4 };
