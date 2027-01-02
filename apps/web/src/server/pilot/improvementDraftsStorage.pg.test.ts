@@ -1389,7 +1389,7 @@ describe('when the athlete goes', () => {
         const { recommendation_id } = await createProvisionalRecommendation({ ...both, recommendationText: 'Fixture text', createdByAccountId: by, createdByRole: 'coach' });
         await recordDecision({ ...both, recommendationId: recommendation_id, decisionText: 'Fixture decision', decidedByAccountId: by, decidedByRole: 'coach' });
       };
-      // Midday: the database prints a time in its own zone, and the day must be the same one in any.
+      // Midday: the database prints a time in its own zone, and the day is the same one in all but the furthest east.
       const [wasUntil, until, refusedUntil] = ['2041-03-09T12:00:00.000Z', '2042-05-11T12:00:00.000Z', '2043-07-13T12:00:00.000Z'];
       const [theirs, far] = ['2044-09-15T12:00:00.000Z', '2045-11-17T12:00:00.000Z'];
       expect(await sets(COACH, athlete, 'cleared', wasUntil)).toBe(200);
