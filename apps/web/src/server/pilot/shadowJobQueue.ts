@@ -357,7 +357,7 @@ export const SHADOW_CONTEXT_CONTRACT_FINGERPRINTS: readonly { version: number; s
   { version: 62, sha256: 'e14411d52727b99b66a468702b227f57e3d3939a4bb0bc251a36a7d97ac97063' },
   // Overdose, swallowed pills or poison get the emergency answer; context unchanged.
   { version: 63, sha256: 'c04608b7e8e7ddb62bef78b789d59838ea1f1108038d1d7e323fcd6873e813cf' },
-  // An emergency that is also a disclosure is stored with its answer; context unchanged.
+  // An emergency that is also a disclosure is stored with its answer, so a later message in that chat brings it along; the context is built as before.
   { version: 64, sha256: 'e499cb695d913a5193c7bc1327468dad8a7317afd7b2b0c3879eccd47c45f808' },
 ];
 

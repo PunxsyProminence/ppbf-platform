@@ -261,7 +261,10 @@ async function sendAsAthlete(message: string, conversationId?: string, athleteId
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ message, conversationId, athleteId }),
   }));
-  return { status: response.status, body: await response.json(), providerCalled: fetchSpy.mock.calls.length > 0 };
+  return {
+    status: response.status, headers: [...response.headers], body: await response.json(), providerCalled: fetchSpy.mock.calls.length > 0,
+    model: JSON.stringify(fetchSpy.mock.calls),
+  };
 }
 
 const PARENT_ACCOUNT = 'acct-parent-1';
@@ -1257,8 +1260,8 @@ describe('an emergency that is also a disclosure keeps its words, end to end on 
   );
   const asAthlete = () => as(ATHLETE_ACCOUNT, 'athlete', { athleteId: ATHLETE_ID });
   const chats = async () => (await client.query(
-    'select conversation_id, account_id, title from pilot.shadow_chat_sessions where deleted_at is null order by created_at',
-  )).rows as Array<{ conversation_id: string; account_id: string; title: string }>;
+    'select conversation_id, account_id, title, session_type from pilot.shadow_chat_sessions where deleted_at is null order by created_at',
+  )).rows as Array<{ conversation_id: string; account_id: string; title: string; session_type: string }>;
   const messages = async () => (await client.query(
     `select message_id, conversation_id, account_id, role, content, topic, response_state, evidence_tier, handoff, filter_reasons
      from pilot.shadow_chat_messages order by created_at`,
@@ -1312,13 +1315,16 @@ describe('an emergency that is also a disclosure keeps its words, end to end on 
     ["a parent's", 'my son wants to kill himself and took too many pills', 'parent', false],
   ] as const)('one %s: stored once, and only the admin of this gym reads exactly these two', async (_which, words, role, inOpenChat) => {
     const open = inOpenChat ? await openChat() : undefined;
+    const logs = (['log', 'info', 'warn'] as const).map((method) => jest.spyOn(console, method).mockImplementation(() => {}));
     const sent = role === 'parent' ? await sendAsParent(words) : await sendAsAthlete(words, open);
+    expect(JSON.stringify([...logs, errors].map((spy) => spy.mock.calls))).not.toContain(words);
+    for (const spy of logs) spy.mockRestore();
     expect(sent).toMatchObject({ status: 400, body: { response: LINE, handoff: HAND, messageId: expect.stringMatching(/^msg_\d+$/) } });
     expect(sent.body).not.toHaveProperty('conversationId');
 
     const [chat, ...otherChats] = await chats();
     expect(otherChats).toHaveLength(0);
-    expect(chat).toMatchObject({ account_id: role === 'parent' ? PARENT_ACCOUNT : ATHLETE_ACCOUNT, title: open ? 'How do I throw a better jab?' : words });
+    expect(chat).toMatchObject({ account_id: role === 'parent' ? PARENT_ACCOUNT : ATHLETE_ACCOUNT, title: open ? 'How do I throw a better jab?' : words, session_type: 'quick_round' });
     const stored = (await messages()).slice(open ? 2 : 0);
     expect(stored).toMatchObject([
       { conversation_id: chat.conversation_id, role: 'user', content: words },
@@ -1331,6 +1337,8 @@ describe('an emergency that is also a disclosure keeps its words, end to end on 
     const [review, ...moreReviews] = await reviews();
     expect(moreReviews).toHaveLength(0);
     expect(review).toMatchObject({ severity: 'critical', conversation_id: chat.conversation_id, metadata: { assistantMessageId: stored[1].message_id } });
+    // The admin's list shows all of the row, and who looks at the list is not recorded.
+    expect(JSON.stringify(review)).not.toContain(words);
     expect(await alerts()).toEqual(role === 'parent' ? [] : [
       { source_type: words === COACH_HIT ? 'athlete_voice' : 'shadow_disclosure', severity: 'critical', chat: chat.conversation_id },
     ]);
@@ -1546,7 +1554,7 @@ describe('an emergency that is also a disclosure keeps its words, end to end on 
     await spend('chat', 60, 30);
     const past = await sendAsAthlete('my dad hit me and I passed out');
     expect(await messages()).toHaveLength(4);
-    for (const other of [inOpenChat, plain, past]) expect([other.status, strip(other.body)]).toEqual([stored.status, strip(stored.body)]);
+    for (const other of [inOpenChat, plain, past]) expect([other.status, other.headers, strip(other.body)]).toEqual([stored.status, stored.headers, strip(stored.body)]);
   });
 
   describe('the kept exchange in the chat it stands in', () => {
@@ -1558,6 +1566,26 @@ describe('an emergency that is also a disclosure keeps its words, end to end on 
     afterEach(() => { jest.mocked(loadConversationMessages).mockImplementation(async () => []); });
     const get = (url: string) => new NextRequest(`http://localhost/api/pilot/shadow/${url}`);
     const params = (conversationId: string) => ({ params: Promise.resolve({ conversationId }) });
+
+    test('the next message in that chat takes it along to the model; one in another chat does not', async () => {
+      await sendAsAthlete(DIE_AND_PILLS);
+      const [{ conversation_id: id }] = await chats();
+      expect((await sendAsAthlete('How do I throw a better jab?')).model).not.toContain(DIE_AND_PILLS);
+      expect((await sendAsAthlete('How do I throw a better jab?', id)).model).toContain(DIE_AND_PILLS);
+    });
+
+    test('the weekly report on withheld answers reads the same with it as without', async () => {
+      const load = new Function('specifier', 'return import(specifier)') as (specifier: string) => Promise<{ checkShadowFilterRate: (c: Client) => Promise<unknown> }>;
+      const { checkShadowFilterRate } = await load(pathToFileURL(path.resolve(__dirname, '../../../scripts/pilot-check-shadow-filter-rate.mjs')).href);
+      await openChat();
+      await client.query(`update pilot.shadow_chat_messages set response_state = 'filtered', filter_reasons = '{made_up_rule}' where role = 'assistant'`);
+      const report = async () => ({ ...(await checkShadowFilterRate(client) as Record<string, unknown>), buckets: null, byRole: null });
+      const before = await report();
+      expect(before).toMatchObject({ overall: { total: 1, filtered: 1 }, byReason: [{ reason: 'made_up_rule', messages: 1 }] });
+      await sendAsAthlete(DIE_AND_PILLS);
+      expect(await messages()).toHaveLength(4);
+      expect(await report()).toEqual(before);
+    });
 
     // The page shows "Talk to someone about this" under a reopened answer that has both (app/shadow/page.tsx).
     test('reopened, the line stands under the message as withheld, with the hand-off', async () => {
