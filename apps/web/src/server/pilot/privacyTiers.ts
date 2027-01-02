@@ -512,7 +512,8 @@ const IMPROVEMENT_DRAFT_TIER: FieldTierEntry = {
     + 'word keys, limit row ids under their known keys and any text with a space in it. The request key is the asker\'s own '
     + 'text: the read never returns it and the purge empties it. STAFF ONLY (7.2). Its first row is written and read by improvementDrafts.ts (slice 12), which nothing in the '
     + 'app calls yet, behind DECISION_LOOP_ROLES, an active staff seat and the athlete chokepoint, on the athlete stored on the '
-    + 'row; the slices that add an outcome or a route name them here. The purge gives it '
+    + 'row. An outcome is written by improvementOutcomes.ts (slice 13), behind the same gate; so far only a close. The slices '
+    + 'that add an acceptance or a route name them here. The purge gives it '
     + 'the token of the person\'s reports, empties limit_rows, request_key, gap_id and decision_id, and cuts created_at to the day.',
 };
 

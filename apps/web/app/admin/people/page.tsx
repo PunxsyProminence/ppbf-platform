@@ -342,7 +342,7 @@ function CodeNextSteps({ athleteId, onAddGuardian }: { readonly athleteId: strin
 type AthleteMode = 'new' | 'existing';
 
 const STAFF_ROLES = [
-  { value: 'coach', label: 'Coach', blurb: 'Works with assigned athletes; sees their sessions and notes.' },
+  { value: 'coach', label: 'Coach', blurb: 'Can see every athlete in the gym, assigned or not.' },
   { value: 'staff', label: 'Staff', blurb: 'General gym staff without coaching assignments.' },
   { value: 'volunteer', label: 'Volunteer', blurb: 'Limited helper access.' },
   {
@@ -3079,8 +3079,8 @@ function PeopleConsoleContent({
                 <div className="field">
                   {/* CT-15: this is a free-text NOTE, not the authoritative
                       emergency contact record -- pilot.emergency_contacts
-                      (structured: name, relationship, phone, email) is, and it
-                      is entered separately through intake review. There is no
+                      (structured: name, relationship, phone, email) is, and no
+                      screen takes one yet. There is no
                       existing athlete yet at this point in the form, so there
                       is nothing structured to show here the way
                       /admin/athletes shows it for an existing one; the fix on
@@ -3089,9 +3089,8 @@ function PeopleConsoleContent({
                     Emergency contact note
                   </label>
                   <p className="t-muted mb-[var(--s2)]">
-                    Who to call, and the number. Required — an athlete cannot train without one on file. This is a
-                    note, not the verified contact record; add a structured emergency contact through intake review
-                    when one exists.
+                    Who to call, and the number. Required. This is a note. The app has no screen yet to enter a
+                    verified contact record.
                   </p>
                   <input
                     id="athlete-emergency-contact"
@@ -3110,7 +3109,7 @@ function PeopleConsoleContent({
                   </label>
                   <p className="t-muted mb-[var(--s2)]">
                     {coachOptions.length > 0
-                      ? 'A coach only sees the athletes assigned to them. Every athlete record has to name one, so pick whoever will be working with them.'
+                      ? 'Every coach in your gym can see every athlete. An athlete record still has to name one, so pick whoever will be working with them.'
                       : loading
                       ? 'Loading the staff list...'
                       : !membersAvailable

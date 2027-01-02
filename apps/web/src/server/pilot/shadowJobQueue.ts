@@ -35,7 +35,7 @@ import type { ShadowSessionType } from './shadowRouter';
  * cannot see a job enqueued a second later; this makes the guarantee a
  * property of the payload instead of a property of timing.
  */
-export const SHADOW_CONTEXT_CONTRACT_VERSION = 64;
+export const SHADOW_CONTEXT_CONTRACT_VERSION = 61;
 // 5: #1176 -- Film Study analysis now also checks every tagged athlete's
 // consent before enqueueing (shadow/video-analysis route).
 // 6: Film Study's consent check moved to filmStudyConsent.ts: photo-only and
@@ -349,16 +349,10 @@ export const SHADOW_CONTEXT_CONTRACT_FINGERPRINTS: readonly { version: number; s
   { version: 57, sha256: '3fa94fbd8a2e665cd26082f12b235642f1beebd52be187a00ed1ce960d458044' },
   { version: 58, sha256: '152f9d25c58ff01c025db54fa009f6c483c6a8d81d6950163bf9180c5ac4e278' },
   { version: 59, sha256: 'afd84d3b970d7149605b3f4aed80098139a45257b4b3ee2d292b71fa01d52694' },
-  // Only what the chat route says when the Library is empty; context unchanged.
-  { version: 60, sha256: '924c686b19ec7582d9d6315089e9b90591210dc4de8aa2b67e78f61fbd30bcfa' },
-  // A stopped message's disclosure alert is owed from the early access check; context unchanged.
-  { version: 61, sha256: '8732d7da50fd3abbc4162fe7cf4e6ddda247ea95a80ea090ec41ce261cad34e7' },
-  // An emergency gets the safety answer past the chat limits and an unready runtime; context unchanged.
-  { version: 62, sha256: 'e14411d52727b99b66a468702b227f57e3d3939a4bb0bc251a36a7d97ac97063' },
-  // Overdose, swallowed pills or poison get the emergency answer; context unchanged.
-  { version: 63, sha256: 'c04608b7e8e7ddb62bef78b789d59838ea1f1108038d1d7e323fcd6873e813cf' },
+  // The cap check also describes a Sparring Log entry (athleteContactCaps.ts); context unchanged.
+  { version: 60, sha256: 'd94bfb86262a041c0228b3b643046e32760590c07bb8da363c2b5d6f3e7719a0' },
   // An emergency that is also a disclosure is stored with its answer, so a later message in that chat brings it along; the context is built as before.
-  { version: 64, sha256: 'e499cb695d913a5193c7bc1327468dad8a7317afd7b2b0c3879eccd47c45f808' },
+  { version: 61, sha256: '7abe90624b03f9efb6099995718ed5c8acd7e52a77b4a6b0e49c97847b1e310c' },
 ];
 
 export type JobStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';

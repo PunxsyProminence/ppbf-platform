@@ -16,6 +16,7 @@ import { STEP_WORDS, buildStepsBoard, type BoardPlan } from '@/src/lib/coachBoar
 import CoachFloorFocus, { type CoachFloorFocusProps, type RegisterMark, type ShownClass } from './CoachFloorFocus';
 import CoachHomeBoard from './CoachHomeBoard';
 import type { NeedsYouCount } from './CoachNeedsYouStrip';
+import type { SafetyTags } from './useSafetyTags';
 
 jest.mock('next/link', () => ({
   __esModule: true,
@@ -65,6 +66,15 @@ const noClass = (message: string, day: CoachFloorFocusProps['day'], over: Partia
 const NEXT = { ...lines()[0], startTime: '5:30 PM', day: 'Wednesday Jan 6' };
 const FAILED = { state: 'failed' as const, last: null };
 
+/** Rae held, Hal both, Nia (not on the roster) restricted; with `unread`, Pat's holds not read. What the lines say is coachHomeSafetyTags.test.tsx's. */
+const tagsRead = (unread = false): SafetyTags => ({
+  line: { failed: unread, text: unread ? 'Holds could not be checked just now.' : 'Training holds and medical restrictions checked at 5:18 PM.' },
+  rowTags: (id) => {
+    const tags = { held: ['rae', 'hal'].includes(id), restricted: ['hal', 'new'].includes(id), notRead: unread && id === 'pat' ? 'Holds not read' : null };
+    return tags.held || tags.restricted || tags.notRead ? tags : null;
+  },
+});
+
 const STATES: Record<string, () => CoachFloorFocusProps> = {
   'a class soon': () => base(),
   'a class over an hour out': () => base({ shownClass: { ...SHOWN, startAt: '2027-01-05T01:00:00Z' } }),
@@ -104,6 +114,8 @@ const STATES: Record<string, () => CoachFloorFocusProps> = {
   'the schedule old': () => base({ classBoard: { ...DAY, oldNote: BOARD_WORDS.mayBeOld } }),
   'readiness failed': () => base({ readinessState: 'error' }),
   'reading again': () => base({ readinessState: 'error', readsRetrying: true }),
+  'holds and restrictions read': () => base({ safety: tagsRead() }),
+  'holds not read, the floor old': () => base({ safety: tagsRead(true), floor: { state: 'failed', last: FLOOR } }),
   'nobody here': () => base({ floor: { state: 'loaded', last: [] } }),
   'nobody on the roster': () => base({ athletes: [], floor: { state: 'loaded', last: [] } }),
   'the roster not read, names on the floor': () => base({ athletes: [], athletesState: 'loading' }),
@@ -192,11 +204,13 @@ describe('the tags', () => {
     expect(screen.getByRole('group', { name: 'Nia New, Here' })).toBeInTheDocument();
   });
 
-  it('says who is here and nothing about holds, and the note over the tags says where holds are', () => {
-    const { container } = render(room(base()));
-    expect(screen.getByRole('button', { name: 'Hal Here, Here' })).toBeInTheDocument();
-    expect(container.querySelectorAll('.tag .badge')).toHaveLength(0);
-    expect(screen.getByRole('group', { name: 'Who must not spar or have contact' })).toHaveTextContent('Holds and restrictions are not on this board yet. See Athlete safety.');
+  it('says a hold and a restriction after Here, both on the plate and in its name; the count is as it was', () => {
+    render(room(base({ safety: tagsRead() })));
+    const hal = screen.getByRole('button', { name: 'Hal Here, Here, No sparring, Training hold, your call' });
+    expect([...hal.querySelectorAll('small')].map((one) => one.textContent)).toEqual(['Here', '▲\u00a0No sparring', '‖\u00a0Training hold, your call']);
+    expect(screen.getByRole('group', { name: 'Nia New, Here, No sparring' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pat Plain, No mark yet' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Who's here/ })).toHaveTextContent("Who's here: 2 here");
   });
 });
 

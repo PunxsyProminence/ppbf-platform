@@ -49,7 +49,7 @@ import {
 
 import { WINNER_LEAD, WINNER_REPLACE_LINE } from '@/src/shared/conflictLines';
 import { NO_SUPERVISION_SET_LINE, SUPERVISION_LEAD, SUPERVISION_UNAVAILABLE_LINE } from '@/src/shared/ownPlanLines';
-import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
+import { RECOVERY_SEEN_BY_FOOD_LINE } from '@/src/shared/recoverySeenByLines';
 
 import AthleteDoseAmount, { asDose, type Dose } from './AthleteDoseAmount';
 import type { OwnPlanRead } from './useOwnNutritionPlan';
@@ -67,7 +67,7 @@ import { useRereadOnReturn } from './useRereadOnReturn';
 //   * When the chart cannot be read the picker and the dose line are replaced by one line saying so; the athlete can still log by typing.
 //   * A day or entry a coach wrote reads "Corrected by your coach on <date>" with "See what you wrote" (NUTRI-2 plan 2.7), and an entry that does not say who wrote
 //     it is refused, never shown as the athlete's own.
-//   * The "who can see this" line (RECOVERY_SEEN_BY_CARD_LINE, unchanged) shows once above the part for an athlete not known to be an adult.
+//   * The "who can see this" line (RECOVERY_SEEN_BY_FOOD_LINE) shows once above the part for an athlete not known to be an adult.
 // Nothing is shown as saved until the server says so; a failed first read says so with no form; a refused save keeps what was typed.
 
 type Timing = SupplementTiming;
@@ -546,8 +546,8 @@ export default function AthleteSupplements({ isAdult, isAdultKnown = true, ownPl
     <div className="space-y-[var(--s4)]" data-testid="supplements-part">
       <h4 className="t-label">{SUPPLEMENTS_HEADING}</h4>
       {/* The same "who can see this" line as the food log, once above this part, for an athlete not known to be an adult (App Overwatch 2026-12-19: NUTRI1_PLAN's role table gives a
-          linked parent read access to a youth's entries, supplements included). The parent route (PR 10) is not built yet, so today it names more readers than can see: the safe side. */}
-      {!isAdult && isAdultKnown ? <p className="t-data" data-seen-by-line="supplements">{RECOVERY_SEEN_BY_CARD_LINE}</p> : null}
+          linked parent read access to a youth's entries, supplements included). The parent route (PR 10) is not built yet, so the line says a parent cannot see them in the app yet. */}
+      {!isAdult && isAdultKnown ? <p className="t-data" data-seen-by-line="supplements">{RECOVERY_SEEN_BY_FOOD_LINE}</p> : null}
       {/* The coach-set supervision words, for an athlete not known to be an adult only (NUTRI2 2.5: the minor's area), from the athlete's own plan read; verbatim. Failed = said in words, never silence. */}
       {!isAdult && isAdultKnown && ownPlan && ownPlan.state === 'ready' ? (
         <p className="t-data whitespace-pre-wrap" data-testid="supervision-line">
