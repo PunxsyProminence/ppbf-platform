@@ -68,6 +68,7 @@ let db: Client;
 let pilotDb: typeof import('./db');
 let drafts: typeof import('./improvementDrafts');
 let outcomes: typeof import('./improvementOutcomes');
+let progression: typeof import('./progression');
 let issues: typeof import('./improvementIssue');
 let templates: typeof import('./workoutTemplates');
 type Handler = (request: NextRequest) => Promise<Response>;
@@ -391,6 +392,7 @@ beforeAll(async () => {
   pilotDb = await import('./db');
   drafts = await import('./improvementDrafts');
   outcomes = await import('./improvementOutcomes');
+  progression = await import('./progression');
   issues = await import('./improvementIssue');
   templates = await import('./workoutTemplates');
   routes.issue = (await import('@/app/api/pilot/shadow/options/issue/route')).POST;
@@ -1758,9 +1760,11 @@ describe('what was chosen, found again by its athlete', () => {
     const athlete = await addAthlete('ath-is-o-fails');
     await accepted(athlete);
     const error = jest.spyOn(console, 'error').mockImplementation(() => {});
-    const today = jest.spyOn(outcomes, 'optionToday').mockRejectedValue(new Error('made up'));
-    expect((await choicesFor(athlete)).status).toBe(500);
-    today.mockRestore();
+    for (const check of [jest.spyOn(outcomes, 'optionToday'), jest.spyOn(progression, 'assertNewAssignmentMeetsCueRule')]) {
+      check.mockRejectedValueOnce(new Error('made up'));
+      expect((await choicesFor(athlete)).status).toBe(500);
+      check.mockRestore();
+    }
     error.mockRestore();
     expect((await choicesFor(athlete)).status).toBe(200);
   });
