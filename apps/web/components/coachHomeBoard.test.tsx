@@ -355,3 +355,21 @@ it('hangs a strip of tape for each good night, its date alone, and no wall for t
   await draw([]);
   expect(screen.queryByText('Good nights')).toBeNull();
 });
+
+it.each([
+  ['fails', async () => ({ ok: false, status: 500, json: async () => ({ error: 'x' }) })],
+  ['cannot be reached', async () => { throw new Error('offline'); }],
+  ['is slow, and has not answered', () => new Promise(() => {})],
+])('is the same floor as with no good nights when that read %s: no strip, and no error', async (_name, answer) => {
+  const draw = async (fetched: () => Promise<unknown>) => {
+    global.fetch = jest.fn(fetched) as unknown as typeof fetch;
+    const { container, unmount } = render(room(base()));
+    await act(async () => { await jest.advanceTimersByTimeAsync(100); });
+    const drawn = container.innerHTML.replace(/_r_\w+_/g, '');
+    unmount();
+    return drawn;
+  };
+  const none = await draw(async () => ({ ok: true, status: 200, json: async () => ({ days: [] }) }));
+  expect(none.length).toBeGreaterThan(1000);
+  expect(await draw(answer)).toBe(none);
+});
