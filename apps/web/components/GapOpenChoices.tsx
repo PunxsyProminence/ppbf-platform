@@ -33,7 +33,7 @@ const WORDS = {
   sending: 'Giving it out...',
   notKnown: 'No clear answer came back, so it is not known whether this was given out. Press “Send it again” to find out. It is given out once. If that never answers, reload the page. It may have been given out.',
   lookingAgain: 'Nothing was given out yet. Reading this athlete’s limits again...',
-  lookFirst: 'Nothing was given out yet. This athlete’s limits were read again. Look at what is asked here, then press again.',
+  lookFirst: 'Nothing was given out yet. This athlete’s limits were read again. Look at them and at anything asked here, then press again.',
   notReadAgain: 'Nothing was given out yet. This athlete’s limits have to be looked at again, and they could not be read. Press again.',
   endedUnknown: 'It is not known whether this was given out.',
 };
@@ -133,7 +133,7 @@ function Choices({ athleteId, behaviours, onEnded }: Readonly<Props & { onEnded:
       {open && open.given.length > 0 ? (
         <>
           <h3 className={HEAD}>Given out, and still to do</h3>
-          <p className={SMALL}>No work is logged under these decisions yet.</p>
+          <p className={SMALL}>No coach has logged work under these decisions yet.</p>
           {open.given.map((choice) => drawn(choice, <ToRecord choice={choice} />))}
         </>
       ) : null}
@@ -168,7 +168,9 @@ function GiveOut({ choice, athleteId, readBy, isReader, onEnded, onPhase, onDone
     lookFirst: 'IMPROVEMENT_ISSUE_TO_CONFIRM', settled: { code: 'IMPROVEMENT_ISSUE_WORK_CANCELLED', line: CANCELLED }, words: WORDS,
   };
   const save = useOneSave(giving, { onAnswered: (line) => onDone({ line }), onEnded, onPhase, readAgain: async () => (await limits.read()) !== null });
-  const list = limits.value?.kind === 'listed' ? limits.value : null;
+  // Of an adult the list answers although a limit could not be read. That is not "changed", and the route gives nothing out on it.
+  const notRead = limits.value?.kind === 'listed' && Object.values(limits.value.limitsNow).some(({ row }) => row === 'not_read');
+  const list = limits.value?.kind === 'listed' && !notRead ? limits.value : null;
   const at = (limit: LimitName) => JSON.stringify([limit, list?.limitsNow[limit].row]);
   const questions = list ? questionsNow(choice, list, look) : [];
 
@@ -185,8 +187,10 @@ function GiveOut({ choice, athleteId, readBy, isReader, onEnded, onPhase, onDone
         noSevenDayNumber: now.noSevenDayNumber || (before?.noSevenDayNumber === true && same(SEVEN_DAYS)),
       };
     });
-    // A limit that was set and ended is "not set" again, and what was answered before that is not about now.
-    setAnswers((given) => Object.fromEntries(Object.entries(given).filter(([key]) => !now.changed.includes(JSON.parse(key)[0]))));
+    // What is asked now was not answered by what was ticked before. Having seen that a limit changed is not having seen that this goes
+    // over it, and one that was set and ended is "not set" again.
+    const open = [...now.changed, ...now.toAnswer, ...now.past.map(({ limit }) => limit), ...(now.noSevenDayNumber ? [SEVEN_DAYS] : [])];
+    setAnswers((given) => Object.fromEntries(Object.entries(given).filter(([key]) => !open.includes(JSON.parse(key)[0]))));
   }
   async function give() {
     if (!list) return;
@@ -202,11 +206,11 @@ function GiveOut({ choice, athleteId, readBy, isReader, onEnded, onPhase, onDone
     return (
       <>
         <p role="status" className={SMALL}>
-          {limits.phase === 'reading' ? 'Reading this athlete’s limits...'
-            : limits.value?.kind === 'stopped' ? `Nothing was given out. ${limits.value.notRead ? 'A limit could not be read.' : 'A limit is not set for this athlete, who is under 18.'}`
+          {limits.phase === 'reading' ? 'Reading this athlete’s limits...' : limits.phase === 'failed' && limits.value ? 'Nothing was given out. This athlete’s limits could not be read again. This is what was read before.'
+            : notRead ? 'Nothing was given out. A limit could not be read.' : limits.value?.kind === 'stopped' ? `Nothing was given out. ${limits.value.notRead ? 'A limit could not be read.' : 'A limit is not set for this athlete, who is under 18.'}`
               : 'Nothing was given out. This athlete’s limits could not be read.'}
         </p>
-        {limits.phase !== 'reading' && limits.value?.kind === 'stopped' ? limits.value.limits.map(asLine) : null}
+        {limits.phase !== 'reading' && limits.value ? (limits.value.kind === 'stopped' ? limits.value.limits : Object.values(limits.value.limitsNow)).map(asLine) : null}
         {limits.phase === 'reading' ? null : <button type="button" className="btn btn--ghost" aria-label={`Read the limits again: ${choice.title}`} onClick={() => void limits.read()}>Read the limits again</button>}
       </>
     );
@@ -249,6 +253,7 @@ function Asked({ question: { limit, asks, words }, now, answer, onAnswer }: Read
         {([['fits', 'It fits'], ['does_not_fit', 'It does not fit']] as const).map(([each, label]) => (
           <label key={each} className={ROW}><input type="radio" name={`${id}-${limit}`} checked={answer === each} onChange={() => onAnswer(each)} />{label}</label>
         ))}
+        <p className={SMALL}>Your answer is kept. It does not stop this from being given out.</p>
       </fieldset>
     );
   }
