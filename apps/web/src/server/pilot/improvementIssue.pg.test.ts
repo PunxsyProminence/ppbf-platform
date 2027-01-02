@@ -649,10 +649,183 @@ describe('the drill, as it is now', () => {
     expect(answer.status).toBeGreaterThanOrEqual(400);
   });
 
-  test('a workout is not given out from here yet', async () => {
-    await addWorkout('t-is', [['jab', 'A']]);
-    const of = await accepted(await addAthlete('ath-is-workout'), { option: { kind: 'workout', lineage: 't-is', version: 1, demandLevel: null } });
-    expect(await nothingWritten(() => give(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_WORKOUT_NOT_YET'));
+});
+
+describe('a workout', () => {
+  const workoutAt = (lineage: string, version = 1) => ({ kind: 'workout' as const, lineage, version, demandLevel: null });
+  const workoutIssued = (of: Accepted, steps: number, over: Body = {}) => ({ status: 201, cache: NO_STORE, body: {
+    ok: true, created: true, acceptanceId: of.id, workoutIssueId: expect.any(String), steps, status: 'given_out', adopted_drills: [], updated_drills: [], ...over } });
+  /** A workout of its own, whose first step brings it on the list, accepted for an athlete of its own. */
+  async function ofWorkout(name: string, steps: Parameters<typeof addWorkout>[1], over: Parameters<typeof accepted>[1] = {}): Promise<{ of: Accepted; athlete: string }> {
+    await addWorkout(`t-${name}`, steps);
+    const athlete = await addAthlete(`ath-is-t-${name}`);
+    return { athlete, of: await accepted(athlete, { option: workoutAt(`t-${name}`), ...over }) };
+  }
+
+  test('each step at its level, in one issued workout, and the link to it; what today\'s button writes, and nothing that names the acceptance', async () => {
+    await addDrill('w-two');
+    await addGymDrill('g-w-two', 'w-two');
+    const { of, athlete } = await ofWorkout('plain', [['jab', 'A'], ['w-two', 'B', 'light_technical']]);
+    const before = await stored();
+    const answer = await give(of);
+    expect(answer).toEqual(workoutIssued(of, 2));
+    const issue = answer.body.workoutIssueId;
+    expect(await linkOf(of)).toEqual([expect.objectContaining({ acceptance_id: of.id, athlete_id: athlete, assignment_id: null, workout_issue_id: issue, issued_by_account_id: COACH, limit_rows: of.rows, confirmations: [] })]);
+    expect(await sql('select template_id, athlete_id, request_key from pilot.workout_issues where issue_id = $1::uuid', [issue])).toEqual([{ template_id: 't-plain', athlete_id: athlete, request_key: null }]);
+    expect(await sql(`select w.drill_id, s.scale_level, s.contact_level, w.demand_level, w.gap_id from pilot.workout_issue_steps s join pilot.drill_assignments w on w.assignment_id = s.assignment_id
+      where s.issue_id = $1::uuid order by s.ordinal`, [issue])).toEqual([
+      { drill_id: 'g-jab', scale_level: 'A', contact_level: 'none', demand_level: null, gap_id: null }, { drill_id: 'g-w-two', scale_level: 'B', contact_level: 'light_technical', demand_level: null, gap_id: null }]);
+    const after = await stored();
+    const changed = Object.keys(after).filter((table) => JSON.stringify(after[table]) !== JSON.stringify(before[table]));
+    expect(changed).toEqual(['drill_assignments', 'improvement_issues', 'audit_events', 'workout_issues']);
+    const audited = (after.audit_events as string[]).filter((row) => !(before.audit_events as string[]).includes(row));
+    expect([audited.length, audited.filter((row) => row.includes(of.id) || row.includes(of.draftId))]).toEqual([1, []]);
+  });
+
+  /** A drill today's button can adopt: with a cue and a stop rule. */
+  async function addReady(lineage: string, version = 1): Promise<string> {
+    const id = await addDrill(lineage, { version, cue: 'Hands home' });
+    await sql(`insert into pilot.drill_stop_rules (organization_id, stop_rule_id, drill_id, ordinal, condition_text, scope, rule_kind) values ($1, $2, $3, 1, 'Stop if dizzy.', 'drill_specific', 'safety')`, [GYM, `stp-${id}`, id]);
+    return id;
+  }
+  /** A new drill, and one the gym runs at the version before: the steps of a workout that brings in both. */
+  async function toBringIn(name: string): Promise<Parameters<typeof addWorkout>[1]> {
+    await addReady(`${name}-new`);
+    await addReady(`${name}-behind`);
+    await addGymDrill(`g-${name}-behind`, `${name}-behind`);
+    await addReady(`${name}-behind`, 2);
+    return [['jab', 'A'], [`${name}-new`, 'B'], [`${name}-behind-v2`, 'B']];
+  }
+
+  test('a drill the gym has not adopted, and one it runs at the version before, are brought in as today\'s button does, and the answer names them', async () => {
+    const { of, athlete } = await ofWorkout('brings', await toBringIn('w'));
+    expect(await give(of)).toEqual(workoutIssued(of, 3, { adopted_drills: ['w-new'], updated_drills: ['w-behind'] }));
+    expect(await sql(`select l.drill_id, count(*)::int as n from pilot.drill_assignments w join pilot.drills d on d.organization_id = w.organization_id and d.drill_id = w.drill_id
+      join pilot.drill_library l on l.organization_id = d.organization_id and l.drill_id = d.reference_drill_id where w.athlete_id = $1 group by 1 order by 1`, [athlete]))
+      .toEqual([{ drill_id: 'jab', n: 1 }, { drill_id: 'w-behind-v2', n: 1 }, { drill_id: 'w-new', n: 1 }]);
+    expect(await nothingWritten(() => give(of))).toEqual(expect.objectContaining({ status: 200, body: expect.objectContaining({ created: false, steps: 3, status: 'given_out', app_notes: null }) }));
+  });
+
+  test('one that today\'s button refuses: each drill and why, and nothing is brought in', async () => {
+    await addReady('w-fine');
+    await addDrill('w-unready');
+    const { of } = await ofWorkout('unready', [['jab', 'A'], ['w-fine', 'B'], ['w-unready', 'B']]);
+    expect(await nothingWritten(() => give(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_WORKOUT_REFUSED',
+      expect.stringMatching(/^This workout cannot be given out as it stands\. w-unready: It has no stop rules\. .* Nothing was given out\.$/)));
+  });
+
+  test('a fault in the link takes back the work and the drills it brought in', async () => {
+    const { of } = await ofWorkout('fault', await toBringIn('wf'));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    await sql(`create or replace function pilot.fixture_fault() returns trigger language plpgsql as $f$ begin raise exception 'fixture fault'; end $f$`);
+    await sql(`create trigger zz_fixture_fault before insert on pilot.improvement_issues for each row execute function pilot.fixture_fault()`);
+    try {
+      expect((await nothingWritten(() => give(of))).status).toBe(500);
+    } finally {
+      await sql('drop trigger zz_fixture_fault on pilot.improvement_issues');
+    }
+  });
+
+  const REPLACED = 'This workout, or a drill in it, has been changed or withdrawn since it was accepted. Nothing was given out. Ask for a new list.';
+  test.each<[string, string, () => Promise<unknown>]>([
+    ['a newer version of it', 'new-version', () => addWorkout('t-new-version', [['jab', 'A']], 2)],
+    ['its withdrawal', 'withdrawn', () => sql(`update pilot.workout_templates set active = false where template_id = 't-withdrawn'`)],
+    ['a newer version of a drill in it, ready to use', 'new-step', () => addReady('s-new-step', 2)],
+  ])('%s since it was accepted: refused, with a new list as the way on', async (_name, name, change) => {
+    await addDrill(`s-${name}`);
+    await addGymDrill(`g-s-${name}`, `s-${name}`);
+    const { of } = await ofWorkout(name, [['jab', 'A'], [`s-${name}`, 'B']]);
+    await change();
+    expect(await nothingWritten(() => give(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_REPLACED', REPLACED));
+  });
+
+  test('an older version, which the list had from earlier work: only the one in use is given out', async () => {
+    await addWorkout('t-older', [['jab', 'A']]);
+    await addWorkout('t-older', [['jab', 'B']], 2);
+    const of = await accepted(await addAthlete('ath-is-t-older'), { option: workoutAt('t-older'), listedFromEarlierWork: { currentVersion: 2 } });
+    expect(await nothingWritten(() => give(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_REPLACED', 'This is an older version of the workout, and only the one in use can be given out. Nothing was given out. Ask for a new list.'));
+  });
+
+  test.each<[string, string, Parameters<typeof addDrill>[1], 'A' | 'B' | 'C', string]>([
+    ['a step\'s level', 'r-level', { contact: 'light_technical' }, 'C', 'none'], ['a step\'s drill', 'r-drill', { contact: 'controlled_sparring' }, 'A', 'none'],
+    ['a step\'s own contact', 'r-step', { contact: 'light_technical' }, 'B', 'controlled_sparring'],
+  ])('%s spars: a restricted athlete is refused before anything is asked, and anyone else gets it with the app notes', async (_name, name, drill, level, own) => {
+    await addDrill(name, drill);
+    await addGymDrill(`g-${name}`, name);
+    const { of, athlete } = await ofWorkout(name, [['jab', 'A'], [name, level, own]]);
+    await restrict(athlete);
+    await setCap(athlete, 'none', null);
+    expect(await nothingWritten(() => give(of))).toEqual(expect.objectContaining({ status: 403, body: expect.objectContaining({ code: 'MEDICAL_RESTRICTION' }) }));
+    const other = await accepted(await addAthlete(`ath-is-t-${name}-other`), { option: workoutAt(`t-${name}`) });
+    expect(await give(other)).toEqual(workoutIssued(other, 2, { app_notes: { notes: expect.arrayContaining([expect.objectContaining({ key: 'no_current_physical' })]), unchecked: expect.any(Array) } }));
+  });
+
+  test('below sparring a restricted athlete gets it, with the restriction said and no app notes; and a changed limit is asked for first', async () => {
+    const { of, athlete } = await ofWorkout('below', [['jab', 'B']]);
+    await restrict(athlete);
+    const cap = await setCap(athlete, 'none', null);
+    const asked = await nothingWritten(() => give(of));
+    expect(asked).toEqual(toConfirm({ changed: ['highest_allowed_stage'], pastLimits: [expect.objectContaining({ limit: 'highest_allowed_stage' })] }));
+    const sure = { limitRows: asked.body.limitRows, confirmations: [{ limit: 'highest_allowed_stage', answer: 'confirmed' }] };
+    expect(await give(of, sure)).toEqual(workoutIssued(of, 1, { medical_restriction_note: expect.any(Object) }));
+    expect(await linkOf(of)).toEqual([expect.objectContaining({ limit_rows: expect.objectContaining({ highest_allowed_stage: cap }), confirmations: sure.confirmations })]);
+  });
+
+  test('a repeat is the same workout; with one step cancelled it is still given out, and with each it was cancelled', async () => {
+    const { of, athlete } = await ofWorkout('again', [['jab', 'A'], ['jab', 'B']]);
+    const { body: { workoutIssueId } } = await give(of);
+    const again = (status: string) => ({ acceptanceId: of.id, workoutIssueId, steps: 2, status });
+    const [one] = await workOf(athlete);
+    await sql(`update pilot.drill_assignments set status = 'cancelled' where assignment_id = $1`, [one.assignment_id]);
+    expect(await nothingWritten(() => give(of))).toEqual({ status: 200, cache: NO_STORE, body: { ok: true, created: false, ...again('given_out'), app_notes: null } });
+    await sql(`update pilot.drill_assignments set status = 'cancelled' where athlete_id = $1`, [athlete]);
+    expect(await nothingWritten(() => give(of))).toEqual({ status: 409, cache: NO_STORE, body: {
+      error: 'This work was given out and then cancelled. Nothing was given out now. To give work out again, ask for a new list.', code: 'IMPROVEMENT_ISSUE_WORK_CANCELLED', ...again('cancelled') } });
+  });
+
+  test('pressed five times at once: one workout, and each press is told of it', async () => {
+    const { of, athlete } = await ofWorkout('five', await toBringIn('w5'));
+    const answers = await Promise.all([1, 2, 3, 4, 5].map(() => give(of)));
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 200, 200, 200, 201]);
+    expect(new Set(answers.map((answer) => answer.body.workoutIssueId)).size).toBe(1);
+    expect([(await workOf(athlete)).length, (await sql('select 1 from pilot.workout_issues where athlete_id = $1', [athlete])).length]).toEqual([3, 1]);
+  });
+
+  test('the workout being edited meanwhile is waited for, and seen', async () => {
+    const { of } = await ofWorkout('edited', [['jab', 'A']]);
+    expect(await changedMeanwhile('%from pilot.workout_templates%for share%', (on) => addWorkout('t-edited', [['jab', 'B']], 2, on), () => give(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_REPLACED', REPLACED));
+  });
+
+  test('a drill another coach brings up meanwhile: try again, and then it is given out as it stands', async () => {
+    const { of } = await ofWorkout('moved', await toBringIn('wm'));
+    expect(await changedMeanwhile(ON.library, async (on) => {
+      await sql(`select 1 from pilot.drill_library where lineage_id = 'wm-behind' for update`, [], on);
+      await sql(`update pilot.drills set reference_drill_id = 'wm-behind-v2' where drill_id = 'g-wm-behind'`, [], on);
+    }, () => give(of))).toEqual(TRY_AGAIN);
+    expect(await give(of)).toEqual(workoutIssued(of, 3, { adopted_drills: ['wm-new'] }));
+  });
+
+  test('two workouts that bring up the same drill at the same moment: the second is told to try again, and finds it done', async () => {
+    const steps = await toBringIn('wt');
+    const [first, second] = [await ofWorkout('up-one', steps), await ofWorkout('up-two', steps)];
+    let other: Answer | undefined;
+    expect(await heldBeforeItsLink(() => give(first.of), async () => { other = await give(second.of); })).toEqual(workoutIssued(first.of, 3, { adopted_drills: ['wt-new'], updated_drills: ['wt-behind'] }));
+    expect(other).toEqual(TRY_AGAIN);
+    expect(await give(second.of)).toEqual(workoutIssued(second.of, 3));
+  });
+
+  test('asked for a gap, it leaves the gap as it was, as today\'s button does; and the athlete and the parent are told nothing of the list', async () => {
+    await addWorkout('t-child', [['jab', 'B']]);
+    const gap = await addGap(CHILD);
+    const of = await accepted(CHILD, { option: workoutAt('t-child'), confirmations: FITS, gap });
+    expect(await give(of)).toEqual(workoutIssued(of, 1));
+    expect(await sql('select status from pilot.progression_gaps where gap_id = $1', [gap])).toEqual([{ status: 'identified' }]);
+    for (const person of ['athlete', 'parent'] as const) {
+      const { status, body } = await call('assignments', person, undefined, `?athlete_id=${CHILD}`);
+      const seen = JSON.stringify(body);
+      expect([person, status, seen.includes('t-child')]).toEqual([person, 200, true]);
+      for (const word of [of.id, of.draftId, ...Object.values(of.rows), 'acceptance', 'draft', 'option']) expect([person, word, seen.includes(word)]).toEqual([person, word, false]);
+    }
   });
 });
 
@@ -958,15 +1131,21 @@ describe('the locks of 7.2, in its order', () => {
     expect(await linkOf(of)).toHaveLength(1);
   });
 
-  test('asks for no second connection while it holds one: it gives work out on the last one the app has', async () => {
-    const { of } = await fresh({ gap: true });
+  test.each(['a drill', 'a workout'])('asks for no second connection while it holds one: it gives %s out on the last one the app has', async (what) => {
+    const { of, drill, athlete } = await fresh({ gap: true });
+    if (what === 'a workout') {
+      await addDrill(`${drill}-new`, { cue: 'Hands home' });
+      await sql(`insert into pilot.drill_stop_rules (organization_id, stop_rule_id, drill_id, ordinal, condition_text, scope, rule_kind) values ($1, $2, $3, 1, 'Stop if dizzy.', 'drill_specific', 'safety')`, [GYM, `stp-${drill}`, `${drill}-new`]);
+      await addWorkout(`t-${drill}`, [[drill, 'A'], [`${drill}-new`, 'B']]);
+      Object.assign(of, await accepted(athlete, { option: { kind: 'workout', lineage: `t-${drill}`, version: 1, demandLevel: null } }));
+    }
     let giveBack: () => void = () => {};
     const held = new Promise<void>((resolve) => { giveBack = resolve; });
     const holders: Promise<void>[] = [];
     for (let taken = 0; taken < 9; taken += 1) await new Promise<void>((resolve, failed) => { holders.push(pilotDb.withTransaction(async () => { resolve(); await held; }).catch(failed)); });
     const giving = give(of);
     try {
-      expect(await Promise.race([giving, new Promise((resolve) => { setTimeout(() => resolve('waits for a second connection'), 8_000).unref(); })])).toEqual(issued(of));
+      expect(await Promise.race([giving, new Promise((resolve) => { setTimeout(() => resolve('waits for a second connection'), 8_000).unref(); })])).toEqual(expect.objectContaining({ status: 201 }));
     } finally {
       giveBack();
       await Promise.all([...holders, giving]);
@@ -987,6 +1166,19 @@ describe('the final purge', () => {
     expect(await purge()).toEqual(COMPLETED);
     expect([await tablesNaming(athlete), await linkOf(of), await tablesNaming(String(assignmentId))]).toEqual([[], [], []]);
     expect(await sql('select deidentified_at is not null as gone from pilot.improvement_drafts where row_id = $1::uuid', [of.id])).toEqual([{ gone: true }]);
+    expect(await leadsTo(athlete, [of.id, of.draftId])).toEqual([]);
+  });
+
+  test('a workout given out: only the audit row of today\'s own button still names the athlete, the record that stays, and the acceptance does not lead to it', async () => {
+    const athlete = 'ath-is-purged-workout';
+    await addMinor(athlete);
+    await addWorkout('t-purged', [['jab', 'B'], ['jab', 'A']]);
+    const of = await accepted(athlete, { confirmations: FITS, option: { kind: 'workout', lineage: 't-purged', version: 1, demandLevel: null } });
+    const { body: { workoutIssueId } } = await give(of);
+    await deletedLongAgo(athlete);
+    expect(await purge()).toEqual(COMPLETED);
+    expect([await tablesNaming(athlete), await linkOf(of), await sql('select 1 from pilot.workout_issues where issue_id = $1::uuid', [workoutIssueId])]).toEqual([['audit_events'], [], []]);
+    expect(await sql('select event_type, entity_type from pilot.audit_events where to_jsonb(audit_events)::text like $1', [`%${athlete}%`])).toEqual([{ event_type: 'create', entity_type: 'workout_template_issue' }]);
     expect(await leadsTo(athlete, [of.id, of.draftId])).toEqual([]);
   });
 

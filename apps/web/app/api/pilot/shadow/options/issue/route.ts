@@ -4,7 +4,6 @@ import { notesForAssignedWork } from '@/src/server/pilot/appNotes';
 import { NotFoundError, ValidationError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, jsonError, requirePrincipal, requireRole } from '@/src/server/pilot/http';
 import { issueImprovementOption, type IssueAnswer, type IssueOptionRequest } from '@/src/server/pilot/improvementIssue';
-import { drillIsAtSparringLevel } from '@/src/server/pilot/medicalRestrictions';
 import { refuseSaveMadeByAnotherAccount, SAVE_MADE_BY_FIELD } from '@/src/server/pilot/queuedSaveAccount';
 import { assertShadowRuntimeReadiness } from '@/src/server/pilot/shadowReadiness';
 import { DECISION_LOOP_ROLES } from '@/src/server/pilot/shadowRoleSets';
@@ -22,10 +21,13 @@ export const runtime = 'nodejs';
   only now, or there is one only the coach can answer for. As with .../accept, a limit that changed is its name and its new
   row, so a page shows the athlete's limits as they are now before it sends the same request again.
 
-  THE NOTES are those of today's own assign (progression/assignments): a training hold, a medical restriction on file, and
-  the athlete's app notes for work at a sparring level, here the drill's or its level's. They inform and refuse nothing. A
+  THE NOTES are those of today's own assign (progression/assignments, workout-templates/issue): a training hold, a medical
+  restriction on file, and the athlete's app notes for work at a sparring level, here the drill's or its level's, or that of
+  any step. They inform and refuse nothing. A
   repeat says the first two again, because its first answer may never have arrived; of the third it says that it could not
-  be checked, as a repeat of a workout does (workout-templates/issue).
+  be checked, as a repeat of a workout does there.
+
+  A WORKOUT may have brought drills into the gym's own, or up to a newer version: the answer names them.
 */
 
 const REQUIRED_TABLES = ['improvement_drafts', 'improvement_issues'];
@@ -56,20 +58,24 @@ function notIssued(answer: Exclude<IssueAnswer, Issued>): NextResponse {
 }
 
 async function issued(who: { organizationId: string; accountId: string; role: string }, answer: Issued): Promise<NextResponse> {
-  const { created, acceptanceId, assignmentId, status, athleteId, drillId, demandLevel, restrictionNote } = answer;
-  if (status === 'cancelled') {
+  const { created, acceptanceId, athleteId, work, broughtIn, atSparringLevel, restrictionNote } = answer;
+  const said = work.kind === 'drill' ? { assignmentId: work.assignmentId, status: work.status } : { workoutIssueId: work.workoutIssueId, steps: work.steps, status: work.status };
+  if (work.status === 'cancelled') {
     return NextResponse.json({
       error: 'This work was given out and then cancelled. Nothing was given out now. To give work out again, ask for a new list.',
-      code: 'IMPROVEMENT_ISSUE_WORK_CANCELLED', acceptanceId, assignmentId, status,
+      code: 'IMPROVEMENT_ISSUE_WORK_CANCELLED', acceptanceId, ...said,
     }, { status: 409 });
   }
   const holdWarning = await readStaffHoldWarning(who.role, who.organizationId, athleteId);
   const appNotes = created ? await notesForAssignedWork({
-    organizationId: who.organizationId, shownToAccountId: who.accountId, kind: 'drill_assignment', members: [{ athleteId, sourceId: assignmentId }],
-    isSparringLevel: () => drillIsAtSparringLevel(who.organizationId, drillId, undefined, demandLevel),
+    organizationId: who.organizationId, shownToAccountId: who.accountId,
+    kind: work.kind === 'drill' ? 'drill_assignment' : 'workout_issue', members: [{ athleteId, sourceId: work.kind === 'drill' ? work.assignmentId : work.workoutIssueId }],
+    // As the medical check read it: the drill, its level, and for a workout each step's own contact too.
+    isSparringLevel: async () => atSparringLevel === true,
   }).catch(() => null) : null;
   return NextResponse.json({
-    ok: true, created, acceptanceId, assignmentId, status,
+    ok: true, created, acceptanceId, ...said,
+    ...(broughtIn ? { adopted_drills: broughtIn.adopted, updated_drills: broughtIn.updated } : {}),
     ...(holdWarning ? { hold_warning: holdWarning } : {}),
     ...(restrictionNote ? { medical_restriction_note: restrictionNote } : {}),
     ...(appNotes !== undefined ? { app_notes: appNotes } : {}),

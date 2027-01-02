@@ -1,8 +1,9 @@
 /**
  * Giving out an accepted option (docs/current/SHADOW_IMPROVE_DESIGN.md 7.2, "Issue the work"; slice 14b; App Overwatch's
- * GO 8302087470 on #3005): one piece of work for one acceptance. The work is the assignment a coach's own button makes
- * (progression.ts assignDrill when the list was asked for a gap, coachCards.ts issueCoachCard when it was not), and
- * pilot.improvement_issues names it. Called by app/api/pilot/shadow/options/issue, and by no page yet.
+ * GO 8302087470 on #3005): one piece of work for one acceptance. The work is what a coach's own button makes: for a drill an
+ * assignment (progression.ts assignDrill when the list was asked for a gap, coachCards.ts issueCoachCard when it was not),
+ * for a workout the issued workout (workoutTemplates.ts issueWorkoutTemplate). pilot.improvement_issues names it. Called by
+ * app/api/pilot/shadow/options/issue, and by no page yet.
  *
  * ONCE. The acceptance's row is locked first, so two requests for one acceptance come one after the other, and the second
  * gets the work the first one made. That is why the request has no key of its own: the acceptance is one.
@@ -17,13 +18,17 @@
  * limit refuses nothing (OD-2026-10-10-004, ruling 2). A medical restriction does (medicalRestrictions.ts), at a sparring
  * level of the drill or of the level.
  *
- * NOTHING IS ADOPTED HERE (8299224777): a version the gym does not run is refused, and the words say where to adopt it.
+ * A SINGLE DRILL IS NEVER ADOPTED HERE (8299224777): a version the gym does not run is refused, and the words say where to
+ * adopt it. A WORKOUT brings in the drills it needs, as the button of today does (8302087470, 14b-2 answer A), and the
+ * answer names them.
  *
- * WHAT IS STORED. The assignment, with its level, and the link: who, when, each limit's row in force and the answers as
- * codes. Together or not at all. No audit row, as for any assignment: one that named the acceptance beside the athlete would
- * lead from the acceptance, which the final purge keeps under a token, back to a child.
+ * WHAT IS STORED. The work, with its level, and the link: who, when, each limit's row in force and the answers as codes.
+ * Together or not at all. No audit row of its own: one that named the acceptance beside the athlete would lead from the
+ * acceptance, which the final purge keeps under a token, back to a child. A workout writes those of today's button, which
+ * name no acceptance.
  */
 import type { ActorIdentity } from './access';
+import type { PilotRole } from './contracts';
 import { issueCoachCard } from './coachCards';
 import { queryOne, readOnClient, withTransaction } from './db';
 import { ConflictError } from './errors';
@@ -34,10 +39,11 @@ import {
 } from './improvementLimits';
 import { loadImprovementLimits } from './improvementLimitsLoader';
 import {
-  asAnswer, assertLimitAnswers, draftIdOf, isHidden, type LimitAnswers, lockOption, onlyThese, type OptionToday, optionToday, type StoredList,
+  asAnswer, assertLimitAnswers, draftIdOf, isAsListed, isHidden, type LimitAnswers, lineagesOf, lockOption, onlyThese, type OptionToday, optionToday, type StoredList, tryAgain,
 } from './improvementOutcomes';
-import { assertDrillClearOfMedicalRestriction, medicalRestrictionNote, type MedicalRestrictionNote } from './medicalRestrictions';
+import { assertDrillClearOfMedicalRestriction, assertNoMedicalRestriction, isGatedContactLevel, medicalRestrictionNote, type MedicalRestrictionNote } from './medicalRestrictions';
 import { assertNewAssignmentMeetsCueRule, assignDrill, type DrillAssignment } from './progression';
+import { issueWorkoutTemplate } from './workoutTemplates';
 
 type Answer = { limit: LimitName; answer: 'fits' | 'does_not_fit' | 'confirmed' };
 type LimitRows = Record<LimitName, string>;
@@ -70,13 +76,13 @@ export type IssueAnswer =
       /** False when the acceptance already had its work: nothing was written. */
       created: boolean;
       acceptanceId: string;
-      assignmentId: string;
-      /** The work's own, now. Cancelled work stays the answer to its acceptance. */
-      status: DrillAssignment['status'];
-      /** For the notes of whoever gives work out. */
+      /** Cancelled work stays the answer to its acceptance. A workout is cancelled when every step is. */
+      work: { kind: 'drill'; assignmentId: string; status: DrillAssignment['status'] } | { kind: 'workout'; workoutIssueId: string; steps: number; status: 'given_out' | 'cancelled' };
+      /** The drills a workout brought into the gym's own, or up to a newer version, by name; null on a repeat and for a drill. */
+      broughtIn: { adopted: string[]; updated: string[] } | null;
+      /** For the notes of whoever gives work out; null on a repeat. */
+      atSparringLevel: boolean | null;
       athleteId: string;
-      drillId: string;
-      demandLevel: ScaleLevel;
       restrictionNote: MedicalRestrictionNote | null;
     };
 
@@ -125,6 +131,17 @@ function drillToGiveOut(list: StoredList, option: OptionIdentity, today: OptionT
   return { drillId: today.gymDrillId, listedPast: listed?.limits.pastLimits.map((past) => past.limit) ?? [] };
 }
 
+/** The template to issue; throws when the workout is not what was accepted any more. */
+function workoutToGiveOut(list: StoredList, option: OptionIdentity, today: OptionToday | null): { templateId: string; listedPast: LimitName[] } {
+  const key = gatherOptionKey(option);
+  const listed = [...list.options, ...list.pastALimit].find((row) => row.key === key);
+  if (!listed || !today?.templateId || !isAsListed(listed, today)) throw gone('This workout, or a drill in it, has been changed or withdrawn since it was accepted.', 'IMPROVEMENT_ISSUE_REPLACED');
+  if (option.version !== today.currentVersion) throw gone('This is an older version of the workout, and only the one in use can be given out.', 'IMPROVEMENT_ISSUE_REPLACED');
+  return { templateId: today.templateId, listedPast: listed.limits.pastLimits.map((past) => past.limit) };
+}
+/** The steps' drills, and those whose own drill an issue may bring up to a newer version: what to lock. */
+const toLock = (facts: OptionToday | null) => ({ lineages: lineagesOf(facts), bringUp: (facts?.standing ?? []).filter((drill) => drill.gym === 'runs_another_version').map((drill) => drill.lineage).sort() });
+
 /** Gives the accepted option out, once. The same acceptance again returns the work it has, and writes nothing. */
 export async function issueImprovementOption(actor: ActorIdentity, request: IssueOptionRequest): Promise<IssueAnswer> {
   onlyThese(request, ['acceptanceId', 'limitRows', 'confirmations']);
@@ -136,7 +153,11 @@ export async function issueImprovementOption(actor: ActorIdentity, request: Issu
   const athleteId = asked.athlete_id;
   return withTransaction(async (client): Promise<IssueAnswer> => {
     const on = <T>(read: () => Promise<T>) => readOnClient(client, read);
-    const stillReaches = async () => { if (!(await on(() => reaches(actor, athleteId)))) throw hidden(); };
+    const stillReaches = async (): Promise<PilotRole> => {
+      const role = await on(() => reaches(actor, athleteId));
+      if (!role) throw hidden();
+      return role;
+    };
     await client.query(`set local lock_timeout = '2s'`);
     const acceptance = (await client.query<Acceptance>(
       `select draft_id::text as draft_id, athlete_id, option_kind, option_lineage, option_version, option_demand_level, limit_rows, confirmations, without_7_day_number
@@ -145,30 +166,43 @@ export async function issueImprovementOption(actor: ActorIdentity, request: Issu
     await stillReaches();
     const noteFor = () => medicalRestrictionNote({ organizationId: org, athleteId, client });
 
-    const given = (await client.query<{ assignment_id: string; status: DrillAssignment['status']; drill_id: string; demand_level: ScaleLevel }>(
-      `select w.assignment_id, w.status, w.drill_id, w.demand_level from pilot.improvement_issues i
-         join pilot.drill_assignments w on w.organization_id = i.organization_id and w.assignment_id = i.assignment_id
-        where i.organization_id = $1 and i.acceptance_id = $2::uuid`, [org, acceptanceId])).rows[0];
-    const answerFor = (work: typeof given, created: boolean, restrictionNote: MedicalRestrictionNote | null): IssueAnswer => ({
-      kind: 'issued', created, acceptanceId, assignmentId: work.assignment_id, status: work.status, athleteId, drillId: work.drill_id, demandLevel: work.demand_level, restrictionNote,
-    });
-    if (given) return answerFor(given, false, await noteFor());
-    if (acceptance.option_kind === 'workout') throw refused('A workout from a list cannot be given out from here yet.', 'IMPROVEMENT_ISSUE_WORKOUT_NOT_YET');
+    const given = (await client.query<{ workout_issue_id: string | null; assignment_id: string; status: DrillAssignment['status'] }>(
+      `select i.workout_issue_id::text as workout_issue_id, w.assignment_id, w.status from pilot.improvement_issues i
+         left join pilot.workout_issue_steps s on s.organization_id = i.organization_id and s.issue_id = i.workout_issue_id
+         join pilot.drill_assignments w on w.organization_id = i.organization_id and w.assignment_id = coalesce(i.assignment_id, s.assignment_id)
+        where i.organization_id = $1 and i.acceptance_id = $2::uuid`, [org, acceptanceId])).rows;
+    if (given.length > 0) {
+      const [{ workout_issue_id: workoutIssueId, assignment_id: assignmentId, status }] = given;
+      return {
+        kind: 'issued', created: false, acceptanceId, athleteId, broughtIn: null, atSparringLevel: null, restrictionNote: await noteFor(),
+        work: workoutIssueId === null ? { kind: 'drill', assignmentId, status }
+          : { kind: 'workout', workoutIssueId, steps: given.length, status: given.every((step) => step.status === 'cancelled') ? 'cancelled' : 'given_out' },
+      };
+    }
 
     const option: OptionIdentity = {
       kind: acceptance.option_kind, lineage: acceptance.option_lineage, version: acceptance.option_version, demandLevel: acceptance.option_demand_level,
     };
-    await lockOption(client, org, athleteId, option, [option.lineage]);
-    await stillReaches();
+    const read = () => on(() => optionToday(org, option));
+    // A workout's drills are known from its steps, which may change until they are locked.
+    const planned = option.kind === 'workout' ? toLock(await read()) : { lineages: [option.lineage], bringUp: [] };
+    await lockOption(client, org, athleteId, option, planned.lineages, planned.bringUp);
+    const role = await stillReaches();
     // Written once with the list, and emptied only by the purge, which takes no athlete this person can still reach.
     const list = (await client.query<{ list: StoredList; limit_rows: LimitRows; gap_id: string | null }>(
       'select list, limit_rows, gap_id from pilot.improvement_drafts where organization_id = $1 and row_id = $2::uuid', [org, acceptance.draft_id])).rows[0];
-    const today = await on(() => optionToday(org, option));
-    const { drillId, listedPast } = drillToGiveOut(list.list, option, today);
+    const today = await read();
+    if (option.kind === 'workout' && JSON.stringify(toLock(today)) !== JSON.stringify(planned)) throw tryAgain();
+    const toGive = option.kind === 'workout' ? { kind: 'workout' as const, ...workoutToGiveOut(list.list, option, today) } : { kind: 'drill' as const, ...drillToGiveOut(list.list, option, today) };
+    const { listedPast } = toGive;
     const demandLevel = option.demandLevel as ScaleLevel;
-    // Before anything is asked about a limit: no answer changes either. The writers below ask both again.
-    await assertNewAssignmentMeetsCueRule(org, drillId, client);
-    await assertDrillClearOfMedicalRestriction({ organizationId: org, athleteId, drillId, demandLevel, client });
+    // The highest of every step's drill, level and own contact, or of the drill and its level.
+    const atSparringLevel = isGatedContactLevel(optionContactLevel((today as OptionToday).contact));
+    // Before anything is asked about a limit: no answer changes either. The writers below ask all of it again.
+    if (toGive.kind === 'drill') {
+      await assertNewAssignmentMeetsCueRule(org, toGive.drillId, client);
+      await assertDrillClearOfMedicalRestriction({ organizationId: org, athleteId, drillId: toGive.drillId, demandLevel, client });
+    } else if (atSparringLevel) await assertNoMedicalRestriction({ organizationId: org, athleteId, client });
 
     const reading = await on(() => loadImprovementLimits(actor, athleteId));
     // The loaders turn a read that failed into "unavailable". On a transaction it has also ended it: this then throws.
@@ -199,17 +233,33 @@ export async function issueImprovementOption(actor: ActorIdentity, request: Issu
     if (open.changed.length + open.pastLimits.length + open.toAnswer.length > 0 || open.noSevenDayNumber) return { kind: 'to_confirm', limitRows, ...open };
 
     const restrictionNote = await noteFor();
-    const work = { organizationId: org, athleteId, assignedByAccountId: actor.accountId, drillId, demandLevel };
-    const assignment = list.gap_id ? await assignDrill({ ...work, gapId: list.gap_id }, client) : await issueCoachCard(work, client);
+    const giveOut = async (): Promise<Pick<Extract<IssueAnswer, { kind: 'issued' }>, 'work' | 'broughtIn'>> => {
+      if (toGive.kind === 'drill') {
+        const drill = { organizationId: org, athleteId, assignedByAccountId: actor.accountId, drillId: toGive.drillId, demandLevel };
+        const made = list.gap_id ? await assignDrill({ ...drill, gapId: list.gap_id }, client) : await issueCoachCard(drill, client);
+        return { work: { kind: 'drill', assignmentId: made.assignment_id, status: made.status }, broughtIn: null };
+      }
+      // No key: the acceptance, locked, is this request's. Each step's own rules are asked there, its level's contact too.
+      const made = await issueWorkoutTemplate({ organizationId: org, templateId: toGive.templateId, athleteId, actorAccountId: actor.accountId, actorRole: role }, client);
+      if (made.outcome === 'refused') {
+        throw refused(`This workout cannot be given out as it stands. ${made.drills.map((drill) => `${drill.name}: ${drill.reason}`).join(' ')}`, 'IMPROVEMENT_ISSUE_WORKOUT_REFUSED');
+      }
+      if (made.outcome !== 'issued') throw new Error('improvement_issue_workout_not_issued');
+      return {
+        work: { kind: 'workout', workoutIssueId: made.issue_id, steps: made.steps.length, status: 'given_out' },
+        broughtIn: { adopted: made.adopted.map((drill) => drill.name), updated: made.updated.map((drill) => drill.name) },
+      };
+    };
+    const { work, broughtIn } = await giveOut();
     // Only the answers that were about something: a limit that changed, one this option passes, or one in force that the coach says it fits.
     const about = ({ limit, answer }: Answer) => changed.includes(limit) || limits.pastLimits.some((past) => past.limit === limit)
       || (answer === 'confirmed' ? noNumber && limit === SEVEN_DAYS : limitRows[limit] !== 'not_set');
     await client.query(
-      `insert into pilot.improvement_issues (organization_id, acceptance_id, athlete_id, assignment_id, issued_by_account_id, limit_rows, confirmations)
-       values ($1, $2::uuid, $3, $4, $5, $6::jsonb, $7::jsonb)`,
-      [org, acceptanceId, athleteId, assignment.assignment_id, actor.accountId, JSON.stringify(limitRows),
+      `insert into pilot.improvement_issues (organization_id, acceptance_id, athlete_id, assignment_id, workout_issue_id, issued_by_account_id, limit_rows, confirmations)
+       values ($1, $2::uuid, $3, $4, $5::uuid, $6, $7::jsonb, $8::jsonb)`,
+      [org, acceptanceId, athleteId, work.kind === 'drill' ? work.assignmentId : null, work.kind === 'workout' ? work.workoutIssueId : null, actor.accountId, JSON.stringify(limitRows),
         JSON.stringify(answers.filter(about).map(({ limit, answer }) => ({ limit, answer })))]);
     await stillReaches();
-    return answerFor({ assignment_id: assignment.assignment_id, status: assignment.status, drill_id: drillId, demand_level: demandLevel }, true, restrictionNote);
+    return { kind: 'issued', created: true, acceptanceId, athleteId, work, broughtIn, atSparringLevel, restrictionNote };
   }).catch((error: unknown) => { throw asAnswer(error); });
 }

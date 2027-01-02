@@ -300,7 +300,11 @@ export interface OptionToday {
   standing: DrillStanding[];
   /** For a drill: the gym's own drill that runs this version, which is what an assignment names. */
   gymDrillId: string | null;
+  /** For a workout: the template row of this version, which is what an issue names. */
+  templateId: string | null;
 }
+/** The library drills an option is on, by lineage: what to lock. */
+export const lineagesOf = (facts: OptionToday | null) => [...new Set((facts?.drills ?? []).flatMap((drill) => (drill ? [drill.lineage] : [])))].sort();
 interface DrillToday { drill_id: string; lineage_id: string; version: number; current: boolean; contact_level: string; discipline: string; levels: Record<string, string>; cues: string[] }
 
 const TABLES = { drill: ['pilot.drill_library', 'drill_id'], workout: ['pilot.workout_templates', 'template_id'] } as const;
@@ -348,6 +352,7 @@ export async function optionToday(org: string, option: OptionIdentity): Promise<
     } : { key, kind: 'drill', ...contactOf(drills[0], option.demandLevel) },
     standing: drills.map((drill) => standingOf(drill, gymDrills.filter((row) => row.lineage_id === drill.lineage_id))),
     gymDrillId: items ? null : runs(drills[0], gymDrills)?.drill_id ?? null,
+    templateId: items ? held.id : null,
   };
 }
 interface GymDrill { drill_id: string; version: number; active: boolean; cues: string[] | null }
@@ -371,15 +376,18 @@ function standingOf(drill: DrillToday, gymDrills: GymDrill[]): DrillStanding {
 
 /**
  * Locks 2 to 5 of section 7.2, in its order; the gym's drills without waiting (the head of this file). Every version of a lineage, so that an edit of the current one waits too.
+ * `bringUp`: the lineages whose own drill the caller brings up to a newer version, which takes the row for itself.
  * Whether the athlete was deleted meanwhile is for the caller to ask again, with access.
  */
-export async function lockOption(client: PoolClient, org: string, athleteId: string, option: OptionIdentity, lineages: string[]): Promise<void> {
+export async function lockOption(client: PoolClient, org: string, athleteId: string, option: OptionIdentity, lineages: string[], bringUp: string[] = []): Promise<void> {
   const library = `from pilot.drill_library where organization_id = $1 and lineage_id = any($2::text[])`;
   await client.query(`select 1 ${library} order by drill_id for share`, [org, lineages]);
   if (option.kind === 'workout') {
     await client.query('select 1 from pilot.workout_templates where organization_id = $1 and lineage_id = $2 order by template_id for share', [org, option.lineage]);
   }
-  await client.query(`select 1 from pilot.drills where organization_id = $1 and reference_drill_id in (select drill_id ${library}) order by drill_id for share nowait`, [org, lineages]);
+  const gymDrills = `select 1 from pilot.drills where organization_id = $1 and reference_drill_id in (select drill_id ${library}) order by drill_id for`;
+  if (bringUp.length > 0) await client.query(`${gymDrills} update nowait`, [org, bringUp]);
+  await client.query(`${gymDrills} share nowait`, [org, lineages]);
   await client.query('select 1 from pilot.athletes where organization_id = $1 and athlete_id = $2 for update', [org, athleteId]);
   await client.query('select 1 from pilot.medical_restrictions where organization_id = $1 and athlete_id = $2 order by restriction_id for share', [org, athleteId]);
 }
@@ -430,15 +438,20 @@ function assertAcceptRequest(request: AcceptOptionRequest): void {
 const optionNotFound = () => new NotFoundError("That drill or workout is not on this list or in the gym's library.", 'IMPROVEMENT_OPTION_NOT_FOUND');
 const replaced = () => new ConflictError('This option has changed since the list was made. Nothing was saved. Ask for a new list.', 'IMPROVEMENT_OPTION_REPLACED');
 
+/** The same current version as the list showed, and for a workout the same drill, version and level at each step. */
+export function isAsListed(listed: ListedOption, today: OptionToday): boolean {
+  const shown = listed.workout?.steps.map((step) => step.drill && [step.drill.lineage, step.drill.version, step.drill.demandLevel]);
+  const now = today.drills.map((drill) => drill && [drill.lineage, drill.version, drill.demandLevel]);
+  return today.currentVersion === listed.currentVersion && (!shown || JSON.stringify(shown) === JSON.stringify(now));
+}
+
 /** Whether the list showed this option as it is today; throws when it is neither on the list nor a drill of the library. */
 function listedOrFromLibrary(list: StoredList, option: OptionIdentity, today: OptionToday | null): ListedOption | null {
   const key = gatherOptionKey(option);
   const listed = [...list.options, ...list.pastALimit].find((row) => row.key === key) ?? null;
   if (!today) throw listed ? replaced() : optionNotFound();
   if (listed) {
-    const shown = listed.workout?.steps.map((step) => step.drill && [step.drill.lineage, step.drill.version, step.drill.demandLevel]);
-    const now = today.drills.map((drill) => drill && [drill.lineage, drill.version, drill.demandLevel]);
-    if (today.currentVersion !== listed.currentVersion || (shown && JSON.stringify(shown) !== JSON.stringify(now))) throw replaced();
+    if (!isAsListed(listed, today)) throw replaced();
     return listed;
   }
   if (option.kind === 'workout' || today.currentVersion === null) throw optionNotFound();
@@ -474,7 +487,6 @@ export async function acceptImprovementOption(actor: ActorIdentity, request: Acc
       'select list, limit_rows from pilot.improvement_drafts where organization_id = $1 and row_id = $2::uuid', [org, draftId])).rows[0];
     const read = () => readOnClient(client, () => optionToday(org, option));
     const planned = await read();
-    const lineagesOf = (facts: OptionToday | null) => [...new Set((facts?.drills ?? []).flatMap((drill) => (drill ? [drill.lineage] : [])))].sort();
     await lockOption(client, org, athleteId, option, lineagesOf(planned));
     const role = await stillReaches();
     const today = await read();
