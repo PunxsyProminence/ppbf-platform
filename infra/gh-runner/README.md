@@ -20,7 +20,7 @@ This folder holds the runner image, its Azure settings and the script that creat
 | `Dockerfile` | The official `ghcr.io/actions/actions-runner` image, pinned by version and digest, plus the Azure CLI and build tools. No secret, ever. Runner trace to stdout is off. |
 | `entrypoint.sh` | Forces the guard hook on (and other hooks off), then runs the runner once with the single-use just-in-time (JIT) configuration in `JIT_CONFIG`. The container then ends. |
 | `job-started-guard.sh` | `ACTIONS_RUNNER_HOOK_JOB_STARTED`. Refuses every job except those in `allowed-jobs.txt`, from `main`, started by `workflow_dispatch` or `schedule`, in this repository. **On every exit except an allow (refusal or unexpected error), it SIGKILLs the runner's Worker.** A failing hook alone does not stop the job: the runner queues the hook as an `always()` step, so the job's own `if: always()` steps would still run. |
-| `allowed-jobs.txt` | The 28 jobs that reach Postgres and build no images. Baked in, so a workflow cannot widen it. |
+| `allowed-jobs.txt` | The 31 jobs that reach Postgres and build no images. Baked in, so a workflow cannot widen it. |
 | `write-setup-info.sh` | Writes the runner's `.setup_info`, so "Set up job" and the database preflight print `Cloud: Azure`, the region and the image tag. |
 
 ## Security model
@@ -146,6 +146,8 @@ Switched to the launch pattern, with the same switch.
 
 **Lane ALGO-LADDER-CALLER, PR 2:** `knowledge-ladder-save`, a nightly sweep written with the launch from the start, a copy of `session-autoclose.yml`'s. The allow-list is baked into the runner image, so with the switch on, the job is refused until the image is rebuilt and rolled.
 
+**Lane LESSON, the loader:** `load-made-up-lesson-history`, run by hand, the test site only, with the launch of `go-back-check.yml`. It too is refused until the image is rebuilt and rolled.
+
 | Workflow | Job | Launch copied from |
 |---|---|---|
 | `apply-library-rights.yml` | `apply` | `cleanup-audit-test-records.yml` |
@@ -163,6 +165,7 @@ Switched to the launch pattern, with the same switch.
 | `retention-cleanup.yml` | `sweep` | `session-token-cleanup.yml` |
 | `session-autoclose.yml` | `sweep` | `session-token-cleanup.yml` |
 | `knowledge-ladder-save.yml` | `sweep` | `session-autoclose.yml` |
+| `load-made-up-lesson-history.yml` | `load` | `go-back-check.yml` |
 | `run-checks.yml` | `check` | `session-token-cleanup.yml`, plus `if:` |
 | `seed-reference-data.yml` | `seed` | `cleanup-audit-test-records.yml`, plus `needs: seed-validate` and `permissions:` |
 | `release-one-approval.yml` | `production` | `deploy-production.yml` (`needs: staging`) |

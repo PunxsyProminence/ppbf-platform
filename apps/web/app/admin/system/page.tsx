@@ -101,6 +101,7 @@ const SYSTEM_JOBS: readonly SystemJob[] = [
   { file: 'import-shadow-research.yml', name: 'import-shadow-research', purpose: 'Imports the SHADOW research corpus.', runsOn: ['manual'] },
   { file: 'knowledge-ladder-save.yml', name: 'knowledge-ladder-save', purpose: "Nightly: saves each athlete's SHADOW pattern standing where it changed, once its switch is on.", runsOn: ['schedule', 'manual'] },
   { file: 'load-licensed-excerpts.yml', name: 'load-licensed-excerpts', purpose: 'Loads licensed research excerpts into the SHADOW Library.', runsOn: ['manual'] },
+  { file: 'load-made-up-lesson-history.yml', name: 'load-made-up-lesson-history', purpose: "Loads made-up athletes' history on the test site so a lesson can be judged there, dry run first.", runsOn: ['manual'] },
   { file: 'merged-main-e2e.yml', name: 'merged-main-e2e', purpose: 'Runs the Playwright suites against merged main.', runsOn: ['manual', 'schedule'] },
   { file: 'migration-declaration.yml', name: 'migration-declaration', purpose: "Grades a pull request body's declarations.", runsOn: ['pull request'] },
   { file: 'move-policy-shelf.yml', name: 'move-policy-shelf', purpose: "Moves one organization's policy shelf to another organization.", runsOn: ['manual'] },
