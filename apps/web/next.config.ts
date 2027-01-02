@@ -35,6 +35,16 @@ const CONTENT_SECURITY_POLICY = [
 	"frame-ancestors 'none'",
 ].join("; ");
 
+// What the PDF reader (libraryPdfText.ts) loads by name while it runs. The build
+// cannot see either load, so both are named here or every PDF answers 500 in the
+// built app: pdfjs's worker, and @napi-rs/canvas with its Linux binary (only one
+// of gnu and musl need be installed). scripts/check-standalone-pdf.mjs checks it.
+const PDF_READER_FILES = [
+	"../../node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
+	"../../node_modules/@napi-rs/canvas/{package.json,*.js}",
+	"../../node_modules/@napi-rs/canvas-linux-x64-{gnu,musl}/{package.json,*.node}",
+];
+
 // THE CAMERA IS OFF EVERYWHERE EXCEPT TWO DOCUMENTS.
 //
 // Permissions-Policy is a per-RESPONSE header, which is the fact that shapes
@@ -119,11 +129,15 @@ const nextConfig: NextConfig = {
 	// pdf-parse starts pdfjs-dist's worker with a dynamic import of a sibling
 	// file (pdf.worker.mjs). Bundled by Turbopack, that file does not exist next
 	// to the chunk and every parse fails at runtime ("Cannot find module
-	// .../chunks/pdf.worker.mjs"); kept external, the standalone output traces
-	// both packages into node_modules and the worker resolves. Proven by running
-	// the standalone server (RINT-02). (/api/document-ingest, which used the same
-	// parser, was retired on 2026-10-03, OD-2026-10-03-002 section 9.)
+	// .../chunks/pdf.worker.mjs"), so both packages are kept external. External is
+	// not enough for the built app: the trace still leaves out the files in
+	// PDF_READER_FILES, which outputFileTracingIncludes adds for the two routes
+	// that load the reader.
 	serverExternalPackages: ["pdf-parse", "pdfjs-dist"],
+	outputFileTracingIncludes: {
+		"/api/pilot/shadow/library/pdf-text": PDF_READER_FILES,
+		"/api/pilot/shadow/library/archive-original": PDF_READER_FILES,
+	},
 	turbopack: {
 		root: repoRoot,
 	},
