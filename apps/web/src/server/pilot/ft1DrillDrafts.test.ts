@@ -28,6 +28,8 @@ import { readCsv } from './contentImport/csv';
 const APPROVAL = 'Jason 2026-11-14 (OD-2026-11-14-001)';
 /** Lane DRILLTEXT-1 (2026-12-12) redrafted the three optional punch drills' setup and steps. That text was approved by AI under Jason's 2026-12-11 words, not by the 2026-11-14 approval, so its label carries no APPROVAL key. */
 const DRILLTEXT_1_DRAFT = 'AI draft, lane DRILLTEXT-1, 2026-12-12';
+/** Lane CONTENT-FIX-9 (2027-01-02) rewrote seven of these drills' cards (contentFix9.test.ts pins which). Jason has not approved that text, so its labels carry no APPROVAL key. */
+const CONTENT_FIX_9_DRAFT = 'AI draft, lane CONTENT-FIX-9, 2027-01-02';
 const LIBRARY_DIR = path.resolve(__dirname, '../../../seed-data/drill-library');
 const DRAFTED_FIELDS = ['standard_setup', 'execution', 'what_good_looks_like', 'scale_levels', 'stop_rules'] as const;
 
@@ -55,14 +57,15 @@ function labelsOf(row: Row): Record<string, Label> {
   return JSON.parse(row.field_labels) as Record<string, Label>;
 }
 
-function checkLabel(where: string, label: Label | undefined, problems: string[]): void {
+function checkLabel(where: string, label: Label | undefined, problems: string[], rewritten = false): void {
   if (!label || typeof label !== 'object') {
     problems.push(`${where}: no label`);
     return;
   }
   const sources = Array.isArray(label.sources) ? (label.sources as unknown[]) : null;
   if (!sources) problems.push(`${where}: sources is not a list`);
-  const redrafted = typeof label.draft === 'string' && label.draft.startsWith(DRILLTEXT_1_DRAFT);
+  const redrafted = rewritten || (typeof label.draft === 'string' && label.draft.startsWith(DRILLTEXT_1_DRAFT));
+  if (rewritten && sources?.includes(APPROVAL)) problems.push(`${where}: rewritten text still claims the 2026-11-14 approval`);
   if (sources && !redrafted && !sources.includes(APPROVAL)) problems.push(`${where}: no approval source`);
   const drafted = (sources ?? []).filter((source) => source !== APPROVAL);
   if (label.status === 'INFERRED') {
@@ -132,10 +135,12 @@ describe('FT1 drill drafts (lane FT1d-1)', () => {
       for (const field of DRAFTED_FIELDS) {
         const label = labels[field];
         if (!label || label.draft === undefined) continue;
-        drafted += 1;
-        checkLabel(`${row.drill_id} ${field}`, label, problems);
+        const rewritten = typeof label.draft === 'string' && label.draft.startsWith(CONTENT_FIX_9_DRAFT);
+        // A field that had no draft before lane CONTENT-FIX-9 is not one of the 578.
+        if (!rewritten || String(label.basis ?? '').includes('the text it replaces was marked: AI draft')) drafted += 1;
+        checkLabel(`${row.drill_id} ${field}`, label, problems, rewritten);
         if (field === 'scale_levels') {
-          for (const level of ['A', 'B', 'C']) checkLabel(`${row.drill_id} scale ${level}`, label[level] as Label | undefined, problems);
+          for (const level of ['A', 'B', 'C']) checkLabel(`${row.drill_id} scale ${level}`, label[level] as Label | undefined, problems, rewritten);
         }
         if (field === 'stop_rules') {
           childrenOf(stops, row.drill_id).forEach((rule) => {

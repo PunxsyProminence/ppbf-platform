@@ -207,6 +207,15 @@ describe('lane-2 drill drafts (lane L2b)', () => {
           checkLabel(`${row.drill_id} ${field}`, label, problems);
           continue;
         }
+        // Lane CONTENT-FIX-9 (2027-01-02) rewrote whole cards (contentFix9.test.ts pins which). Where this lane's draft was there before, its
+        // label names that mark and the field still counts below; where there was none, the field is new and does not.
+        const rewrittenByCF9 = /^AI draft, lane CONTENT-FIX-9, 2027-01-02 /.test(String(label.draft ?? ''));
+        const replacedMark = laneCAMP ? CAMP_DRILL_MARK : laneBT ? BT_DRILL_MARK : laneN72 ? N72_DRILL_MARK : DRAFT_MARK;
+        if (rewrittenByCF9 && !String((label as { basis?: unknown }).basis ?? '').includes(`the text it replaces was marked: ${replacedMark}`)) {
+          checkLabel(`${row.drill_id} ${field}`, label, problems);
+          if (!String(row[field] ?? '').trim() && field !== 'scale_levels') problems.push(`${row.drill_id} ${field}: labelled as drafted but blank`);
+          continue;
+        }
         // Lane CONTENT-FIX-7 (2027-01-02) filled "What to avoid" and "Corrections" where a drill had none, with its own mark.
         if ((field === 'what_bad_looks_like' || field === 'corrections') && /^AI draft, lane CONTENT-FIX-7, 2027-01-02 /.test(String(label.draft ?? ''))) {
           checkLabel(`${row.drill_id} ${field}`, label, problems);
@@ -217,7 +226,7 @@ describe('lane-2 drill drafts (lane L2b)', () => {
         // Lane CONTENT-FIX-7 rewrote these fields of one lane N72 drill, so their mark is its own (App Overwatch on #3263, item 12).
         const rewritten = row.drill_id === 'drl_5f0863db9b8293' && ['purpose', 'standard_setup', 'execution', 'what_good_looks_like', 'correction_path', 'scale_levels'].includes(field)
           && /^AI draft, lane CONTENT-FIX-7, 2027-01-02 /.test(String(label.draft ?? ''));
-        if (label.draft !== mark && !rewritten) problems.push(`${row.drill_id} ${field}: draft marker ${JSON.stringify(label.draft)}`);
+        if (label.draft !== mark && !rewritten && !rewrittenByCF9) problems.push(`${row.drill_id} ${field}: draft marker ${JSON.stringify(label.draft)}`);
         const counts = laneCAMP ? campDrafted : laneBT ? btDrafted : laneN72 ? n72Drafted : drafted;
         counts[field] = (counts[field] ?? 0) + 1;
         checkLabel(`${row.drill_id} ${field}`, label, problems);

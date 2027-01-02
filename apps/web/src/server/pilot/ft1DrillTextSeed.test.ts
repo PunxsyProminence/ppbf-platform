@@ -37,7 +37,10 @@ describe('FT1 drill text (lane DRILLTEXT-1)', () => {
       for (const field of fields) {
         const label = labels[field];
         if (label?.status !== 'INFERRED') problems.push(`${row.drill_id} ${field}: status ${JSON.stringify(label?.status)}`);
-        if (typeof label?.draft !== 'string' || !label.draft.startsWith(DRAFT_PREFIX)) problems.push(`${row.drill_id} ${field}: no DRILLTEXT-1 draft entry`);
+        // Lane CONTENT-FIX-9 rewrote the purpose of seven of them and its label names the DRILLTEXT-1 mark it replaced.
+        const rewritten = field === 'purpose' && String(label?.draft ?? '').startsWith('AI draft, lane CONTENT-FIX-9, 2027-01-02 ')
+          && String((label as { basis?: unknown }).basis ?? '').includes(`the text it replaces was marked: ${DRAFT_PREFIX}`);
+        if (!rewritten && (typeof label?.draft !== 'string' || !label.draft.startsWith(DRAFT_PREFIX))) problems.push(`${row.drill_id} ${field}: no DRILLTEXT-1 draft entry`);
         if (!Array.isArray(label?.sources) || label.sources.length === 0) problems.push(`${row.drill_id} ${field}: no sources`);
         if (!row[field].trim()) problems.push(`${row.drill_id} ${field}: blank`);
       }
