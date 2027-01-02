@@ -1118,7 +1118,7 @@ describe('the final purge', () => {
     // From what the draft, the outcome and the audit row hold, over any number of rows.
     expect(await leadsTo(athlete, [list.id, value.acceptanceId, time as string, sent.requestKey])).toEqual([]);
     // The search does find a way where there is one.
-    expect(await leadsTo(athlete, [value.decisionId])).toEqual(['audit_events']);
+    expect(await leadsTo(athlete, [value.decisionId as string])).toEqual(['audit_events']);
   });
 
   test('the acceptance first, and the athlete is marked deleted while it is being stored: that waits, and the purge then takes the acceptance too', async () => {
