@@ -24,7 +24,6 @@ import {
 } from './drills';
 import { updateDrillToReferenceVersion } from './drillVersioning';
 import { ConflictError } from './errors';
-import { HIDDEN_WORKOUT_TEMPLATE_IDS } from './hiddenWorkoutTemplates';
 import { assertNewAssignmentMeetsCueRule, type DrillAssignment } from './progression';
 import {
   findWorkoutIssueByRequestKey,
@@ -164,7 +163,7 @@ export async function listWorkoutTemplates(
   organizationId: string,
   filter: { sessionType?: string; difficulty?: WorkoutTemplateDifficulty; ageBand?: string } = {},
 ): Promise<WorkoutTemplateRow[]> {
-  const rows = await query<WorkoutTemplateRow>(
+  return query<WorkoutTemplateRow>(
     `select ${TEMPLATE_FIELDS}
      from pilot.workout_templates
      where organization_id = $1
@@ -175,8 +174,6 @@ export async function listWorkoutTemplates(
      order by session_type, difficulty, name`,
     [organizationId, filter.sessionType ?? null, filter.difficulty ?? null, filter.ageBand ?? null],
   );
-  // The list only: reads by id (getWorkoutTemplateWithItems, issuing, plans) still find these pages.
-  return rows.filter((row) => !HIDDEN_WORKOUT_TEMPLATE_IDS.has(row.template_id));
 }
 
 export interface WorkoutTemplateWithItems {

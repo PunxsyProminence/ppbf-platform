@@ -2724,7 +2724,7 @@ export default function AdminShadowConsolePage() {
             <p className="t-eyebrow">AI/ML Telemetry Scout</p>
             <h2 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>SHADOW Data Intake + Command Console</h2>
             <p className="t-body mt-[var(--s3)]">
-              Import, classify, stage, and review external data before it enters the PPBF system.
+              Classify, stage, and review external data before it enters the PPBF system.
             </p>
           </div>
 
@@ -2794,7 +2794,7 @@ export default function AdminShadowConsolePage() {
           {gymReads === true ? (
           <section className={glass ? o.part : 'mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]'}>
             <div className={glass ? o.head : 'mb-[var(--s4)] flex items-center justify-between gap-[var(--s4)]'}>
-              <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>PENDING IMPORT QUEUE</h3>
+              <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>PENDING REVIEW QUEUE</h3>
               <p className="t-eyebrow">Backed by SHADOW review projection</p>
             </div>
 

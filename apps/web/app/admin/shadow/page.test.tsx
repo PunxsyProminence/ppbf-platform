@@ -266,7 +266,7 @@ it('sends a platform owner none of the gym-only reads and draws none of their pa
   }
   expect(screen.queryByText(/SHADOW Intelligence/)).toBeNull();
   expect(screen.queryByText('Feature Unlock Thresholds')).toBeNull();
-  expect(screen.queryByText('PENDING IMPORT QUEUE')).toBeNull();
+  expect(screen.queryByText('PENDING REVIEW QUEUE')).toBeNull();
   expect(screen.queryByText(/Board packet intake/)).toBeNull();
 
   fireEvent.click(screen.getByRole('button', { name: /show telemetry stream/i }));
@@ -315,7 +315,7 @@ it.each(['organization_admin', 'admin'] as const)('%s keeps every read and every
   }
   await screen.findByText(/SHADOW Intelligence/);
   await screen.findByText('Feature Unlock Thresholds');
-  expect(screen.getByText('PENDING IMPORT QUEUE')).toBeTruthy();
+  expect(screen.getByText('PENDING REVIEW QUEUE')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /show telemetry and authority streams/i }));
   expect(screen.getByText('SHADOW authority read model')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Capabilities' }).getAttribute('href')).toBe('/admin');
