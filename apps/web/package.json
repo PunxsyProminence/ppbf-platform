@@ -489,6 +489,7 @@
     "test:migrations:improvement-drafts": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/improvementDraftsStorage.pg.test.ts --testTimeout=300000",
     "test:migrations:improvement-drafts-writer": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/improvementDrafts.pg.test.ts --testTimeout=300000",
     "test:migrations:improvement-outcomes": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/improvementOutcomes.pg.test.ts --testTimeout=300000",
+    "test:migrations:improvement-accept": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/improvementAccept.pg.test.ts --testTimeout=300000",
     "test:migrations:shadow-review-overflow-list": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/shadowReviewOverflowList.pg.test.ts --testTimeout=300000",
     "test:migrations:sparring-exposure-contact-stage": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/sparringExposureContactStage.pg.test.ts --testTimeout=180000",
     "test:migrations:athlete-development-blocks": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athleteDevelopmentBlocks.pg.test.ts --testTimeout=180000",
