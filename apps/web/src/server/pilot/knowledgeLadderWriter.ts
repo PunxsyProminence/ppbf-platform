@@ -73,7 +73,7 @@ import { addGymDays, gymDayIso, parseInstantAsGymTime } from '../../lib/gymTime'
 import { readBehaviourReadingsForEvaluation } from './behaviourObservations';
 import { query, readOnClient, withPoolClient, withTransaction } from './db';
 import { ConflictError } from './errors';
-import { LESSON_LABELS, listActiveLearningPolicies, PATTERN_TIERS, type PatternTier } from './learningPolicies';
+import { LESSON_LABELS, listActiveLearningPolicies, PATTERN_TIERS, type LessonLabel, type PatternTier } from './learningPolicies';
 import { LESSON_ROW_CODES, type LessonColumns, type LessonRowEvaluation } from './lessonRow';
 import { LESSON_ROWS_HELD } from './lessonRowsHeld';
 import { admitObservations } from './patterns/evidence';
@@ -189,8 +189,12 @@ const isSaid = (value: Record<string, unknown>) => oneOf('standing', 'no_label',
   && typeof value.datesMoved === 'boolean' && listOf(value.reasons, isCode) && listOf(value.about, isId) && listOf(value.relapsed, isId)
   && listOf(value.steps, (step) => exactly(step, ['state', 'demonstrations', 'reasons']) && oneOf('reached', 'not_enough_yet', 'not_reached')(step.state)
     && listOf(step.demonstrations, isId) && listOf(step.reasons, isCode))
-  && [0, LESSON_LABELS.length].includes((value.steps as unknown[]).length)
   && listOf(value.takenBack, (each) => isTakeBack(each))
+  // What a standing goes with (lessonLabelStep.ts): every step unless nothing is said of a label, then why; and what took it back or ended it.
+  && (value.standing === 'refused' || value.standing === 'not_answered' ? (value.steps as unknown[]).length === 0 && (value.reasons as unknown[]).length > 0
+    : (value.steps as unknown[]).length === LESSON_LABELS.length)
+  && (value.standing === 'taken_back') === ((value.takenBack as unknown[]).length > 0)
+  && (value.watchEnded !== null ? value.standing === 'watch_ended' || value.standing === 'taken_back' : value.standing !== 'watch_ended')
   && (value.watchEnded === null || (exactly(value.watchEnded, ['reason', 'at'])
     && (value.watchEnded.reason === 'WATCH_ENDED_BY_NEXT_LESSON' ? isTime(value.watchEnded.at)
       : value.watchEnded.reason === 'OTHER_LESSON_START_UNKNOWN' && value.watchEnded.at === null)));
@@ -207,7 +211,7 @@ export function assertLessonEvaluation(value: unknown): asserts value is LessonR
     && [value.judgedUnder.pattern, value.judgedUnder.calibration].every((id) => id === null || isUuid(id))
     && listOf(value.alsoWithheld, (each) => exactly(each, SAID_KEYS) && isSaid(each))
     && listOf(value.takeBacks, (each) => isTakeBack(each, 'restedOn') && listOf(each.restedOn, (one) => marked(one, ['observationId', 'sessionId', 'counted'])
-      && isUuid(one.observationId) && isId(one.sessionId) && typeof one.counted === 'boolean'));
+      && isUuid(one.observationId) && isId(one.sessionId) && typeof one.counted === 'boolean') && (each.restedOn as unknown[]).length > 0);
   if (!ok) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
 }
 
@@ -225,10 +229,20 @@ const LESSON_NAMES_OTHERS = `with own as (select o.observation_id, o.session_key
       or exists (select 1 from unnest($8::uuid[]) as named(policy_id) where named.policy_id is not null and not exists (select 1 from pilot.learning_policies p
                   where p.organization_id = $1 and p.policy_id = named.policy_id)) as others`;
 
+/**
+ * The one label a lesson's evaluation lets its row carry, or null (F2; 8300803865): the strongest step reached, only while it stands by
+ * every answer, at a look, and only under the bars the row's own columns name. The pattern's bar is the table's to check.
+ */
+function labelOf({ standing, labelled, look, patternEstablishedWhenBegun, alsoWithheld, steps, judgedUnder }: LessonRowEvaluation, row: LadderSnapshotRow): LessonLabel | null {
+  const stands = standing === 'standing' && labelled && look !== null && patternEstablishedWhenBegun && alsoWithheld.length === 0
+    && judgedUnder.lesson === row.policyId && judgedUnder.calibration === row.calibrationPolicyId;
+  return stands ? LESSON_LABELS[steps.map((step) => step.state).lastIndexOf('reached')] ?? null : null;
+}
+
 /** Refuses a lesson row that says more than its answer, or names what is not this athlete's. */
 async function assertLessonRow(client: Pick<PoolClient, 'query'>, row: LadderSnapshotRow, lesson: LessonColumns, evaluation: unknown): Promise<void> {
   assertLessonEvaluation(evaluation);
-  const { judgedUnder: bars, takeBacks, labelled, standing } = evaluation;
+  const { judgedUnder: bars, takeBacks } = evaluation;
   const answers = [evaluation, ...evaluation.alsoWithheld];
   const readings = new Map(takeBacks.flatMap((each) => each.restedOn).map((one) => [JSON.stringify([one.observationId, one.sessionId]), one]));
   const [{ others }] = (await client.query<{ others: boolean }>(LESSON_NAMES_OTHERS, [
@@ -237,9 +251,7 @@ async function assertLessonRow(client: Pick<PoolClient, 'query'>, row: LadderSna
     answers.flatMap((each) => [...each.about, ...each.relapsed, ...each.steps.flatMap((step) => step.demonstrations)]),
     [bars.lesson, bars.pattern, bars.calibration],
   ])).rows;
-  // A label only while it stands, and only under the bars the row's own columns name (F2; 8300803865). The pattern's is the table's to check.
-  const unearned = lesson.label !== null && !(standing === 'standing' && labelled && bars.lesson === row.policyId && bars.calibration === row.calibrationPolicyId);
-  if (others || unearned) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROW_NOT_ITS_ANSWER');
+  if (others || (lesson.label !== null && lesson.label !== labelOf(evaluation, row))) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROW_NOT_ITS_ANSWER');
 }
 
 /** One row of pilot.knowledge_ladder_snapshots, every column the writer may set. */
@@ -465,11 +477,11 @@ export const PATTERN_ALGORITHM_VERSION = `${PATTERN_ENGINE_VERSION}+${PATTERN_EN
 
 /**
  * The same for the lesson judging and the reads that feed it (L4, #3005 comment 8149984042; design section 8d): every file
- * lessonJudgement.ts and lessonLedgerInputs.ts reach, the reads in lessonEvaluator.ts, and the parts of the shared files named in
+ * lessonJudgement.ts and lessonLedgerInputs.ts reach, lessonRow.ts, the reads in lessonEvaluator.ts, and the parts of the shared files named in
  * knowledgeLadderWriter.test.ts, which computes it. APPEND-ONLY, as above.
  */
 export const LESSON_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
-  'lessons@1': '1c37d9786d013aaf2ac0ae8c1590adc54f1118a7c0327b03d1c2dc16f2159b6f',
+  'lessons@1': '052fcc8a21a25336359fed327299e4618edf45872275a71a61f094964ce73b89',
 });
 export const LESSON_ENGINE_VERSION = 'lessons@1';
 export const LESSON_ALGORITHM_VERSION = `${LESSON_ENGINE_VERSION}+${LESSON_ENGINE_FINGERPRINTS[LESSON_ENGINE_VERSION].slice(0, 12)}`;

@@ -38,7 +38,8 @@ const LOOK = {
   baselineFrom: '2026-04-01T04:00:00.000Z', patternSnapshotId: uuid(21), patternEstablishedWhenBegun: true,
   evaluation: {
     evaluatedAt: '2026-06-15T03:59:59.999Z', compared: { before: [{ observationId: BEFORE }], after: [{ observationId: AFTER }] },
-    singleCase: { verdict: 'effect_supported', singleCase: { verdict: 'effect_supported' }, dualCriterion: { verdict: 'effect' } },
+    // Three made-up words, so none can stand in for another.
+    singleCase: { verdict: 'ruling-c', singleCase: { verdict: 'nap' }, dualCriterion: { verdict: 'dual' } },
   },
 };
 /** A lesson with its look, as the label step answers of it. */
@@ -81,7 +82,7 @@ test('a label that stands: every column, and only the fields the row may hold', 
   expect(savedRow(looked('standing', 'likely_worked', { relapsed: ['exec-0'] }), { takeBacks: [TAKE_BACK] })).toEqual({
     lesson: {
       interventionId: 'exec-1', outcomeId: 'review-1', patternSnapshotId: uuid(21), label: 'likely_worked',
-      verdicts: { rulingC: 'effect_supported', mannWhitneyNap: 'effect_supported', dualCriterion: 'effect' },
+      verdicts: { rulingC: 'ruling-c', mannWhitneyNap: 'nap', dualCriterion: 'dual' },
     },
     admittedObservationIds: [BEFORE, AFTER],
     evaluation: {
@@ -104,7 +105,7 @@ describe('the label is filled only while it stands, under the bars in force (F2)
   ])('%s: no label, and the look, its tests and its reports stay', (standing, watch, shown) => {
     // The label step still names the label earned; a row never does.
     const row = savedRow(looked(standing, standing === 'no_label' ? null : 'improved_after', watch));
-    expect(row.lesson).toMatchObject({ label: null, patternSnapshotId: uuid(21), verdicts: { rulingC: 'effect_supported' } });
+    expect(row.lesson).toMatchObject({ label: null, patternSnapshotId: uuid(21), verdicts: { rulingC: 'ruling-c' } });
     expect(row.admittedObservationIds).toEqual([BEFORE, AFTER]);
     expect(row.evaluation).toMatchObject({ standing, labelled: false, reasons: [], ...shown });
   });
@@ -123,11 +124,19 @@ describe('the label is filled only while it stands, under the bars in force (F2)
   });
 
   test('once given, a label is remembered whatever the answer is, and a lesson that never had one is not said to', () => {
-    for (const answer of [looked('taken_back', 'improved_after'), looked('no_label'), noLook('NO_LOOK_YET')]) {
+    for (const answer of [looked('taken_back', 'improved_after', { takenBack: [TAKE_BACK] }), looked('no_label'), noLook('NO_LOOK_YET')]) {
       expect(savedRow(answer, { saved: { labelled: true } }).evaluation.labelled).toBe(true);
       expect(savedRow(answer, { saved: { labelled: false } }).evaluation.labelled).toBe(false);
     }
   });
+});
+
+test('an answer from moved dates says so, whatever it says: nothing in it is a date anybody gave', () => {
+  const refused = { ...looked(''), datesMoved: true, watch: { state: 'refused', reasons: ['LOOK_OUT_OF_DATE'], about: [], saved: [] } } as unknown as Answer;
+  for (const answer of [looked('no_label', null, {}, true), refused, { ...noLook('TOO_MANY_POSSIBLE_LOOKS'), datesMoved: true }, { ...reviewMissing, datesMoved: true }] as Answer[]) {
+    expect(savedRow(answer, { saved: { labelled: false } }).evaluation.datesMoved).toBe(true);
+    expect(savedRow(looked('no_label'), { alsoWithheld: [answer] }).evaluation.alsoWithheld.map((each) => each.datesMoved)).toEqual([true]);
+  }
 });
 
 describe('no answer (N1)', () => {

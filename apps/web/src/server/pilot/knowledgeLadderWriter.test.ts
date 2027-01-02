@@ -165,7 +165,7 @@ describe('a lesson\'s evaluation holds ids, codes, times and flags, and one kind
 
   test('the shape itself passes, and so does one with no look, no take-back and no other answer', () => {
     passes(lessonGood());
-    passes({ ...lessonGood(), look: null, takeBacks: [], takenBack: [], alsoWithheld: [], steps: [], watchEnded: { reason: 'OTHER_LESSON_START_UNKNOWN', at: null } });
+    passes({ ...lessonGood(), look: null, takeBacks: [], alsoWithheld: [], watchEnded: { reason: 'OTHER_LESSON_START_UNKNOWN', at: null } });
   });
 
   test('a label word, a name, a note, an email, a rate or a whole number is refused at every place but the week', () => {
@@ -198,6 +198,24 @@ describe('a lesson\'s evaluation holds ids, codes, times and flags, and one kind
     // The mark says true or nothing: a take-back is never said not to be of moved dates.
     fails(withAt(['takeBacks', 0, 'datesMoved'], false));
     fails(withAt(['steps'], lessonGood().steps.slice(0, 2)));
+  });
+
+  test('a standing goes with what it is made of: the steps or a reason, and what took the label back or ended its watch', () => {
+    const ended = lessonGood().watchEnded;
+    const standing = { ...lessonGood(), standing: 'standing', takenBack: [], watchEnded: null };
+    for (const each of [standing, { ...standing, standing: 'no_label' }, { ...standing, standing: 'watch_ended', watchEnded: ended }, { ...lessonGood(), watchEnded: null }]) passes(each);
+    for (const word of ['refused', 'not_answered']) {
+      passes({ ...standing, standing: word, steps: [] });
+      fails({ ...standing, standing: word });
+      fails({ ...standing, standing: word, steps: [], reasons: [] });
+    }
+    fails({ ...standing, steps: [] });
+    fails({ ...lessonGood(), takenBack: [] });
+    fails({ ...standing, takenBack: lessonGood().takenBack });
+    fails({ ...standing, watchEnded: ended });
+    fails({ ...standing, standing: 'watch_ended' });
+    fails({ ...lessonGood(), watchEnded: { reason: 'OTHER_LESSON_START_UNKNOWN', at: ended!.at } });
+    fails(withAt(['takeBacks', 0, 'restedOn'], []));
   });
 });
 
@@ -236,12 +254,21 @@ describe('the writer refuses every lesson row while lesson rows are held (D2, D5
     const naming = (pattern: RegExp) => [...files].filter(([, text]) => pattern.test(text)).map(([file]) => file).sort();
     const writer = 'src/server/pilot/knowledgeLadderWriter.ts';
     // The writer alone reads it, in one condition, and the writer alone inserts a snapshot.
-    expect(naming(/LESSON_ROWS_HELD\b(?!')/)).toEqual([writer, 'src/server/pilot/lessonRowsHeld.ts']);
-    expect(files.get(writer)!.match(/\bLESSON_ROWS_HELD\b(?!')/g)).toHaveLength(2);
-    expect(files.get(writer)).toContain("if (LESSON_ROWS_HELD && (row.policyKind !== 'pattern_formation' || lesson !== null)) {");
-    expect(naming(/insert\s+into\s+pilot\.knowledge_ladder_snapshots/i)).toEqual([writer]);
-    // And no app code drops the table's own hold.
-    expect(naming(/(?:drop|alter)\s[^;]*lesson_hold_check/i)).toEqual([]);
+    expect(naming(/\bLESSON_ROWS_HELD\b/)).toEqual([writer, 'src/server/pilot/lessonRowsHeld.ts']);
+    expect(files.get(writer)!.match(/\bLESSON_ROWS_HELD\b/g)).toHaveLength(2);
+    // It is the first thing asked, whatever is asked beside it, and the one insert is behind it.
+    expect(files.get(writer)!.replace(/^ *\/\/.*\n/gm, '')).toContain([
+      'export async function insertLadderSnapshot(client: Pick<PoolClient, \'query\'>, row: LadderSnapshotRow): Promise<string> {',
+      '  const { lesson } = row;', "  if (LESSON_ROWS_HELD && (row.policyKind !== 'pattern_formation' || lesson !== null)) {",
+      "    throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROWS_HELD');", '  }', '',
+    ].join('\n'));
+    expect(files.get(writer)!.match(/\bINSERT_SNAPSHOT\b/g)).toHaveLength(2);
+    expect(files.get(writer)!.match(/\binsert into pilot\.knowledge_ladder_snapshots\b/g)).toHaveLength(1);
+    // However the table is spelled, and where a file that names it writes to a name it puts together.
+    expect(naming(/\b(?:insert\s+into|copy|merge\s+into|update)\s+["\w.]*knowledge_ladder_snapshots/i)).toEqual([writer]);
+    expect(naming(/knowledge_ladder_snapshots/).filter((file) => /\b(?:insert\s+into|copy|merge\s+into)\s+\$\{/i.test(files.get(file)!))).toEqual([]);
+    // The table's own hold is named by the note in that module and by its migration's runner, which asks that it is there. Nothing drops it.
+    expect(naming(/lesson_hold_check/)).toEqual(['scripts/pilot-apply-knowledge-ladder-migration.mjs', 'src/server/pilot/lessonRowsHeld.ts']);
   });
 
   test('a pattern row whose evaluation carries a label word is refused before any SQL', async () => {
@@ -450,11 +477,11 @@ describe('the engine version saved in algorithm_version', () => {
   describe('the lesson judging and its reads', () => {
     const PILOT = 'src/server/pilot/';
     const LESSON_HISTORY = {
-      'lessons@1': '1c37d9786d013aaf2ac0ae8c1590adc54f1118a7c0327b03d1c2dc16f2159b6f',
+      'lessons@1': '052fcc8a21a25336359fed327299e4618edf45872275a71a61f094964ce73b89',
     };
     const LESSONS: Scope = {
-      roots: [`${PILOT}lessonJudgement.ts`, `${PILOT}lessonLedgerInputs.ts`],
-      inside: /^src\/server\/pilot\/(?:patterns\/|formulas\/|lesson(?!Evaluator|Row)[A-Z])/,
+      roots: [`${PILOT}lessonJudgement.ts`, `${PILOT}lessonLedgerInputs.ts`, `${PILOT}lessonRow.ts`],
+      inside: /^src\/server\/pilot\/(?:patterns\/|formulas\/|lesson(?!Evaluator)[A-Z])/,
       outside: {
         'src/lib/gymTime.ts': (text) => text,
         [`${PILOT}lessonEvaluator.ts`]: (text) => [
@@ -473,7 +500,12 @@ describe('the engine version saved in algorithm_version', () => {
         ].join('\n'),
         // The set a lesson bar must be to be read at all (lessonPolicyConverter.ts); its sources change no answer.
         [`${PILOT}learningPolicyApprovedV1.ts`]: (text) => [statement(text, 'export const APPROVED_ATHLETE_LESSON_V1'), region(text, 'export function deepFreeze')].join('\n'),
-        [`${PILOT}gapOutcomeVerdictPolicy.ts`]: (text) => region(text, 'export function isPlainJsonData('),
+        // The gate a lesson bar passes before it is read, with all it rests on.
+        [`${PILOT}gapOutcomeVerdictPolicy.ts`]: (text) => [
+          ...['const NOT_JSON: unique symbol = ', 'const SLOT_PREDICATES = ', 'const slotTypes = ', 'const slotChecks = ', 'const optionalChecks = ', 'const hasInternalSlots: ',
+            'const MAX_DATA_DEPTH = ', 'const MAX_DATA_NODES = ', 'const FORBIDDEN_KEYS: '].map((from) => statement(text, from)),
+          region(text, 'function jsonCopy('), region(text, 'export function isPlainJsonData('),
+        ].join('\n'),
       },
     };
     const current = () => engine(fromDisk, LESSONS).fingerprint;
@@ -482,7 +514,7 @@ describe('the engine version saved in algorithm_version', () => {
       const { files, imported } = engine(fromDisk, LESSONS);
       expect(files).toEqual([
         'formulas/identity.ts', 'formulas/primitives.ts', 'formulas/types.ts', 'lessonJudgement.ts', 'lessonLabelStep.ts', 'lessonLedgerInputs.ts', 'lessonPolicyApprovedV2.ts',
-        'lessonPolicyConverter.ts', 'lessonTestedRange.ts', 'patterns/episodes.ts', 'patterns/evidence.ts', 'patterns/fromLedger.ts', 'patterns/fromStore.ts',
+        'lessonPolicyConverter.ts', 'lessonRow.ts', 'lessonTestedRange.ts', 'patterns/episodes.ts', 'patterns/evidence.ts', 'patterns/fromLedger.ts', 'patterns/fromStore.ts',
         'patterns/inference/beta.ts', 'patterns/inference/drift.ts', 'patterns/inference/policy.ts', 'patterns/inference/recurrence.ts',
         'patterns/inference/reliability.ts', 'patterns/inference/singleCase.ts', 'patterns/lessonCalibration.ts', 'patterns/lessons.ts', 'patterns/tiers.ts',
         'patterns/types.ts',
@@ -493,7 +525,7 @@ describe('the engine version saved in algorithm_version', () => {
       // The evaluator's own imports: each is in `outside`, in the files above, or has no part in an answer.
       const evaluator = fromDisk(`${PILOT}lessonEvaluator.ts`);
       const from = [...evaluator.matchAll(/^import\s+(?!type\b)[^;]*?\bfrom '(\.[^']*)';/gm)].map(([, spec]) => `${path.posix.join(PILOT, spec)}.ts`);
-      expect(from.filter((file) => !(file in LESSONS.outside) && !files.includes(file)).sort()).toEqual(['db.ts', 'knowledgeLadderWriter.ts', 'lessonRow.ts'].map((file) => PILOT + file));
+      expect(from.filter((file) => !(file in LESSONS.outside) && !files.includes(file)).sort()).toEqual(['db.ts', 'knowledgeLadderWriter.ts'].map((file) => PILOT + file));
     });
 
     test('the current version names the current fingerprint, the saved version carries it, and history is append-only', () => {
@@ -507,12 +539,13 @@ describe('the engine version saved in algorithm_version', () => {
     test.each([
       // The six files of the judging (design 8d), and what it is given.
       ...['lessonJudgement.ts', 'lessonLabelStep.ts', 'lessonTestedRange.ts', 'patterns/lessons.ts', 'patterns/inference/singleCase.ts',
-        'patterns/inference/recurrence.ts', 'patterns/lessonCalibration.ts', 'lessonLedgerInputs.ts', 'patterns/fromLedger.ts']
+        'patterns/inference/recurrence.ts', 'patterns/lessonCalibration.ts', 'lessonLedgerInputs.ts', 'patterns/fromLedger.ts', 'lessonRow.ts']
         .map((file) => [file, PILOT + file, (text: string) => `${text}\n// changed`] as const),
       ['which lessons are read', `${PILOT}lessonEvaluator.ts`, (text: string) => text.replace("e.status <> 'superseded'\n        and (p.behaviour_key", "true\n        and (p.behaviour_key")],
       ['which bars a saved label keeps', `${PILOT}lessonEvaluator.ts`, (text: string) => text.replace("status: 'active' as const", 'status: policy.status')],
       ['the replaced reports', `${PILOT}behaviourObservations.ts`, (text: string) => text.replace(/(ReadingsWithReplaced\([\s\S]*?) and o\.deidentified_at is null/, '$1')],
       ['the visits', `${PILOT}attendancePrecedence.ts`, (text: string) => text.replace('and ($4::date is null or attendance_date <= $4::date)\n     order by', 'order by')],
+      ['what a bar may hold to be read', `${PILOT}gapOutcomeVerdictPolicy.ts`, (text: string) => text.replace('MAX_DATA_DEPTH = 8', 'MAX_DATA_DEPTH = 1')],
       ['the lesson bar in force', `${PILOT}learningPolicies.ts`, (text: string) => text.replace("policy.policy_kind === 'athlete_lesson' && policy.status === 'active'", "policy.policy_kind === 'athlete_lesson'")],
     ] as const)('a change to %s without a new version is refused', (_name, file, edit) => {
       expect(fromDisk(file)).not.toBe(edit(fromDisk(file)));

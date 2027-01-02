@@ -117,8 +117,16 @@ describe('the workflow', () => {
   test('runs one at a time, from main only, as the test site\'s environment, and masks the connection string before it hands it on', () => {
     expect(code).toContain('\nconcurrency:\n  group: load-made-up-lesson-history\n  cancel-in-progress: false\n');
     expect(code).toContain('\n    environment: staging\n');
-    expect(code).toContain('if [ "$REF" != "refs/heads/main" ]; then');
-    expect(code).toContain('echo "::add-mask::$CONN"\n          echo "AZURE_POSTGRES_CONNECTION_STRING=$CONN" >> "$GITHUB_ENV"');
+    const step = (name: string) => code.slice(code.indexOf(`      - name: ${name}\n`)).split(/\n(?=      - )/)[0].split('\n').slice(1).map((line) => line.trim()).filter(Boolean);
+    expect(step('Verify Running From Main')).toEqual([
+      'env:', 'REF: ${{ github.ref }}', 'run: |', 'if [ "$REF" != "refs/heads/main" ]; then',
+      'echo "::error::load-made-up-lesson-history runs from main only, not $REF. Nothing was changed."', 'exit 1', 'fi',
+    ]);
+    expect(step('Resolve Test Site Database Connection').slice(0, 9)).toEqual([
+      'run: |', 'CONN="$(az containerapp secret show \\', '--name "$CONTAINER_APP_NAME" \\', '--resource-group "$RESOURCE_GROUP" \\',
+      '--secret-name azure-postgres-connection-string \\', '--query value -o tsv)"', 'test -n "$CONN"', 'echo "::add-mask::$CONN"',
+      'echo "AZURE_POSTGRES_CONNECTION_STRING=$CONN" >> "$GITHUB_ENV"',
+    ]);
   });
 
   test('hands its inputs to the script as variables, never into a shell line, and masks the gym before anything can print it', () => {
