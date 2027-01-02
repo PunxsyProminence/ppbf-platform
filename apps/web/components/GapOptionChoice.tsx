@@ -9,6 +9,7 @@
 //
 // ONE SAVE. Once sent, the words are locked until there is an answer, and after a lost one the very same request goes
 // again with its key. So what the form shows is what was saved. It is saved as whoever read the list, or refused.
+// GapOpenChoices.tsx gives a choice out with the same save (slice 15c-3b).
 
 import Link from 'next/link';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
@@ -36,28 +37,43 @@ export interface CardSide {
 export const SMALL = 't-body text-[color:var(--bone-200)]';
 /** As the start-day control beside it: readable on the page's leather, and tall enough to tap. */
 export const LABEL = { color: 'var(--bone-200)' };
-const STRONG = 't-body font-semibold text-[color:var(--bone-100)]';
-const ROW = `${SMALL} flex min-h-[var(--tap)] items-center gap-[var(--s2)]`;
+export const STRONG = 't-body font-semibold text-[color:var(--bone-100)]';
+export const ROW = `${SMALL} flex min-h-[var(--tap)] items-center gap-[var(--s2)]`;
 const SEVEN_DAYS = 'max_hard_open_sessions_per_7_days';
 const ASKED_OF_A_COACH = ['heat_exposure_minutes_per_session', 'supervision'] as const;
 
 export const ACCOUNT_CHANGED = 'The signed-in account changed. Reload.';
 const SIGN_IN_ENDED = 'Your sign-in has ended. Sign in again, then reload.';
 const NOT_FOUND = 'This athlete could not be found, or your access to their work has ended. Reload to check.';
-const NOT_KNOWN = 'No clear answer came back, so it is not known whether this was saved. Press “Send it again” to find out. It is saved once. If that never answers, reload the page. It may have been saved.';
 const ALREADY = 'This list has its answer already, so this press saved nothing. For another choice, ask for a new list.';
-const LOOK_FIRST = 'Nothing was saved yet. This athlete’s limits were read again. Look at what is asked here, then press again.';
-const NOT_READ_AGAIN = 'Nothing was saved yet. This athlete’s limits have to be looked at again, and they could not be read. Press again.';
+/** What one kind of save says. */
+export interface SaveWords { sending: string; notKnown: string; lookingAgain: string; lookFirst: string; notReadAgain: string; endedUnknown: string }
+const ANSWER_WORDS: SaveWords = {
+  sending: 'Saving...',
+  notKnown: 'No clear answer came back, so it is not known whether this was saved. Press “Send it again” to find out. It is saved once. If that never answers, reload the page. It may have been saved.',
+  lookingAgain: 'Nothing was saved yet. Reading this athlete’s limits again...',
+  lookFirst: 'Nothing was saved yet. This athlete’s limits were read again. Look at what is asked here, then press again.',
+  notReadAgain: 'Nothing was saved yet. This athlete’s limits have to be looked at again, and they could not be read. Press again.',
+  endedUnknown: 'It is not known whether your answer to the list was saved.',
+};
 
 /** A request's own key: the same one is the same request. */
 export const newKey = (what: string) => `${what}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
 /** What ends the card, in words; null for an answer about the request. A 404 with no code is the athlete; with one, the server's own words say what. */
 export function endOf({ status, body }: { status: number; body: Row }): string | null {
-  return status === 401 ? SIGN_IN_ENDED : status === 403 || (status === 404 && body.code === undefined) ? NOT_FOUND : null;
+  // The one 403 about the work and not about who asks: a medical restriction (medicalRestrictions.ts).
+  return status === 401 ? SIGN_IN_ENDED : (status === 403 && body.code !== 'MEDICAL_RESTRICTION') || (status === 404 && body.code === undefined) ? NOT_FOUND : null;
 }
 
+/** Where a save goes, what each request carries beside the form's fields, the refusal that says to look first, and the one that says it is settled. */
+export interface SaveOf { route: string; carries: () => Row; lookFirst: string; settled: { code: string; line: string }; words: SaveWords }
+const answerTo = (list: Listed, how: 'accept' | 'close'): SaveOf => ({
+  route: `/api/pilot/shadow/options/${how}`, carries: () => ({ draftId: list.draftId, requestKey: newKey('answer'), made_by_account_id: list.readBy }),
+  lookFirst: 'IMPROVEMENT_OPTION_TO_CONFIRM', settled: { code: 'IMPROVEMENT_DRAFT_ALREADY_ANSWERED', line: ALREADY }, words: ANSWER_WORDS,
+});
+
 /** One save of one form: sent once, and sent again as it was until there is an answer. */
-function useOneSave(route: string, list: Listed, side: CardSide) {
+export function useOneSave({ route, carries, lookFirst, settled, words }: SaveOf, side: CardSide) {
   const [state, setState] = useState<{ phase: Phase; line: string }>({ phase: 'open', line: '' });
   // The request as sent, while nobody knows what became of it.
   const pending = useRef<Row | null>(null);
@@ -68,17 +84,17 @@ function useOneSave(route: string, list: Listed, side: CardSide) {
   // RoleSessionGate hides the page with an Activity, which keeps this state: an answer it stopped is a lost one.
   useEffect(() => () => {
     flight.current?.abort();
-    setState((now) => (now.phase !== 'sending' ? now : pending.current ? { phase: 'unanswered', line: NOT_KNOWN } : { phase: 'open', line: NOT_READ_AGAIN }));
-  }, []);
+    setState((now) => (now.phase !== 'sending' ? now : pending.current ? { phase: 'unanswered', line: words.notKnown } : { phase: 'open', line: words.notReadAgain }));
+  }, [words]);
 
   /** The answer, when it is about this form; null when it was said already, or there is none. */
   async function send(fields: Row): Promise<{ status: number; body: Row; lookedAgain: boolean } | null> {
     const again = pending.current !== null;
-    pending.current ??= { ...fields, draftId: list.draftId, requestKey: newKey('answer'), made_by_account_id: list.readBy };
+    pending.current ??= { ...fields, ...carries() };
     flight.current?.abort();
     const controller = new AbortController();
     flight.current = controller;
-    setState({ phase: 'sending', line: 'Saving...' });
+    setState({ phase: 'sending', line: words.sending });
     const answer = await ask(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pending.current) }, controller.signal);
     if (controller.signal.aborted) return null;
     const code = answer?.body.code;
@@ -86,23 +102,23 @@ function useOneSave(route: string, list: Listed, side: CardSide) {
     // nor is a conflict that does not say which. And saved is only what says so.
     const aboutTheFirst = again && (answer?.status === 429 || (answer?.status === 409 && (code === undefined || code === 'IMPROVEMENT_DRAFT_TRY_AGAIN')));
     if (answer === null || answer.status >= 500 || (answer.status === 200 && answer.body.ok !== true) || aboutTheFirst) {
-      setState({ phase: 'unanswered', line: NOT_KNOWN });
+      setState({ phase: 'unanswered', line: words.notKnown });
       return null;
     }
     pending.current = null;
     const otherAccount = code === 'SAVE_MADE_BY_ANOTHER_ACCOUNT';
     const end = otherAccount ? ACCOUNT_CHANGED : endOf(answer);
-    if (end) { side.onEnded(again ? `${end} It is not known whether your answer to the list was saved.` : end, otherAccount); return null; }
-    if (code === 'IMPROVEMENT_DRAFT_ALREADY_ANSWERED') { side.onAnswered(ALREADY); return null; }
+    if (end) { side.onEnded(again ? `${end} ${words.endedUnknown}` : end, otherAccount); return null; }
+    if (code === settled.code) { side.onAnswered(settled.line); return null; }
     if (answer.status === 200) return { ...answer, lookedAgain: false };
-    if (code !== 'IMPROVEMENT_OPTION_TO_CONFIRM' && code !== 'IMPROVEMENT_LIMITS_STOP') {
+    if (code !== lookFirst && code !== 'IMPROVEMENT_LIMITS_STOP') {
       setState({ phase: 'open', line: refusalWords({ status: answer.status, error: answer.body.error }) });
       return { ...answer, lookedAgain: false };
     }
-    setState({ phase: 'sending', line: 'Nothing was saved yet. Reading this athlete’s limits again...' });
+    setState({ phase: 'sending', line: words.lookingAgain });
     const lookedAgain = await side.readAgain();
     if (controller.signal.aborted) return null;
-    setState({ phase: 'open', line: lookedAgain ? LOOK_FIRST : NOT_READ_AGAIN });
+    setState({ phase: 'open', line: lookedAgain ? words.lookFirst : words.notReadAgain });
     return { ...answer, lookedAgain };
   }
   return { ...state, send, say: (line: string) => setState({ phase: 'open', line }) };
@@ -126,7 +142,7 @@ function Reasons({ words, picked, onPick }: Readonly<{ words: Readonly<Record<st
  * The locked fields, the press, and what became of it. The press is not `disabled` while it sends, and the one that was pressed
  * stays and becomes "Send it again": the keyboard would lose its place.
  */
-function Form({ save, children, presses }: Readonly<{ save: { phase: Phase; line: string; send: (fields: Row) => unknown }; children: ReactNode; presses: ReadonlyArray<{ words: string; label: string; onPress: () => void }> }>) {
+export function Form({ save, children, presses }: Readonly<{ save: { phase: Phase; line: string; send: (fields: Row) => unknown }; children: ReactNode; presses: ReadonlyArray<{ words: string; label: string; onPress: () => void }> }>) {
   const sending = save.phase === 'sending';
   const unanswered = save.phase === 'unanswered';
   const [pressed, setPressed] = useState(0);
@@ -145,7 +161,7 @@ function Form({ save, children, presses }: Readonly<{ save: { phase: Phase; line
   );
 }
 
-type Answer = 'fits' | 'does_not_fit' | 'confirmed';
+export type Answer = 'fits' | 'does_not_fit' | 'confirmed';
 /** What this option asks of the coach now: from the list while a limit is the one it was made with, and from the last refusal. */
 function questionsOf(list: Listed, { past, noSevenDayNumber }: Choosing, look: LookFirst | null) {
   const rowOf = (limit: LimitName) => list.limitsNow[limit].row;
@@ -165,7 +181,7 @@ function questionsOf(list: Listed, { past, noSevenDayNumber }: Choosing, look: L
 
 export function ChooseForm({ list, title, about, choosing, side }: Readonly<{ list: Listed; title: string; about: string; choosing: Choosing; side: CardSide }>) {
   const id = useId();
-  const save = useOneSave('/api/pilot/shadow/options/accept', list, side);
+  const save = useOneSave(answerTo(list, 'accept'), side);
   const [work, setWork] = useState(`Work on ${about} with ${title}.`);
   const [expect, setExpect] = useState(`Better readings on ${about}.`);
   const [reason, setReason] = useState<string | null>(null);
@@ -249,7 +265,7 @@ export function ChooseForm({ list, title, about, choosing, side }: Readonly<{ li
 
 const CLOSED = { none: 'None of these', something_else: 'Something else' } as const;
 export function CloseForm({ list, side }: Readonly<{ list: Listed; side: CardSide }>) {
-  const save = useOneSave('/api/pilot/shadow/options/close', list, side);
+  const save = useOneSave(answerTo(list, 'close'), side);
   const [reason, setReason] = useState<string | null>(null);
   async function close(fields: Row) {
     const answer = await save.send(fields);

@@ -41,6 +41,9 @@ const wordOf = <T,>(words: Readonly<Record<string, T>>, code: unknown): T => (ty
 const ended = (words: string) => (/[.!?]$/.test(words.trim()) ? words.trim() : `${words.trim()}.`);
 const sentence = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;
 
+/** The same readers, for the words of what was chosen (gapOpenChoicesWords.ts). */
+export { ended, row, rows, text, unknown, whole, wordOf, yesOrNo };
+
 type NameOf = (lineage: unknown) => string;
 /** Words for each code: a sentence, or one made from the row the code came in. */
 type Words<Code extends string> = Readonly<Record<Code, string | ((from: Row, nameOf: NameOf) => string)>>;
@@ -50,13 +53,13 @@ const say = (words: Words<string>, code: unknown, from: Row, nameOf: NameOf): st
 };
 
 const LEVELS: Readonly<Record<ScaleLevel, string>> = { A: scaleLevelName('A'), B: scaleLevelName('B'), C: scaleLevelName('C') };
-const levelOf = (value: unknown) => (value === null ? null : wordOf(LEVELS, value));
+export const levelOf = (value: unknown) => (value === null ? null : wordOf(LEVELS, value));
 const CONTACT: Readonly<Record<ContactStage, string>> = {
   none: humanizeContactLevel('none'), light_technical: humanizeContactLevel('light_technical'), conditioned: humanizeContactLevel('conditioned'),
   controlled_sparring: humanizeContactLevel('controlled_sparring'), open_sparring: humanizeContactLevel('open_sparring'),
 };
 const MARKS: Readonly<Record<Mark, string>> = { draft: AI_DRAFT_MARK, not_checked: DRAFT_NOT_CHECKED, not_draft: '' };
-const HOLDS: Readonly<Record<string, string>> = { all_training: 'all training', contact_only: 'contact work', conditioning_only: 'conditioning' };
+export const HOLDS: Readonly<Record<string, string>> = { all_training: 'all training', contact_only: 'contact work', conditioning_only: 'conditioning' };
 const SEVEN_DAYS = 'hard or open sessions in any 7 days';
 /** Each limit's name and its value as the coach set it. */
 const LIMITS: Readonly<Record<LimitName, { name: string; value: (set: unknown) => string }>> = {
@@ -67,7 +70,7 @@ const LIMITS: Readonly<Record<LimitName, { name: string; value: (set: unknown) =
   max_hard_open_sessions_per_7_days: { name: 'Hard or open sessions in any 7 days', value: (set) => `at most ${whole(set)}` },
 };
 const limitName = (limit: unknown) => wordOf(LIMITS, limit).name;
-const limitOf = (limit: unknown): LimitName => { limitName(limit); return limit as LimitName; };
+export const limitOf = (limit: unknown): LimitName => { limitName(limit); return limit as LimitName; };
 
 const DELIVERY: Readonly<Record<Delivery, string>> = { delivered: 'delivered', planned: 'planned', not_delivered: 'not delivered', unknown: 'not known whether delivered' };
 const counts = (from: Row) => Object.keys(DELIVERY).filter((each) => whole(from[each]) > 0).map((each) => `${from[each]} ${wordOf(DELIVERY, each)}`).join(', ');
@@ -178,7 +181,7 @@ export interface PastInWords { limit: LimitName; words: string }
 /** `choosing` is a sentence where an acceptance would be refused: why this one cannot be chosen here. */
 export interface DrawnOption { key: string; title: string; lines: string[]; stopRules: string[] | null; steps: Part[]; choosing: Choosing | string }
 export type DrawnAnswer =
-  | { kind: 'stopped'; readBy: string; line: string; limits: Line[] }
+  | { kind: 'stopped'; readBy: string; line: string; notRead: boolean; limits: Line[] }
   | {
       /** Whose sign-in read it: a choice is saved as theirs, or not at all. */
       readBy: string;
@@ -249,7 +252,7 @@ export function optionsInWords(body: Row, readAt: Date): DrawnAnswer | null {
 function stoppedInWords(body: Row): DrawnAnswer {
   const lines = (value: unknown, state: string) => rows(value).map((each): Line => ({ text: `${limitName(each.limit)}: ${state}.`, href: page(each.whereSet) }));
   const limits = [...lines(body.missing, 'not set'), ...lines(body.unreadable, 'could not be read')];
-  return { kind: 'stopped', readBy: text(body.read_by_account_id), line: wordOf(STOPPED, body.reason), limits: limits.length > 0 ? limits : unknown() };
+  return { kind: 'stopped', readBy: text(body.read_by_account_id), line: wordOf(STOPPED, body.reason), notRead: body.reason === 'limits_unavailable', limits: limits.length > 0 ? limits : unknown() };
 }
 
 function listInWords(body: Row, readAt: Date): DrawnAnswer {
@@ -464,14 +467,19 @@ export function pickedDrillInWords(body: Row, needsCue: boolean, list: Listed): 
 }
 
 /** What came back in place of a choice, when a coach has to look first: the limits changed, or the option is past one. */
-export interface LookFirst { limitRows: Record<string, unknown>; changed: LimitName[]; past: PastInWords[]; noSevenDayNumber: boolean }
-/** The accept route's "look first" in words, or null for one this screen does not know. */
+export interface LookFirst {
+  limitRows: Record<string, unknown>; changed: LimitName[]; past: PastInWords[]; noSevenDayNumber: boolean;
+  /** Heat and supervision, which only the coach can say it fits. */
+  toAnswer: LimitName[];
+}
+/** The "look first" of the accept and the issue route in words, or null for one this screen does not know. */
 export function lookFirstInWords(body: Row): LookFirst | null {
   try {
     return {
       limitRows: row(body.limitRows), noSevenDayNumber: yesOrNo(body.noSevenDayNumber),
       changed: (Array.isArray(body.changed) ? body.changed : unknown()).map(limitOf),
       past: rows(body.pastLimits).map((each) => ({ limit: limitOf(each.limit), words: say(PAST, each.limit, each, unknown) })),
+      toAnswer: (Array.isArray(body.toAnswer) ? body.toAnswer : unknown()).map(limitOf),
     };
   } catch {
     return null;
