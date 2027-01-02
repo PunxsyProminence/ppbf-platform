@@ -103,7 +103,11 @@ export async function reportPain(page: Page, words: string): Promise<void> {
     await page.getByRole('combobox', { name: /body location/i }).selectOption({ label: 'Shoulders' });
     await page.getByRole('button', { name: /^report pain$/i }).click();
   });
+  await savesPainReport(page, words);
+}
 
+/** The opened pain report: what kind, how bad, their own words, and Save. */
+export async function savesPainReport(page: Page, words: string): Promise<void> {
   await step('the athlete says what it feels like and saves', async () => {
     await page.getByRole('combobox', { name: /pain type/i }).selectOption('Sharp');
     await page.getByRole('button', { name: /^severity 6$/i }).click();

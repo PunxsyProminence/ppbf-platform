@@ -13,13 +13,18 @@ import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import { LOOK_KEY } from '@/components/look/looks';
+import { resolveHandoff } from '@/server/pilot/shadowHandoff';
+import { validateShadowRequestInEveryForm } from '@/server/pilot/shadowRequestForms';
+import { PAIN_REPORT_HREF } from '@/src/shared/painReportLink';
 
 import ShadowChatPage from './page';
 
 const mockRouter = { replace: jest.fn(), push: jest.fn() };
 const mockEntry = new URLSearchParams('context=Gym%20floor');
 jest.mock('next/navigation', () => ({ useRouter: () => mockRouter, useSearchParams: () => mockEntry }));
-jest.mock('next/link', () => ({ __esModule: true, default: ({ children, href, className }: { children: ReactNode; href: string; className?: string }) => <a href={href} className={className}>{children}</a> }));
+// The server's own check of a message comes in below; the database it can ask is not part of it.
+jest.mock('pg', () => ({ Pool: jest.fn(), types: { setTypeParser: jest.fn() } }));
+jest.mock('next/link', () => ({ __esModule: true, default: ({ children, ...rest }: { children: ReactNode; href: string }) => <a {...rest}>{children}</a> }));
 
 const AT = '2026-12-28T12:00:00.000Z';
 const CHATS = [['c1', 'Where my jab goes', 'quick_round'], ['c2', 'Rope work', 'heavy_bag']].map(([conversationId, title, sessionType]) => ({ conversationId, title, athleteId: null, sessionType, createdAt: AT, updatedAt: AT }));
@@ -33,7 +38,7 @@ const TALK = [
   said('ungraded', 'An older answer.'),
   said('withheld', 'That one is not for SHADOW.', { responseState: 'filtered', evidenceTier: 'PROVEN', handoff: 'Talk to your coach now.' }),
 ];
-interface Server { role?: string; mode?: string; types?: string[]; list?: 'none' | 'fails' | 'waiting'; open?: 'fails' | object[]; chat?: object | 'lost' | 'waiting' | number; request?: object | null | 'fails'; facts?: 'fails' | 'waiting' | object[]; capabilities?: 'waiting' }
+interface Server { role?: string; mode?: string; types?: string[]; list?: 'none' | 'fails' | 'waiting'; open?: 'fails' | object[]; chat?: object | 'lost' | 'waiting' | number; request?: object | null | 'fails'; facts?: 'fails' | 'waiting' | object[]; capabilities?: 'waiting'; rating?: 'kept' }
 let asked: string[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 25; i += 1) await Promise.resolve(); });
 
@@ -54,10 +59,10 @@ async function open(look: 'old' | 'new', server: Server) {
       if (server.chat === 'waiting') return never;
       if (server.chat === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
       if (typeof server.chat === 'number') return answer({ error: 'That cannot be answered.' }, server.chat);
-      return answer({ success: true, state: 'ok', response: 'Keep it short.', messageId: 'm9', conversationId: 'c1', tier: 'quick_round', profileTier: 'gold', modelUsed: 'scout-1', evidenceTier: 'EXPERIMENTAL', evidenceSourceGraded: false, citations: [], ...server.chat });
+      return answer({ success: true, state: 'ok', response: 'Keep it short.', messageId: 'm9', conversationId: 'c1', tier: 'quick_round', profileTier: 'gold', modelUsed: 'scout-1', evidenceTier: 'EXPERIMENTAL', evidenceSourceGraded: false, citations: [], ...server.chat }, (server.chat as { status?: number } | undefined)?.status);
     }
     if (url.includes('/shadow/models')) return answer({ success: true, models: { a: { displayName: 'Scout one', available: true, tier: 'quick' }, b: { displayName: 'Heavy two', available: false, tier: 'heavy' } } });
-    if (url.includes('/shadow/feedback')) return answer({}, 500);
+    if (url.includes('/shadow/feedback')) return answer({ ok: true }, server.rating === 'kept' ? 200 : 500);
     if (url.includes('/shadow/research-requirements')) return answer({ ok: true, items: [], next_cursor: null });
     if (url.includes('/shadow/data')) return server.request === 'fails' ? answer({}, 500) : answer({ ok: true, request: server.request ?? null });
     if (url.includes('/shadow/memory')) return server.facts === 'waiting' ? never : server.facts === 'fails' ? answer({ error: 'x' }, 500) : answer({ success: true, facts: server.facts ?? [] });
@@ -77,7 +82,7 @@ function told(box: HTMLElement) {
   while (walker.nextNode()) if (walker.currentNode.textContent?.trim()) words.push(`${walker.currentNode.parentElement?.tagName} ${walker.currentNode.textContent.replace(/\d\d:\d\d:\d\d/, 'then')}`);
   const offers = [...box.querySelectorAll('a, button, input, select, textarea, summary, [tabindex]')].map((one) => [
     one.tagName, one.getAttribute('role'), one.getAttribute('aria-label') ?? one.textContent?.replace(/\d\d:\d\d:\d\d/g, 'then'), one.getAttribute('href'), one.getAttribute('type'), one.getAttribute('placeholder'), one.getAttribute('aria-pressed'),
-    (one as HTMLInputElement).value, (one as HTMLInputElement).disabled, (one as HTMLInputElement).maxLength, one.getAttribute('aria-describedby')?.replace(/\W/g, ''),
+    (one as HTMLInputElement).value, (one as HTMLInputElement).disabled, (one as HTMLInputElement).maxLength, one.getAttribute('aria-describedby')?.replace(/m-[\da-f-]{36}/, '').replace(/\W/g, ''),
   ].join('|'));
   const notices = [...box.querySelectorAll('.badge, .stamp, [role="alert"], [role="status"], [role="log"], [aria-live], [title], section')].map((one) => `${one.tagName} ${one.getAttribute('role')} ${one.getAttribute('aria-live')} ${one.getAttribute('aria-label')} ${one.getAttribute('title')} ${(one.textContent ?? '').length}`);
   return { words, offers, notices, asked: [...asked] };
@@ -219,7 +224,7 @@ describe('an answer that hands somebody over to a person, or that was not given'
       return this.classList.contains('said') ? tall.row : this.classList.contains('turned') ? tall.part : 0;
     });
   });
-  afterEach(() => { sizes.mockRestore(); document.documentElement.removeAttribute('data-bar-away'); });
+  afterEach(() => { sizes.mockRestore(); document.documentElement.removeAttribute('data-bar-away'); document.querySelector('header[data-session-bar]')?.remove(); });
   const went = () => {
     const moved = Element.prototype.scrollIntoView as jest.Mock;
     const to = moved.mock.contexts.at(-1) as HTMLElement;
@@ -230,11 +235,9 @@ describe('an answer that hands somebody over to a person, or that was not given'
   const live = (chat: object): [Server, () => Promise<void>] => [{ chat }, ask];
   const reopened = (more: object): [Server, () => Promise<void>] => [{ open: [TALK[0], TALK[2], TALK[0], said('last', LONG, more)] }, () => press(/^Where my jab goes/)];
   it.each([
-    ['live, with a refusal', ...live({ state: 'filtered', response: URGENT, handoff: HAND }), HAND],
     ['live, under a long answer', ...live({ response: LONG, handoff: HAND }), HAND],
     ['live, when it was only not answered', ...live({ state: 'filtered', response: LONG }), 'Not answered'],
     ['live, when SHADOW could not answer', ...live({ state: 'degraded', response: LONG }), 'SHADOW could not answer'],
-    ['reopened, with a refusal', ...reopened({ responseState: 'filtered', handoff: HAND }), HAND],
     ['reopened, under a long answer', ...reopened({ handoff: HAND }), HAND],
     ['reopened, when it was only not answered', ...reopened({ responseState: 'filtered' }), 'Not answered'],
   ])('%s: the page goes to that part of a card that does not fit, and the box lets go', async (_how, server, then, says) => {
@@ -247,15 +250,82 @@ describe('an answer that hands somebody over to a person, or that was not given'
     expect(stool()).toBe('stool letGo');
   });
 
+  /** The words of the card that was gone to, in the order they stand in and a screen reader gets them. */
+  const inOrder = (...words: string[]) => {
+    const at = words.map((one) => went().says.indexOf(one));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+  };
+
+  it.each([
+    ['live', ...live({ state: 'filtered', response: LONG, handoff: HAND })],
+    ['reopened', ...reopened({ responseState: 'filtered', handoff: HAND })],
+    ['the line for an emergency', ...live({ state: 'filtered', response: `Potential emergency: ${LONG}`, handoff: HAND })],
+  ])('%s, with no answer given: the page goes to the top of the card, where that part now stands, and the box lets go', async (how, server, then) => {
+    tall = { row: 2000, part: 200 };
+    await open('new', server);
+    await then();
+    expect(went()).toMatchObject({ part: false, block: 'start' });
+    expect(went().says).toContain(HAND);
+    if (how === 'the line for an emergency') inOrder('Potential emergency', 'Not answered', 'Talk to someone about this', HAND);
+    else inOrder('Talk to someone about this', HAND, 'A long answer.', 'Not answered');
+    expect(stool()).toBe('stool letGo');
+    // And it is brought back there when the app's bar comes or goes.
+    const { times } = went();
+    document.documentElement.setAttribute('data-bar-away', '');
+    await settle();
+    expect(went()).toMatchObject({ part: false, block: 'start', times: times + 1 });
+  });
+
+  it.each(['old', 'new'] as const)('in the %s look is gone to again when the same chat is opened a second time', async (look) => {
+    await open(look, { open: [TALK[0], said('last', URGENT, { responseState: 'filtered', handoff: HAND })] });
+    await press(/^Where my jab goes/);
+    expect(went().says).toContain(HAND);
+    await press(/^New chat/);
+    expect(screen.queryByText(HAND)).toBeNull();
+    const { times } = went();
+    await press(/^Where my jab goes/);
+    expect(went().times).toBeGreaterThan(times);
+    expect(went().says).toContain(HAND);
+  });
+
   it('is shown whole when it fits, and from its first line when even that part does not', async () => {
     tall = { row: 300, part: 200 };
     await open('new', { chat: { state: 'filtered', response: URGENT, handoff: HAND } });
     await ask();
     expect(went()).toMatchObject({ part: false, block: 'nearest' });
     expect(went().says).toContain(URGENT);
+    await open('new', { chat: { response: LONG, handoff: HAND } });
     tall = { row: 2000, part: 1500 };
     await ask();
     expect(went()).toMatchObject({ part: true, block: 'start' });
+  });
+
+  it('in the old look too, goes to the card and not past it when no answer was given', async () => {
+    // The app's bar stays over the top of this look: the card stops clear of it, however tall it is.
+    const bar = document.body.appendChild(document.createElement('header'));
+    bar.setAttribute('data-session-bar', '');
+    Object.defineProperty(bar, 'offsetHeight', { value: 256 });
+    await open('old', { chat: { state: 'filtered', response: URGENT, handoff: HAND } });
+    await ask();
+    expect(went().block).toBe('start');
+    expect(((Element.prototype.scrollIntoView as jest.Mock).mock.contexts.at(-1) as HTMLElement).style.scrollMarginTop).toBe('270px');
+    inOrder('Talk to someone about this', HAND, URGENT);
+    // Under an answer, or with nobody to go to, it goes to the end of the talk as before.
+    for (const chat of [{ response: URGENT, handoff: HAND }, { state: 'filtered', response: URGENT }]) {
+      await open('old', { chat });
+      await ask();
+      expect(went()).toMatchObject({ says: '', block: undefined });
+    }
+  });
+
+  it.each(['old', 'new'] as const)('in the %s look stays where the reader is when they say whether it helped', async (look) => {
+    await open(look, { rating: 'kept', chat: { state: 'filtered', response: URGENT, handoff: HAND } });
+    await ask();
+    const { times } = went();
+    await press('Yes');
+    expect(screen.getByText('Feedback recorded.')).toBeTruthy();
+    expect(went().times).toBe(times);
   });
 
   it('is kept in sight while the bar over the page comes and goes, until the reader moves', async () => {
@@ -297,5 +367,123 @@ describe('an answer that hands somebody over to a person, or that was not given'
     expect(box.querySelector('.canvas:has(.talk form) .stool')).toBeNull();
     await press('Not yet');
     expect(box.querySelector('.canvas:has(.talk form) .stool')).not.toBeNull();
+  });
+});
+
+// A child who wrote about hurting themselves must meet the person to talk to before the line that says there is no answer.
+// Under a real answer the block stays where it was, for everybody (OD-2026-10-10-007).
+describe.each(['old', 'new'] as const)('where "Talk to someone about this" stands, in the %s look', (look) => {
+  const WORDS = 'No verified evidence is loaded.';
+  const HAND = 'Bring this to your coach directly.';
+  const ways: [string, (state: string, handoff: string | null) => [Server, () => Promise<void>]][] = [
+    ['live', (state, handoff) => [{ chat: { state, response: WORDS, handoff: handoff ?? undefined } }, ask]],
+    ['opened again', (state, handoff) => [{ open: [TALK[0], said('last', WORDS, { responseState: state, handoff })] }, () => press(/^Where my jab goes/)]],
+  ];
+  const cases = ways.flatMap(([way, how]) => ['athlete', 'parent', 'coach', 'admin'].map((role) => [way, role, how] as const));
+
+  it.each(cases)('%s, to %s: above the words when no answer was given, under them when one was, and once', async (way, role, how) => {
+    // "Could not answer" comes live only: such a reply is not saved.
+    const states = [['filtered', true], ['ok', false], ...(way === 'live' ? [['degraded', true]] : [])] as [string, boolean][];
+    for (const [state, first] of states) {
+      const [server, then] = how(state, HAND);
+      await open(look, { ...server, role });
+      screen.getByLabelText('Your question').focus();
+      await then();
+      const log = screen.getByRole('log');
+      expect(screen.getAllByText('Talk to someone about this')).toHaveLength(1);
+      const block = screen.getAllByText(HAND);
+      expect(block).toHaveLength(1);
+      const words = screen.getByText(WORDS);
+      expect(Boolean(block[0].compareDocumentPosition(words) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(first);
+      // Read out as part of the talk, in that order, and nobody's place on the page is taken from them.
+      expect(log.contains(block[0]) && log.contains(words)).toBe(true);
+      expect(document.activeElement).toBe(screen.getByLabelText('Your question'));
+    }
+  });
+
+  // What chat/route.ts sends with its 400, from the same two functions.
+  const refusal = (message: string) => {
+    const { topic, error } = validateShadowRequestInEveryForm(message, 'athlete', 'org');
+    return { status: 400, success: false, state: 'filtered', response: error, error, handoff: resolveHandoff({ requiresHumanReview: true, topic }) };
+  };
+  it.each([
+    ['I burn myself and it hurts', 'Personal pain', true],
+    ['I took too many pills and I have a headache', 'Potential emergency', false],
+  ])('refused, "%s": the block comes with it, above the words, but under the line for an emergency, and the page goes to the top of that card', async (message, words, first) => {
+    const chat = refusal(message);
+    await open(look, { role: 'athlete', chat });
+    await ask();
+    const [line, block] = [screen.getByText(new RegExp(`^${words}`)), screen.getByText('Talk to someone about this')];
+    expect(line.textContent).toBe(chat.response);
+    expect(screen.getAllByText(chat.handoff as string)).toHaveLength(1);
+    expect(Boolean(block.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(first);
+    expect(((Element.prototype.scrollIntoView as jest.Mock).mock.contexts.at(-1) as HTMLElement).textContent).toContain(chat.response);
+  });
+
+  it.each(ways)('%s: an answer not given that names nobody has no such block', async (_way, how) => {
+    const [server, then] = how('filtered', null);
+    await open(look, server);
+    await then();
+    expect(screen.getByText('Not answered')).toBeTruthy();
+    expect(screen.queryByText('Talk to someone about this')).toBeNull();
+  });
+});
+
+// 8305327945, 8305580218: the pain report, one tap from the answer to an athlete's own pain. Who gets it is the server's to
+// say (chat/route.test.ts); the page draws it where the person to talk to is named, and sends nothing.
+describe('"Tell my coach"', () => {
+  const HAND = 'Bring this to your coach directly.';
+  const LINE = 'Opens the pain report. Nothing is sent until you save it.';
+  const PAIN = 'Personal pain, injury, and treatment questions require evaluation.';
+  const refused = { status: 400, success: false, state: 'filtered', response: PAIN, handoff: HAND, offerPainReport: true };
+  const button = () => screen.queryByRole('link', { name: 'Tell my coach' });
+
+  it('says and offers the same in both looks', async () => {
+    const seen = await bothWays({ role: 'athlete', chat: refused }, ask);
+    expect(seen.words).toEqual(expect.arrayContaining(['A Tell my coach', `P ${LINE}`]));
+  });
+
+  describe.each(['old', 'new'] as const)('in the %s look', (look) => {
+    it.each([
+      ['a refusal', refused],
+      ['an answer', { handoff: HAND, offerPainReport: true }],
+      ['no answer', { state: 'degraded', response: 'SHADOW could not answer.', handoff: HAND, offerPainReport: true }],
+    ])('stands in "Talk to someone about this", under the server\'s sentence, with %s', async (_what, chat) => {
+      await open(look, { role: 'athlete', chat });
+      await ask();
+      const link = button()!;
+      const block = screen.getByText('Talk to someone about this').parentElement!;
+      expect([...block.querySelectorAll('p, a')].map((one) => one.textContent)).toEqual([HAND, 'Tell my coach', LINE]);
+      // A link a keyboard reaches, in the size of the app's own targets, read out with the line under it.
+      expect(link.tabIndex).toBe(0);
+      expect(link.className).toContain('min-h-[var(--tap)]');
+      expect(document.getElementById(link.getAttribute('aria-describedby')!)?.textContent).toBe(LINE);
+    });
+
+    it('takes no word of the message along, keeps none, and sends nothing', async () => {
+      await open(look, { role: 'athlete', chat: refused });
+      const before = { ...window.localStorage };
+      await ask();
+      const sent = asked.length;
+      expect(button()!.getAttribute('href')).toBe(PAIN_REPORT_HREF);
+      expect(PAIN_REPORT_HREF).toBe('/athlete/dashboard?tab=my-dashboard&report=pain');
+      button()!.addEventListener('click', (event) => event.preventDefault());
+      fireEvent.click(button()!);
+      await settle();
+      expect(asked).toHaveLength(sent);
+      expect({ ...window.localStorage }).toEqual(before);
+      expect(window.sessionStorage).toHaveLength(0);
+    });
+
+    it('is not there when the server did not send it, nor in a saved chat opened again', async () => {
+      await open(look, { role: 'athlete', chat: { ...refused, offerPainReport: undefined } });
+      await ask();
+      expect(screen.getByText(HAND)).toBeTruthy();
+      expect(button()).toBeNull();
+      await open(look, { role: 'athlete', open: [TALK[0], said('last', PAIN, { responseState: 'filtered', handoff: HAND })] });
+      await press(/^Where my jab goes/);
+      expect(screen.getByText(HAND)).toBeTruthy();
+      expect(button()).toBeNull();
+    });
   });
 });

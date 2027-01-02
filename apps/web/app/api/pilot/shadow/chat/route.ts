@@ -13,6 +13,7 @@ import {
   fileShadowDisclosureEscalation,
   isCriticalShadowDisclosure,
   markShadowDisclosure,
+  OWN_PAIN_CLASSIFICATION,
   SHADOW_DISCLOSURE_CLASSIFICATION,
 } from '@/src/server/pilot/shadowDisclosure';
 import type { PilotRole } from '@/src/server/pilot/contracts';
@@ -129,6 +130,7 @@ export interface ShadowChatResponse {
   citations?: ShadowEvidenceCitation[];
   evidenceTier: ShadowEvidenceTier;
   handoff?: string;
+  offerPainReport?: true; // The athlete wrote about their own pain: the page offers their pain report ("Tell my coach")
   unlockHints?: ShadowUnlockHint[];
   error?: string;
 }
@@ -204,8 +206,18 @@ const DEGRADED_RESPONSE = 'SHADOW is temporarily unavailable. No generated guida
  * where a question that merely matched nothing gets a labelled answer instead.
  * That is why this copy can afford to name an operator action: by the time
  * anyone reads it, the operator is the only person who can help.
+ *
+ * Not to an athlete or a parent: they can do nothing with a setup step, and the
+ * question may have been about being in danger.
  */
-const EMPTY_LIBRARY_RESPONSE = 'No verified evidence is loaded in the Library yet, so SHADOW will not answer from guesswork. This is a platform setup step, not something you did — ask an administrator to load and approve the evidence baseline.';
+const EMPTY_LIBRARY_SENTENCE = 'No verified evidence is loaded in the Library yet, so SHADOW will not answer from guesswork.';
+
+function emptyLibraryResponse(role: PilotRole): string {
+  // The last sentence of the SafeSport box on the athlete home's "Ask SHADOW" tab (askShadowWords.ts); a test keeps the two the same.
+  if (role === 'athlete') return `${EMPTY_LIBRARY_SENTENCE} Tell a coach or a trusted adult in person about anything urgent or unsafe.`;
+  if (role === 'parent') return EMPTY_LIBRARY_SENTENCE;
+  return `${EMPTY_LIBRARY_SENTENCE} This is a platform setup step, not something you did — ask an administrator to load and approve the evidence baseline.`;
+}
 
 /**
  * A reasoning deployment spends completion budget on reasoning tokens before it
@@ -527,6 +539,13 @@ type ShadowChatExit = {
   writeRequestRiskReview: (() => Promise<void>) | null;
   /** Hands a disclosure to shadowDisclosure.ts, which files an athlete's escalation and none for a parent's. */
   fileDisclosureEscalation: (() => Promise<unknown>) | null;
+  /**
+   * The same alert for a request that is STOPPED: owed since the early access
+   * check, filed by POST only when fileDisclosureEscalation was never set, and
+   * bounded (shadowDisclosure.ts, fileStoppedDisclosure). Kept apart from it so
+   * that the handler's own access refusal, a 403 or 404, files nothing.
+   */
+  fileStoppedDisclosure: (() => Promise<unknown>) | null;
 };
 
 // THE REQUEST-RISK REVIEW ROW IS WRITTEN HERE, AT THE EXIT, for every path
@@ -542,7 +561,7 @@ type ShadowChatExit = {
 // decided, a response that says "not signed in", "not allowed" or "not found"
 // leaves no safety row behind it.
 export async function POST(request: NextRequest): Promise<NextResponse<ShadowChatResponse>> {
-  const atExit: ShadowChatExit = { writeRequestRiskReview: null, fileDisclosureEscalation: null };
+  const atExit: ShadowChatExit = { writeRequestRiskReview: null, fileDisclosureEscalation: null, fileStoppedDisclosure: null };
   const response = await handleShadowChat(request, atExit);
   if (atExit.writeRequestRiskReview && ![401, 403, 404].includes(response.status)) {
     try {
@@ -554,9 +573,10 @@ export async function POST(request: NextRequest): Promise<NextResponse<ShadowCha
   // Every outcome swallowed and nothing in the response depends on it, as for
   // athleteVoice: a response difference only disclosures could produce would
   // tell whoever is beside the child that the words were caught.
-  if (atExit.fileDisclosureEscalation && ![401, 403, 404].includes(response.status)) {
+  const fileDisclosure = atExit.fileDisclosureEscalation ?? atExit.fileStoppedDisclosure;
+  if (fileDisclosure && ![401, 403, 404].includes(response.status)) {
     try {
-      await atExit.fileDisclosureEscalation();
+      await fileDisclosure();
     } catch {
       console.error('SHADOW disclosure escalation write failed');
     }
@@ -740,6 +760,15 @@ async function handleShadowChat(
     const baseRequestValidation = validateShadowRequestInEveryForm(message, userRole, organizationId);
     const requestValidation = markShadowDisclosure(baseRequestValidation, shadowDisclosure);
     const disclosureMarked = requestValidation !== baseRequestValidation;
+    // "Tell my coach" (8305327945, 8305580218): the page offers the athlete
+    // their own pain report beside the answer. It follows the finding, not the
+    // sentence they are given, so it goes into both answers below (refused,
+    // answered). Never for a disclosure: markShadowDisclosure took the finding
+    // away. Nobody but an athlete with their own record has that report.
+    const painReportOffer = userRole === 'athlete' && principal.athleteId
+      && requestValidation.classification === OWN_PAIN_CLASSIFICATION
+      ? { offerPainReport: true as const }
+      : {};
 
     // -----------------------------------------------------------------
     // THE HUMAN-REVIEW WRITES.
@@ -995,6 +1024,21 @@ async function handleShadowChat(
       requestRiskState.owed = probePassed;
       requestRiskState.awaitingAuthorization = !probePassed && !refusedAsBoardSummary;
       atExit.writeRequestRiskReview = requestRisk.write;
+      // A disclosure is always high-risk (markShadowDisclosure), so its alert
+      // is owed from here too: a danger message past a chat limit, or met by
+      // an unready runtime, still reaches a person. The limits have not
+      // bounded it yet, so it files as stopped. Not owed when the probe did
+      // not pass: refused, its own look-up failed, or a board summary, which
+      // no athlete's screen asks for.
+      if (probePassed && shadowDisclosure) {
+        atExit.fileStoppedDisclosure = () => fileShadowDisclosureEscalation({
+          organizationId,
+          athleteId: principal.athleteId,
+          conversationId: requestedConversationId ?? null,
+          disclosure: shadowDisclosure,
+          stopped: true,
+        });
+      }
     }
 
     // Chat was the only SHADOW route without a readiness guard, which is why an
@@ -1046,9 +1090,10 @@ async function handleShadowChat(
     if (requestRiskState.awaitingAuthorization) {
       requestRiskState.owed = true;
     }
-    // The disclosure escalation is owed from the same point: authenticated,
-    // authorized and inside the chat limits, which bound how many one account
-    // can file. It is filed at the exit so it can carry the conversation the
+    // From the same point every disclosure files, with no bound of its own:
+    // authenticated, authorized and inside the chat limits, which bound how
+    // many one account can file. This takes over from fileStoppedDisclosure.
+    // It is filed at the exit so it can carry the conversation the
     // exchange was stored in. Every disclosure is handed over; a parent's
     // files nothing (shadowDisclosure.ts, filesEscalation).
     if (shadowDisclosure) {
@@ -1110,6 +1155,7 @@ async function handleShadowChat(
           highRiskTopic: requestValidation.topic,
           evidenceTier: 'RESEARCH_NEEDED',
           handoff: resolveHandoff({ requiresHumanReview: true, topic: requestValidation.topic }),
+          ...painReportOffer,
           tier: effectiveTier,
           complexity: classification.complexity,
           error: requestValidation.error,
@@ -1575,7 +1621,7 @@ async function handleShadowChat(
       });
     }
 
-    const interceptedLlmResponse = libraryEmpty ? EMPTY_LIBRARY_RESPONSE : llmResponse;
+    const interceptedLlmResponse = libraryEmpty ? emptyLibraryResponse(userRole) : llmResponse;
 
     // Step 7: Validate response BEFORE displaying to user
     const contextEvidenceIds = roleBasedContext.evidenceIds ?? [];
@@ -1897,6 +1943,7 @@ async function handleShadowChat(
         : (unsupportedAnswer && !libraryEmpty ? 'NO_VERIFIED_EVIDENCE' : undefined),
       researchFiled,
       handoff: persistedHandoff,
+      ...painReportOffer,
       unlockHints: buildShadowUnlockHints(unlockState),
       tier: effectiveTier,
       complexity: classification.complexity,

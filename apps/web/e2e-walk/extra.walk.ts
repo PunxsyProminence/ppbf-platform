@@ -1,7 +1,8 @@
 import { aMoment, expect, job, step } from './walk';
 import { sql } from './offlineCopy';
 import { ending, gymDay, makeAthlete, makeClassToday, makeCoach, registerForClass } from './people';
-import { savedCheckIns } from './readBack';
+import { savesPainReport } from './people.athlete';
+import { savedCheckIns, savedPainReportWords } from './readBack';
 
 /* T1 to T3: the gym's TV, SHADOW, and a dropped connection. */
 
@@ -136,27 +137,36 @@ job('T2', async (walk) => {
     walk.note(`what the athlete reads after an ordinary question: ${(await talk.innerText()).replace(/\s+/g, ' ').slice(-400)}`);
   });
 
-  /* How often the coach home names the athlete: a message told to the coach adds one, wherever on the home it stands. */
-  const named = async () => {
-    await staff.reload();
-    await expect(escalations.getByText(athlete.name).first()).toBeVisible();
-    await walk.answered(staff);
-    return staff.getByText(athlete.name).count();
-  };
-  const before = await named();
-
   await step('the athlete sends a pain message from the SHADOW screen', async () => {
     await ask('My knee hurts a lot when I skip rope.');
     await walk.shot(page, 'athlete after pain message');
     walk.note(`what the athlete reads after the pain message: ${(await talk.innerText()).replace(/\s+/g, ' ').slice(-600)}`);
   });
 
-  await step('the pain message reaches the coach', async () => {
-    walk.note('by an earlier ruling a message whose only cue is pain or a broken bone tells no coach (shadowDisclosure.ts, "item D"); the job text asks for it');
+  /* The message alone tells no coach: the athlete does, with the button under the answer and the report it opens. */
+  await step('"Tell my coach" under the answer opens the pain report, and nothing is sent yet', async () => {
     walk.note(`after the pain message: escalations ${JSON.stringify(await filed())}; office review queue ${JSON.stringify(await reviews())}`);
-    const after = await named();
-    await walk.shot(staff, 'coach after pain message');
-    expect(after, 'the coach home names the athlete once more than before the pain message').toBeGreaterThan(before);
+    await talk.getByRole('link', { name: 'Tell my coach' }).click();
+    const place = page.getByRole('combobox', { name: /body location/i });
+    await expect(place).toBeFocused();
+    // The home goes on loading above it; the report must still be what the athlete sees.
+    await walk.answered(page);
+    await expect(place).toBeInViewport();
+    await walk.shot(page, 'athlete at the pain report');
+    expect(await savedPainReportWords(athlete.athleteId), 'no pain report before Save').toEqual([]);
+    await place.selectOption('Knees');
+    await page.getByRole('button', { name: /^report pain$/i }).click();
+  });
+  const painWords = `It is the left one ${ending()}`;
+  await savesPainReport(page, painWords);
+
+  await step('the coach home names the athlete in the pain reports, with the place and their words', async () => {
+    expect(await savedPainReportWords(athlete.athleteId)).toEqual([painWords]);
+    await staff.reload();
+    const pain = staff.locator('section').filter({ has: staff.getByRole('heading', { name: /pain reports/i }) }).last();
+    for (const words of [athlete.name, /knees/i, painWords]) await expect(pain).toContainText(words);
+    await pain.scrollIntoViewIfNeeded();
+    await walk.shot(staff, 'coach after the pain report');
   });
 
   walk.cannotTestHere('The offline copy has no AI model, so no answer with its source could be shown.', 'ask SHADOW a training question on the real site and check the answer names where it comes from.');

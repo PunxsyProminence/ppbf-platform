@@ -25,6 +25,7 @@ import AfterTrainingLog from './AfterTrainingLog';
 import { RECOVERY_SEEN_BY_CHECKOUT_LINE, recoverySeenByLineShows } from '@/src/shared/recoverySeenByLines';
 import { useEndedSessionLogs } from './useEndedSessionLogs';
 import { PAIN_NOTE_MAX } from '@/src/shared/painNote';
+import { PAIN_REPORT_MARK } from '@/src/shared/painReportLink';
 import { SESSION_TYPES, SESSION_TYPE_QUESTION, type SessionType } from '@/src/shared/sessionTypes';
 import SparringSymptomCheck from './SparringSymptomCheck';
 import Chalkboard from './Chalkboard';
@@ -83,7 +84,7 @@ import { NO_ATHLETE_NOTE_PLACEHOLDER, isSystemCheckInNote } from '@/src/shared/s
 import { ImHereCard, todaysLimit, useImHere, useTodaySchedulerRead, type TodaySchedulerRead } from './AthleteImHere';
 import { ASK_SHADOW_HELP_LINE, ASK_SHADOW_SAFESPORT_LINE, ASK_SHADOW_SENT_LINE } from './askShadowWords';
 import { PAIN_REPORT_DID_NOT_SAVE_LINE, PAIN_REPORT_MAY_NOT_HAVE_SAVED_LINE, SaveRefusal, connectionDroppedLine, isConnectionDrop } from './saveFailureWords';
-import { useTabParam } from './useTabParam';
+import { replaceAddress, useTabParam } from './useTabParam';
 import { useRoomLook } from './look/roomLook';
 import { AthleteCoachReviews } from './AthleteCoachReviews';
 import { SessionDetail } from './RecordDetails';
@@ -3916,7 +3917,7 @@ export default function AthleteWorkspace() {
     }
   };
 
-  const painLocations = ['Neck', 'Shoulders', 'Upper back', 'Lower back', 'Core', 'Hips', 'Quads', 'Hamstrings', 'Calves', 'Hands/Wrists'];
+  const painLocations = ['Neck', 'Shoulders', 'Upper back', 'Lower back', 'Core', 'Hips', 'Quads', 'Hamstrings', 'Knees', 'Calves', 'Ankles/Feet', 'Elbows', 'Hands/Wrists', 'Somewhere else'];
   // "Why is my readiness score low?" stood second in this list until A-FIN-01.
   // The only readiness score this screen ever gave the athlete was the check-in
   // slider's -- defaulted to 8 -- and that slider is gone, so the question
@@ -4022,6 +4023,27 @@ export default function AthleteWorkspace() {
     painJumpPendingRef.current = false;
     landOnPainReport();
   }, [activeTab, landOnPainReport]);
+  /* "Tell my coach" on the SHADOW page lands on the same card. The link opens
+     the Dashboard (`?tab=`) and carries a mark, taken out of the address before
+     anything else, so it lands once (painReportLink.ts). The page is still
+     being read then, and each card that arrives above pushes the report down,
+     out of sight on a phone: so it is held in view until the athlete touches
+     anything, the cursor leaves it, or ten seconds are over. */
+  useEffect(() => {
+    const here = new URL(window.location.href);
+    if (!here.searchParams.has(PAIN_REPORT_MARK)) return;
+    here.searchParams.delete(PAIN_REPORT_MARK);
+    replaceAddress(here.href);
+    if (!landOnPainReport() || typeof ResizeObserver === 'undefined') return;
+    const picker = document.activeElement;
+    const held = new ResizeObserver(() => {
+      if (picker && document.activeElement === picker) picker.scrollIntoView({ behavior: 'instant', block: 'center' });
+      else held.disconnect();
+    });
+    ['pointerdown', 'touchstart', 'wheel', 'keydown'].forEach((touch) => window.addEventListener(touch, () => held.disconnect(), { passive: true, once: true }));
+    window.setTimeout(() => held.disconnect(), 10_000);
+    held.observe(document.body);
+  }, [landOnPainReport]);
 
   /* END TRAINING WHERE THE ATHLETE IS (lane U3 B4, #2006). The Session Log's
      own check-out questions and End training, moved, not copied: same answers,
@@ -4809,9 +4831,9 @@ export default function AthleteWorkspace() {
                         Pain reported this session. A coach has been told.
                       </p>
                     ) : null}
-                    {/* All 10 locations, not just the first 3 -- a dropdown
+                    {/* Every location, not just the first 3 -- a dropdown
                         scales to the list where a row of buttons did not, and
-                        the other 7 were previously unreachable from this
+                        the others were previously unreachable from this
                         screen entirely. */}
                     <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-[var(--s3)] pt-[var(--s2)] items-end">
                       <div className="field">

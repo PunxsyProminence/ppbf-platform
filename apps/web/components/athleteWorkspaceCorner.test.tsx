@@ -26,6 +26,8 @@ jest.mock('next/link', () => ({
 }));
 
 import AthleteWorkspace from './AthleteWorkspace';
+import { PAIN_REPORT_HREF, PAIN_REPORT_MARK } from '@/src/shared/painReportLink';
+import { setGymTabletMark } from '@/src/lib/gymTabletMark';
 import { answerShortQuestion, openMoreDetail, showShortQuestion, showSleep, typeSleep } from '@/src/testing/checkInSteps';
 
 type FetchCall = { url: string; method: string; body: Record<string, unknown> };
@@ -35,6 +37,7 @@ let storedSessions: Array<Record<string, unknown>> = [];
 let sessionListMode: 'answer' | 'fail' | 'pending' = 'answer';
 let checkInPostFails = false;
 let activeHold: Record<string, unknown> | null = null;
+let restriction: Record<string, unknown> | null = null;
 
 function jsonResponse(body: unknown, ok = true): Response {
   return { ok, json: async () => body } as unknown as Response;
@@ -55,6 +58,7 @@ beforeEach(() => {
   sessionListMode = 'answer';
   checkInPostFails = false;
   activeHold = null;
+  restriction = null;
   Element.prototype.scrollIntoView = jest.fn();
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -70,6 +74,7 @@ beforeEach(() => {
       return checkInPostFails ? jsonResponse({ error: 'Internal server error' }, false) : jsonResponse({ ok: true });
     }
     if (url.includes('/api/pilot/training-holds')) return jsonResponse({ ok: true, hold: activeHold });
+    if (url.includes('/api/pilot/athlete/medical-restriction')) return jsonResponse({ ok: true, medical_restriction: restriction });
     if (url.includes('/api/pilot/athlete/check-in')) return jsonResponse({ today: null, recent: [] });
     if (url.includes('/api/pilot/progression/assignments')) return jsonResponse({ items: [] });
     if (url.includes('/api/pilot/goals/list')) return jsonResponse({ items: [] });
@@ -283,6 +288,136 @@ test('Report pain from How I feel today honours reduced motion after the tab cha
   } finally {
     window.matchMedia = originalMatch;
   }
+});
+
+/* "Tell my coach" on the SHADOW page (8305327945, 8305580218): its link ends
+   where Report pain or soreness does, once. */
+describe('the link from SHADOW to the pain report', () => {
+  const HOLD = { scope: 'all_training', athlete_explanation: 'Rest the shoulder this week.', placed_by_name: 'Coach J.', lift_condition_text: null };
+  const RESTRICTION = { on_file: true, minimum_end_date: '2030-01-31', release_needed: true };
+  const arrive = async () => {
+    window.history.replaceState(null, '', PAIN_REPORT_HREF);
+    await renderWorkspace();
+  };
+  const WRITES = ['/api/pilot/athlete/check-in', '/api/pilot/shadow/formulas/observations', '/api/pilot/shadow/chat'];
+  const writes = () => fetchCalls.filter((call) => call.method !== 'GET' && (call.url.endsWith('/api/pilot/sessions') || WRITES.some((path) => call.url.includes(path))));
+  afterEach(() => { act(() => { setGymTabletMark(false); }); });
+
+  test.each([
+    ['as it is', () => {}, null],
+    ['with a training hold', () => { activeHold = HOLD; }, 'Training is paused for you right now'],
+    ['with a medical restriction', () => { restriction = RESTRICTION; }, 'USA Boxing medical restriction on file'],
+    ['on a gym tablet', () => { setGymTabletMark(true); }, 'Not you?'],
+  ] as [string, () => void, string | null][])('%s: opens the Dashboard with the cursor in Body location, writes nothing, and the report opens', async (_how, prepare, says) => {
+    prepare();
+    await arrive();
+    expect(document.activeElement).toBe(screen.getByLabelText('Body location'));
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' });
+    expect(screen.getByRole('button', { name: 'Dashboard' }).getAttribute('aria-current')).toBe('page');
+    if (says) expect(await screen.findByText(says)).toBeTruthy();
+    expect(writes()).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText('Body location'), { target: { value: 'Knees' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Report Pain' }));
+    expect(screen.getByRole('heading', { name: 'Soreness Details: Knees' })).toBeTruthy();
+    expect(writes()).toHaveLength(0);
+  });
+
+  test('the mark is out of the address as soon as it is used, so nobody lands there a second time', async () => {
+    const entries = window.history.length;
+    window.history.replaceState(null, '', `${PAIN_REPORT_HREF}&kept=1#place`);
+    const view = render(<AthleteWorkspace />);
+    expect(`${window.location.pathname}${window.location.search}${window.location.hash}`).toBe('/athlete/dashboard?tab=my-dashboard&kept=1#place');
+    expect(window.history).toHaveLength(entries);
+    expect(document.activeElement?.id).toBe('pain-location-select');
+    // A refresh, or Back to this address.
+    view.unmount();
+    await renderWorkspace();
+    expect(screen.getByLabelText('Body location')).toBeTruthy();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  /* Seen in a browser: the cards read after the landing pushed the report two screens down. */
+  describe('while the page above the report is still being read', () => {
+    let grow: () => void;
+    let watching: boolean;
+    const real = window.ResizeObserver;
+    beforeEach(() => {
+      watching = false;
+      window.ResizeObserver = class {
+        constructor(tell: () => void) { grow = () => { if (watching) tell(); }; }
+        observe(what: Element) { watching = what === document.body; }
+        unobserve() {}
+        disconnect() { watching = false; }
+      } as unknown as typeof ResizeObserver;
+    });
+    afterEach(() => { window.ResizeObserver = real; });
+    const scrolls = () => (Element.prototype.scrollIntoView as jest.Mock).mock.calls.length;
+
+    test('the report is held in view', async () => {
+      await arrive();
+      const before = scrolls();
+      grow();
+      grow();
+      expect(scrolls()).toBe(before + 2);
+      expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ behavior: 'instant', block: 'center' });
+      expect((Element.prototype.scrollIntoView as jest.Mock).mock.contexts.at(-1)).toBe(screen.getByLabelText('Body location'));
+    });
+
+    test.each(['pointerdown', 'touchstart', 'wheel', 'keydown'])('until the athlete touches anything (%s)', async (touch) => {
+      await arrive();
+      const before = scrolls();
+      fireEvent(document.body, new Event(touch, { bubbles: true }));
+      grow();
+      expect(scrolls()).toBe(before);
+    });
+
+    // A screen reader scrolls without any of these.
+    test('until ten seconds are over', async () => {
+      const timers = jest.spyOn(window, 'setTimeout');
+      await arrive();
+      const over = timers.mock.calls.filter(([, ms]) => ms === 10_000).map(([run]) => run as () => void);
+      timers.mockRestore();
+      const before = scrolls();
+      over.forEach((run) => run());
+      grow();
+      expect(scrolls()).toBe(before);
+      expect(watching).toBe(false);
+    });
+
+    test('until the cursor leaves it', async () => {
+      await arrive();
+      const before = scrolls();
+      (document.activeElement as HTMLElement).blur();
+      grow();
+      expect(scrolls()).toBe(before);
+      expect(watching).toBe(false);
+    });
+  });
+
+  test('without the mark the Dashboard opens as before', async () => {
+    window.history.replaceState(null, '', '/athlete/dashboard?tab=my-dashboard');
+    const write = jest.spyOn(window.history, 'replaceState');
+    await renderWorkspace();
+    expect(document.activeElement).toBe(document.body);
+    expect(write).not.toHaveBeenCalled();
+    write.mockRestore();
+    expect(new URL(PAIN_REPORT_HREF, 'https://gym.test').searchParams.has(PAIN_REPORT_MARK)).toBe(true);
+  });
+});
+
+/* A child who writes "my knee hurts" must find the knee (8305407714 point 3). */
+test.each(['Knees', 'Ankles/Feet', 'Elbows', 'Somewhere else'])('the pain report has "%s", and sends it as picked', async (place) => {
+  await renderWorkspace();
+  fireEvent.click(corner().getByRole('button', { name: 'Report pain or soreness' }));
+  fireEvent.change(screen.getByLabelText('Body location'), { target: { value: place } });
+  fireEvent.click(screen.getByRole('button', { name: 'Report Pain' }));
+  fireEvent.change(screen.getByLabelText('Pain Type'), { target: { value: 'Sharp' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Severity 6' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+  const [sent, ...more] = fetchCalls.filter((call) => call.url.includes('/api/pilot/shadow/formulas/observations'));
+  expect(more).toHaveLength(0);
+  expect(sent.body).toMatchObject({ kind: 'pain_report', value: 6, dimensions: { location: place, painType: 'Sharp' } });
 });
 
 describe('where the hold notice stands (lane AS-8)', () => {

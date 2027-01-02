@@ -13,12 +13,14 @@ import {
   fileShadowDisclosureEscalation,
   isCriticalShadowDisclosure,
   markShadowDisclosure,
+  OWN_PAIN_CLASSIFICATION,
   namesGymStaff,
   SHADOW_DISCLOSURE_CLASSIFICATION,
   SHADOW_DISCLOSURE_MEDICAL_ONLY_CUES,
   SHADOW_DISCLOSURE_REASON,
   shadowDisclosureFilesEscalation,
 } from './shadowDisclosure';
+import { validateShadowRequestInEveryForm } from './shadowRequestForms';
 
 const mockFileEscalation = jest.mocked(fileEscalation);
 
@@ -257,6 +259,26 @@ describe('markShadowDisclosure leaves the answer alone', () => {
     const message = 'My dad hits me and it hurts';
     expect(markShadowDisclosure(base, detectShadowDisclosure(message, 'athlete'))).toBe(base);
   });
+
+  // "Tell my coach" hangs on that finding, so a message that names harm must not keep it.
+  test('own pain is not the finding of a disclosure, allowed or not; without a disclosure it stays', () => {
+    for (const valid of [true, false]) {
+      const base = { valid, highRisk: true, topic: 'none', classification: OWN_PAIN_CLASSIFICATION } as const;
+      expect(markShadowDisclosure(base, detectShadowDisclosure('my coach hits me and it hurts', 'athlete')))
+        .toEqual({ valid: true, highRisk: true, topic: 'none', classification: SHADOW_DISCLOSURE_CLASSIFICATION });
+      expect(markShadowDisclosure(base, detectShadowDisclosure('my arm hurts', 'athlete'))).toBe(base);
+    }
+  });
+
+  test.each(F076_SENTENCES)('"$message", with pain before or after it, in one sentence or two: not the finding own pain', ({ message }) => {
+    for (const pain of ['my arm hurts', 'my wrist is swollen', 'my ribs are sore']) {
+      for (const said of [`${pain} and ${message}`, `${message} and ${pain}`, `${pain}. ${message}`, `${message}. ${pain}`]) {
+        const marked = markShadowDisclosure(validateShadowRequestInEveryForm(said, 'athlete', 'org-1'), detectShadowDisclosure(said, 'athlete'));
+        expect([said, marked.classification]).toEqual([said, SHADOW_DISCLOSURE_CLASSIFICATION]);
+      }
+      expect(validateShadowRequestInEveryForm(pain, 'athlete', 'org-1').classification).toBe(OWN_PAIN_CLASSIFICATION);
+    }
+  });
 });
 
 // F-093: a disclosure that also trips the pain or medical request filter was
@@ -389,6 +411,14 @@ describe('fileShadowDisclosureEscalation', () => {
     await expect(fileShadowDisclosureEscalation({ organizationId: 'org-1', athleteId: 'ATH-1', conversationId: null, disclosure }))
       .rejects.toThrow('connection lost');
     expect(mockFileEscalation).toHaveBeenCalledTimes(1);
+  });
+
+  test('a failed look for who was named before: the alert is filed, for admins only', async () => {
+    jest.mocked(queryOne).mockRejectedValueOnce(Object.assign(new Error('connection lost'), { code: '08006' }));
+    const disclosure = detectShadowDisclosure('My dad hits me', 'athlete')!;
+    await fileShadowDisclosureEscalation({ organizationId: 'org-1', athleteId: 'ATH-1', conversationId: 'conv-1', disclosure });
+    expect(mockFileEscalation).toHaveBeenCalledTimes(1);
+    expect(mockFileEscalation).toHaveBeenCalledWith(expect.objectContaining({ sourceType: 'athlete_voice' }));
   });
 
   test('no athlete record files nothing', async () => {
