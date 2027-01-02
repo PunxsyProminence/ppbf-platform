@@ -364,18 +364,18 @@ test('which visits: the days marked present, not the excused, from the first les
   expect([...(await recordOf(of)).visitDays!].sort()).toEqual([dayOf(18), dayOf(19), dayOf(20), dayOf(50)]);
 });
 
-describe('the one transaction', () => {
-  /** Every statement the app's own connections send while `run` is going. */
-  async function statements(run: () => Promise<unknown>): Promise<string[]> {
-    const sent = jest.spyOn(Client.prototype, 'query');
-    try {
-      await run();
-      return sent.mock.calls.map(([text], index) => (sent.mock.contexts[index] === db ? '' : typeof text === 'string' ? text : '')).filter(Boolean);
-    } finally {
-      sent.mockRestore();
-    }
+/** Every statement the app's own connections send while `run` is going. */
+async function statements(run: () => Promise<unknown>): Promise<string[]> {
+  const sent = jest.spyOn(Client.prototype, 'query');
+  try {
+    await run();
+    return sent.mock.calls.map(([text], index) => (sent.mock.contexts[index] === db ? '' : typeof text === 'string' ? text : '')).filter(Boolean);
+  } finally {
+    sent.mockRestore();
   }
+}
 
+describe('the one transaction', () => {
   // The lessons that have a row are looked up by it, so the row can be replaced; there is none here.
   test('no lesson bar in force, or a behaviour that is not better less often: said by name, and no execution or report is read', async () => {
     // The same behaviour name in another gym, better less often there and stored first, says nothing here.
@@ -790,6 +790,28 @@ describe('with both holds out of the way: what is saved, and the next night from
       expect((await rowsOf(of)).map(({ current }) => current)).toEqual([false, false, false, true]);
     });
 
+    test('a row that differs in its reports alone, or in the bars it names, is saved again, once', async () => {
+      const { of, org } = await worked();
+      await saveAt(of, 50);
+      const [{ id, episode }] = (await db.query<{ id: string; episode: string }>(
+        `select observation_id as id, episode_id as episode from pilot.behaviour_observations
+          where observation_id = (select admitted_observation_ids[1] from pilot.knowledge_ladder_snapshots where organization_id = $1 and policy_kind = 'athlete_lesson')`, [org])).rows;
+      // A failed capture that names a compared report takes it out of the row, and changes no answer.
+      await report({ org, athlete: of.athleteId, key: of.behaviourKey, day: 50, episode, over: { supersedes_observation_id: id, source_quality: 'failed' } });
+      const savedOnce = async (day: number) => { for (const over of [{}, { outcome: 'unchanged', rows: 0 } as const]) expect(await saveAt(of, day)).toEqual(saved(over)); };
+      await savedOnce(51);
+      await relapse(of);
+      await saveAt(of, 60);
+      // A label taken back is judged under its own bars, and its row names the bars in force.
+      for (const bar of ['lesson', 'calibration'] as const) {
+        await ratify(org, bar);
+        await savedOnce(60);
+      }
+      const rows = await rowsOf(of);
+      expect(rows[0].evaluation).toEqual(rows[1].evaluation);
+      expect(rows.slice(3).map(({ evaluation }) => evaluation)).toEqual([rows[2].evaluation, rows[2].evaluation]);
+    });
+
     test('held, it says so and keeps nothing, and a dry run says the same; not held, a dry run says what it would save and keeps nothing', async () => {
       const { of } = await worked();
       mockHold.held = true;
@@ -798,7 +820,9 @@ describe('with both holds out of the way: what is saved, and the next night from
       } finally {
         mockHold.held = false;
       }
-      expect(await saveAt(of, 50, { dryRun: true })).toEqual(saved({ outcome: 'would_write' }));
+      const sent = await statements(async () => expect(await saveAt(of, 50, { dryRun: true })).toEqual(saved({ outcome: 'would_write' })));
+      // All of it in transactions that can write nothing.
+      expect(sent.filter((text) => /^begin|^set transaction/i.test(text))).toEqual(['BEGIN', 'set transaction isolation level repeatable read, read only', 'begin isolation level read committed read only']);
       expect(await rowsOf(of)).toEqual([]);
       expect(await saveAt(of, 50)).toEqual(saved({}));
     });
@@ -862,6 +886,32 @@ describe('with both holds out of the way: what is saved, and the next night from
       const { of } = await worked();
       expect(await saveAt(of, 50, { beforeTransaction: async (attempt) => { if (attempt === 1) expect(await saveAt(of, 50)).toEqual(saved({})); } })).toEqual(saved({ outcome: 'unchanged', rows: 0 }));
       expect(await rowsOf(of)).toHaveLength(1);
+    });
+
+    test('two runs at once: the second waits for the first, and then has nothing to save', async () => {
+      const { of } = await worked();
+      let second: ReturnType<typeof saveLessons> | null = null;
+      expect(await saveAt(of, 50, { beforeInsert: async () => {
+        second = saveAt(of, 50, { lockTimeoutMs: 20_000 });
+        await new Promise((resolve) => { setTimeout(resolve, 1_500); });
+      } })).toEqual(saved({}));
+      expect(await second).toEqual(saved({ outcome: 'unchanged', rows: 0 }));
+      expect(await rowsOf(of)).toHaveLength(1);
+    });
+
+    test('a row saved after this one was judged is judged from: its take-back is not lost', async () => {
+      const { of } = await worked();
+      await relapse(of);
+      const taken = await rowAt(of, 60);
+      const [first] = evaluationOf(taken).takeBacks;
+      // One that tonight's record does not show by itself.
+      const unseen = { ...first, sessionId: `day:${dayOf(49)}`, at: at(49) };
+      expect(await saveAt(of, 60, { beforeTransaction: async (attempt) => {
+        if (attempt === 1) await save([{ ...taken, evaluation: { ...evaluationOf(taken), takeBacks: [unseen] } }]);
+      } })).toEqual(saved({}));
+      const rows = await rowsOf(of);
+      expect(rows.map(({ current }) => current)).toEqual([false, true]);
+      expect(rows[1].evaluation.takeBacks.map(({ sessionId }) => sessionId)).toEqual(expect.arrayContaining([49, 59].map((day) => `day:${dayOf(day)}`)));
     });
 
     test('a row the table refuses at every try is an error and not busy', async () => {
