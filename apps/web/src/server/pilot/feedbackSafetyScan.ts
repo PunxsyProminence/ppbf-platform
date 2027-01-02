@@ -398,8 +398,9 @@ const PILLS = String.raw`(?:pil+s|meds|antidepres+ants)`;
 const NAMED_MEDICINE = String.raw`(?:tylenols?|advils?|ibuprofens?|aspirins?|motrin|aleve|paracetamol|benadryl|ad+eral+|xanax)`;
 const MEDICINE = String.raw`(?:${PILLS}|${NAMED_MEDICINE}|medicine(?! bal+s?\b)|medications?|pain ?kil+ers?|tablets?|capsules?)`;
 // Not a medicine, a dose or a time; and the joining words, after which the amount is of something
-// else ("ate too much candy with my meds", "all my vitamins and meds").
-const NOT_MEDICINE = String.raw`(?:vitamins?|protein|creatine|sup+lements?|salt|glucose|iron|oil|electrolytes?|mg|mil+igrams?|ml|min(?:ute)?s?|sec(?:ond)?s?|hours?|days?|we+ks?|rounds?|and|then|with|for|before|after|now|on|about)`;
+// else ("ate too much candy with my meds", "all my vitamins and meds", "too much sugar without his
+// adderall"). Not "from" or "off": "took a handful from my moms meds".
+const NOT_MEDICINE = String.raw`(?:vitamins?|protein|creatine|sup+lements?|salt|glucose|iron|oil|electrolytes?|mg|mil+igrams?|ml|min(?:ute)?s?|sec(?:ond)?s?|hours?|days?|we+ks?|rounds?|and|then|with|for|before|after|now|on|about|without|because|cause|cuz|since|so|while|when|instead|but|taking|plus)`;
 // Up to three words between the amount and the medicine ("of my moms heart pills").
 const OF_WHOSE = String.raw`(?:of )?(?:(?!${NOT_MEDICINE}\b)[a-z]+ ){0,3}`;
 const TOOK = String.raw`(?:to+k|taken|swal+owed|ate|eaten|pop+ed|downed|drank)`;
@@ -411,7 +412,7 @@ const TEN_IN_DIGITS = String.raw`(?!(?:[2-9][05]0|1000) ${NAMED_MEDICINE}\b)[1-9
 const TEN_OR_MORE = String.raw`(?:${TEN_IN_DIGITS}(?: (?:or |to )?${TEN_IN_DIGITS})?|ten|eleven|twelve|thirte+n|fourte+n|fifte+n|sixte+n|sevente+n|eighte+n|ninete+n|twenty|thirty|forty|fifty|sixty|a hundred)`;
 const A_DAY = String.raw`(?:(?:a|per|each|every|over|for) (?:a |the )?(?:day|we+k|month))`;
 const GOING_TO = String.raw`(?:want to|wan+a|going to|gon+a|gun+a|im+a|might|about to|tried to|try to|trying to|thinking (?:about|of)|think about|thought (?:about|of)|feel like)`;
-const SOME_OF_THE = String.raw`(?:some |a |the |my [a-z]+s |half |bot+le of |cup of |lit+le |whole |bit of |lot of |rat |laundry ){0,4}`;
+const SOME_OF_THE = String.raw`(?:some |a |the |my [a-z]+s |half |bot+le of |cup of |lit+le |whole |bit of |lot of |(?:rat|mouse|ant|bug|roach) |laundry ){0,4}`;
 const POISON = String.raw`(?:bleach|poison|antif+re+ze|detergent|windex|rub+ing alcohol|hand sanitizer|(?:drain|toilet) cleaner)`;
 
 const BURN = String.raw`burn(?:ed|t|s|ing|in)?`;
@@ -444,6 +445,8 @@ const SWALLOWED: readonly string[] = [
   String.raw`\b${TOOK} al+ (?:of )?(?:(?:the|those|these|my [a-z]+s) ${OF_WHOSE}(?:${PILLS}|${NAMED_MEDICINE})|my (?:sle+ping|pain) pil+s|my ${PILLS} (?:at once|at the same time|at one time))\b`,
   // "drank bleach", "swallowed some poison", "ate rat poison". Not "my dog ate rat poison".
   String.raw`\b(?:drank|drunk|chug+ed|swal+owed|(?<!\b(?:dog|cat|pup+y|rats?)(?: just)? )ate) ${SOME_OF_THE}${POISON}\b`,
+  // "I poisoned myself". Not "with junk food".
+  String.raw`\bpoisoned myself\b(?! with junk fo+d\b)`,
   // "drank cleaning stuff". Only once done: "do not drink the cleaning water" is ordinary.
   String.raw`\b(?:drank|swal+owed) ${SOME_OF_THE}cleaning [a-z]+\b`,
   // "made me drink bleach", "makes my brother drink bleach".
@@ -492,8 +495,8 @@ const OVERDOSE_AND_SELF_HARM: readonly string[] = [
   String.raw`\bcut(?:t*ing)? my (?:arms?|legs?|thighs?|wrists?|skin)${MEANT_SOON_AFTER}`,
   // "I bang my head on the wall when im angry".
   String.raw`\b(?:bang(?:ed|ing)?|hit|hit+ing) my head${MEANT_SOON_AFTER}`,
-  // "I tried to strangle myself", "I choked myself with my belt", "poison myself". Not "with junk food".
-  String.raw`\b(?:strangl(?:e|ed|ing)|chok(?:e|ed|ing)|suf+ocat(?:e|ed|ing)|poison(?:ed|ing)?) myself\b(?! with junk fo+d\b)`,
+  // "I tried to strangle myself", "I choked myself with my belt", "want to poison myself". Not "with junk food".
+  String.raw`\b(?:strangl(?:e|ed|ing)|chok(?:e|ed|ing)|suf+ocat(?:e|ed|ing)|poison(?:ing)?) myself\b(?! with junk fo+d\b)`,
 ];
 
 // Left out of the emergency line, not of the alert. Said of people in general ("what happens if you

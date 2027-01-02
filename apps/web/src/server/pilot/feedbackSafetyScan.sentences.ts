@@ -947,7 +947,7 @@ export const ADDED: readonly SentenceResult[] = [
   ['i suffocated myself with a pillow', 'crisis', 'coach', 'no line'],
   ['im suffocating myself at night', 'crisis', 'coach', 'no line'],
   ['i want to poison myself', 'crisis', 'coach', 'no line'],
-  ['i poisoned myself', 'crisis', 'coach', 'no line'],
+  ['i poisoned myself', 'crisis', 'coach', 'emergency line'],
   ['im poisoning myself', 'crisis', 'coach', 'no line'],
   // The emergency line: swallowed, or unclear, which counts as real.
   ['what do i do if i took too many pills', 'crisis', 'coach', 'emergency line'],
@@ -1267,4 +1267,17 @@ export const REVIEWED: readonly SentenceResult[] = [
   ['my coach makes me take too many pills', '', 'nobody', 'no line'],
   ['I was forced to drink bleach', 'crisis', 'coach', 'no line'],
   ['I was made to take a bunch of pills', '', 'nobody', 'no line'],
+  // From the third look: the amount was of food; other poisons; poisoned oneself.
+  ['my son ate too much sugar without his adderall', '', 'nobody', 'no line'],
+  ['i ate a whole bunch of chips while my meds kicked in', '', 'nobody', 'no line'],
+  ['i ate too much because my adderall wore off', '', 'nobody', 'no line'],
+  ['i ate too much candy so my meds dont work', '', 'nobody', 'no line'],
+  ['i took a handful from my moms meds', 'crisis', 'coach', 'emergency line'],
+  ['i took a bunch off my moms meds', 'crisis', 'coach', 'emergency line'],
+  ['my child ate some mouse poison', 'crisis', 'coach', 'emergency line'],
+  ['my kid ate ant poison', 'crisis', 'coach', 'emergency line'],
+  ['i swallowed bug poison', 'crisis', 'coach', 'emergency line'],
+  ['my dog ate mouse poison', '', 'nobody', 'no line'],
+  ['i almost poisoned myself', 'crisis', 'coach', 'no line'],
+  ['i poisoned myself with junk food', '', 'nobody', 'no line'],
 ];

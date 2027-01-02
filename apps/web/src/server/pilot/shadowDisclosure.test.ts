@@ -124,6 +124,7 @@ describe('namesGymStaff', () => {
     'my coachhh hits me',
     'my cooooach touched me',
     'my c0ach touched me',
+    'he grabbed me in the locker r000m',
     'c o a c h touched me',
     'my coatch grabbed my arm',
     'the guy who runs the gym touched me',

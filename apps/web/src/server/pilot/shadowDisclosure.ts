@@ -111,11 +111,13 @@ const GYM_STAFF_PATTERN = wordList(GYM_STAFF_ROUTING_WORDS);
 
 /**
  * Digits typed for letters ("c0ach") and a word spelled out letter by letter
- * ("c o a c h") are folded back before matching.
+ * ("c o a c h") are folded back before matching. Runs of three are cut to two
+ * once more, because a run of zeros is a number until here ("locker r000m").
  */
 function foldForStaffMatch(normalized: string): string {
   return normalized
     .replace(/[0-9]/g, (digit) => ({ 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't' } as Record<string, string>)[digit] ?? digit)
+    .replace(/([a-z])\1{2,}/g, '$1$1')
     .replace(/\b(?:[a-z] ){2,}[a-z]\b/g, (run) => run.replace(/ /g, ''));
 }
 

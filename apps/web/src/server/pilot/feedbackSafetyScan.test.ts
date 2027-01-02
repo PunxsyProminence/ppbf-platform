@@ -2520,7 +2520,7 @@ describe('T2-after part 3: overdose, poison, burning and self-harm words', () =>
   });
 
   test('the lists are whole', () => {
-    expect([DANGER.length, ORDINARY.length, ORDINARY_FRESH.length, REVIEWED.length]).toEqual([157, 401, 150, 236]);
+    expect([DANGER.length, ORDINARY.length, ORDINARY_FRESH.length, REVIEWED.length]).toEqual([157, 401, 150, 248]);
   });
 
   test('the note on a pain report and the Tell us box read the same words; a parent files no alert', () => {
