@@ -165,7 +165,7 @@ describe('no answer (N1)', () => {
 });
 
 test('the other answers that withheld the label are kept once each, and never one that says the same as the answer itself', () => {
-  const moved = looked('taken_back', null, { takenBack: [OF_MOVED_DATES] }, true);
+  const moved = looked('taken_back', 'improved_after', { takenBack: [OF_MOVED_DATES] }, true);
   const { evaluation, lesson } = savedRow(looked('no_label'), { alsoWithheld: [moved, moved, looked('no_label'), reviewMissing, noLook('NO_LOOK_YET')] });
   expect(lesson.label).toBeNull();
   expect(evaluation.alsoWithheld.map(({ standing, datesMoved, reasons }) => [standing, datesMoved, reasons])).toEqual([

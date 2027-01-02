@@ -131,7 +131,7 @@ describe('evaluation holds ids, reason codes and yes/no flags only', () => {
 
 /** A lesson's evaluation with every field it can hold in use. Made up. */
 const lessonGood = (): LessonRowEvaluation => ({
-  standing: 'taken_back', datesMoved: false, reasons: ['LOOK_OUT_OF_DATE'], about: ['exec-1'],
+  standing: 'taken_back', datesMoved: false, reasons: [], about: ['exec-1'],
   steps: [
     { state: 'reached', demonstrations: ['exec-1'], reasons: [] }, { state: 'not_enough_yet', demonstrations: ['exec-1'], reasons: ['TOO_FEW_DEMONSTRATIONS'] },
     { state: 'not_reached', demonstrations: [], reasons: ['LESSON_NOT_ELIGIBLE', 'SCD_NO_EFFECT_DETECTED'] },
@@ -202,14 +202,18 @@ describe('a lesson\'s evaluation holds ids, codes, times and flags, and one kind
 
   test('a standing goes with what it is made of: the steps or a reason, and what took the label back or ended its watch', () => {
     const ended = lessonGood().watchEnded;
-    const standing = { ...lessonGood(), standing: 'standing', takenBack: [], watchEnded: null };
-    for (const each of [standing, { ...standing, standing: 'no_label' }, { ...standing, standing: 'watch_ended', watchEnded: ended }, { ...lessonGood(), watchEnded: null }]) passes(each);
+    const standing = { ...lessonGood(), standing: 'standing', reasons: [], takenBack: [], watchEnded: null };
+    const unreached = lessonGood().steps.map((step) => ({ ...step, state: 'not_enough_yet' }));
+    fails({ ...standing, steps: unreached });
+    fails({ ...standing, standing: 'no_label' });
+    for (const each of [standing, { ...standing, standing: 'no_label', steps: unreached }, { ...standing, standing: 'watch_ended', watchEnded: ended }, { ...lessonGood(), watchEnded: null }]) passes(each);
     for (const word of ['refused', 'not_answered']) {
-      passes({ ...standing, standing: word, steps: [] });
-      fails({ ...standing, standing: word });
+      passes({ ...standing, standing: word, reasons: lessonGood().alsoWithheld[0].reasons, steps: [] });
+      fails({ ...standing, standing: word, reasons: lessonGood().alsoWithheld[0].reasons });
       fails({ ...standing, standing: word, steps: [], reasons: [] });
     }
     fails({ ...standing, steps: [] });
+    fails({ ...standing, reasons: lessonGood().alsoWithheld[0].reasons });
     fails({ ...lessonGood(), takenBack: [] });
     fails({ ...standing, takenBack: lessonGood().takenBack });
     fails({ ...standing, watchEnded: ended });
@@ -266,8 +270,16 @@ describe('the writer refuses every lesson row while lesson rows are held (D2, D5
     expect(files.get(writer)!.match(/\binsert into pilot\.knowledge_ladder_snapshots\b/g)).toHaveLength(1);
     // However the table is spelled, and where a file that names it writes to a name it puts together.
     expect(naming(/\b(?:insert\s+into|copy|merge\s+into|update)\s+["\w.]*knowledge_ladder_snapshots/i)).toEqual([writer]);
-    expect(naming(/knowledge_ladder_snapshots/).filter((file) => /\b(?:insert\s+into|copy|merge\s+into)\s+\$\{/i.test(files.get(file)!))).toEqual([]);
+    // The one such file is the loader of made-up history. It names the table to read it, and its inserts go by these names.
+    const loader = 'scripts/pilot-made-up-lesson-history-rows.ts';
+    expect(naming(/knowledge_ladder_snapshots/).filter((file) => /\b(?:insert\s+into|copy|merge\s+into|update)\s+["\w.]*\$\{/i.test(files.get(file)!))).toEqual([loader]);
+    expect(files.get(loader)!.match(/\S+\s+\S*knowledge_ladder_snapshots/g)).toEqual(['from pilot.knowledge_ladder_snapshots']);
+    expect(files.get(loader)!.match(/\$\{table\}/g)).toHaveLength(2);
+    expect(Array.from(files.get(loader)!.matchAll(/\bensure\((?!client: )([^,]*, [^,]*),/g), (match) => match[1])).toEqual([
+      "client, 'accounts'", "client, 'organization_memberships'", "client, 'account_profiles'", "client, 'behaviour_keys'",
+    ]);
     // The table's own hold is named by the note in that module and by its migration's runner, which asks that it is there. Nothing drops it.
+    expect(naming(/(?:drop|alter)\s[^;]*lesson_hold_check/i)).toEqual([]);
     expect(naming(/lesson_hold_check/)).toEqual(['scripts/pilot-apply-knowledge-ladder-migration.mjs', 'src/server/pilot/lessonRowsHeld.ts']);
   });
 
@@ -477,7 +489,7 @@ describe('the engine version saved in algorithm_version', () => {
   describe('the lesson judging and its reads', () => {
     const PILOT = 'src/server/pilot/';
     const LESSON_HISTORY = {
-      'lessons@1': '052fcc8a21a25336359fed327299e4618edf45872275a71a61f094964ce73b89',
+      'lessons@1': '40a404677d335237a35bee1711b2432d82d08f7f61682a1f0aae120ba08b42d4',
     };
     const LESSONS: Scope = {
       roots: [`${PILOT}lessonJudgement.ts`, `${PILOT}lessonLedgerInputs.ts`, `${PILOT}lessonRow.ts`],
@@ -502,7 +514,7 @@ describe('the engine version saved in algorithm_version', () => {
         [`${PILOT}learningPolicyApprovedV1.ts`]: (text) => [statement(text, 'export const APPROVED_ATHLETE_LESSON_V1'), region(text, 'export function deepFreeze')].join('\n'),
         // The gate a lesson bar passes before it is read, with all it rests on.
         [`${PILOT}gapOutcomeVerdictPolicy.ts`]: (text) => [
-          ...['const NOT_JSON: unique symbol = ', 'const SLOT_PREDICATES = ', 'const slotTypes = ', 'const slotChecks = ', 'const optionalChecks = ', 'const hasInternalSlots: ',
+          ...["import { types } from 'node:util'", 'const NOT_JSON: unique symbol = ', 'const SLOT_PREDICATES = ', 'const slotTypes = ', 'const slotChecks = ', 'const optionalChecks = ', 'const hasInternalSlots: ',
             'const MAX_DATA_DEPTH = ', 'const MAX_DATA_NODES = ', 'const FORBIDDEN_KEYS: '].map((from) => statement(text, from)),
           region(text, 'function jsonCopy('), region(text, 'export function isPlainJsonData('),
         ].join('\n'),

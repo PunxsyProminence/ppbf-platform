@@ -190,9 +190,10 @@ const isSaid = (value: Record<string, unknown>) => oneOf('standing', 'no_label',
   && listOf(value.steps, (step) => exactly(step, ['state', 'demonstrations', 'reasons']) && oneOf('reached', 'not_enough_yet', 'not_reached')(step.state)
     && listOf(step.demonstrations, isId) && listOf(step.reasons, isCode))
   && listOf(value.takenBack, (each) => isTakeBack(each))
-  // What a standing goes with (lessonLabelStep.ts): every step unless nothing is said of a label, then why; and what took it back or ended it.
+  // What a standing goes with (lessonRow.ts): every step, unless nothing is said of a label, then why; and what took it back or ended it.
   && (value.standing === 'refused' || value.standing === 'not_answered' ? (value.steps as unknown[]).length === 0 && (value.reasons as unknown[]).length > 0
-    : (value.steps as unknown[]).length === LESSON_LABELS.length)
+    : (value.steps as unknown[]).length === LESSON_LABELS.length && (value.reasons as unknown[]).length === 0
+      && (value.standing === 'no_label') === (value.steps as LessonRowEvaluation['steps']).every((step) => step.state !== 'reached'))
   && (value.standing === 'taken_back') === ((value.takenBack as unknown[]).length > 0)
   && (value.watchEnded !== null ? value.standing === 'watch_ended' || value.standing === 'taken_back' : value.standing !== 'watch_ended')
   && (value.watchEnded === null || (exactly(value.watchEnded, ['reason', 'at'])
@@ -481,7 +482,7 @@ export const PATTERN_ALGORITHM_VERSION = `${PATTERN_ENGINE_VERSION}+${PATTERN_EN
  * knowledgeLadderWriter.test.ts, which computes it. APPEND-ONLY, as above.
  */
 export const LESSON_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
-  'lessons@1': '052fcc8a21a25336359fed327299e4618edf45872275a71a61f094964ce73b89',
+  'lessons@1': '40a404677d335237a35bee1711b2432d82d08f7f61682a1f0aae120ba08b42d4',
 });
 export const LESSON_ENGINE_VERSION = 'lessons@1';
 export const LESSON_ALGORITHM_VERSION = `${LESSON_ENGINE_VERSION}+${LESSON_ENGINE_FINGERPRINTS[LESSON_ENGINE_VERSION].slice(0, 12)}`;

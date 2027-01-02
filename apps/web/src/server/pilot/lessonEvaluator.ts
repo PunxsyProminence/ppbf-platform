@@ -252,8 +252,9 @@ export async function evaluateLessons(subject: LessonSubject): Promise<LessonJud
       : saved?.onThisBehaviour === false ? 'LESSON_ON_ANOTHER_BEHAVIOUR' : 'NOT_BEGUN_BY_REVIEW_POINT');
     const row = lessonRow({
       answer, barsInForce, judgedUnder, saved, readings: record.gymReadings, reviewPoint: subject.reviewPoint,
-      // What the saved row said, when tonight's record did not read the lesson.
-      patternEstablishedWhenBegun: execution?.patternEstablishedWhenBegun ?? saved?.patternEstablishedWhenBegun ?? false, outcomeId: execution?.inputs.outcome?.outcomeId ?? null,
+      // What the saved row said, when tonight's record did not read the lesson: of the same bars only.
+      patternEstablishedWhenBegun: execution?.patternEstablishedWhenBegun ?? (saved !== null && nameOf(saved.judgedUnder) === nameOf(judgedUnder) && saved.patternEstablishedWhenBegun),
+      outcomeId: execution?.inputs.outcome?.outcomeId ?? null,
     });
     return { given, row: row && {
       organizationId: subject.organizationId, athleteId: subject.athleteId, behaviourKey: subject.behaviourKey, policyKind: 'athlete_lesson' as const,
