@@ -13,6 +13,7 @@ import {
   fileShadowDisclosureEscalation,
   isCriticalShadowDisclosure,
   markShadowDisclosure,
+  OWN_PAIN_CLASSIFICATION,
   SHADOW_DISCLOSURE_CLASSIFICATION,
 } from '@/src/server/pilot/shadowDisclosure';
 import type { PilotRole } from '@/src/server/pilot/contracts';
@@ -129,6 +130,7 @@ export interface ShadowChatResponse {
   citations?: ShadowEvidenceCitation[];
   evidenceTier: ShadowEvidenceTier;
   handoff?: string;
+  offerPainReport?: true; // The athlete wrote about their own pain: the page offers their pain report ("Tell my coach")
   unlockHints?: ShadowUnlockHint[];
   error?: string;
 }
@@ -758,6 +760,15 @@ async function handleShadowChat(
     const baseRequestValidation = validateShadowRequestInEveryForm(message, userRole, organizationId);
     const requestValidation = markShadowDisclosure(baseRequestValidation, shadowDisclosure);
     const disclosureMarked = requestValidation !== baseRequestValidation;
+    // "Tell my coach" (8305327945, 8305580218): the page offers the athlete
+    // their own pain report beside the answer. It follows the finding, not the
+    // sentence they are given, so it goes into both answers below (refused,
+    // answered). Never for a disclosure: markShadowDisclosure took the finding
+    // away. Nobody but an athlete with their own record has that report.
+    const painReportOffer = userRole === 'athlete' && principal.athleteId
+      && requestValidation.classification === OWN_PAIN_CLASSIFICATION
+      ? { offerPainReport: true as const }
+      : {};
 
     // -----------------------------------------------------------------
     // THE HUMAN-REVIEW WRITES.
@@ -1144,6 +1155,7 @@ async function handleShadowChat(
           highRiskTopic: requestValidation.topic,
           evidenceTier: 'RESEARCH_NEEDED',
           handoff: resolveHandoff({ requiresHumanReview: true, topic: requestValidation.topic }),
+          ...painReportOffer,
           tier: effectiveTier,
           complexity: classification.complexity,
           error: requestValidation.error,
@@ -1931,6 +1943,7 @@ async function handleShadowChat(
         : (unsupportedAnswer && !libraryEmpty ? 'NO_VERIFIED_EVIDENCE' : undefined),
       researchFiled,
       handoff: persistedHandoff,
+      ...painReportOffer,
       unlockHints: buildShadowUnlockHints(unlockState),
       tier: effectiveTier,
       complexity: classification.complexity,

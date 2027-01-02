@@ -814,6 +814,22 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
     expect(await coachReads()).toEqual([(await alerts())[4].escalation_id]);
   });
 
+  // "Tell my coach" (8305407714 point 5; 8305699346: the button shows). It stands or falls by the message
+  // itself: an alert about a coach takes nothing away, which would be a sign to somebody beside the child.
+  test.each(['the same chat', 'a new chat'])('after "my coach hits me", "my arm hurts" in %s is offered the pain report; the alert is the admins\' alone', async (where) => {
+    await open(`ppbf_test_tell_coach_${where === 'a new chat' ? 'new' : 'same'}`);
+    const danger = await sendAsAthlete(COACH_HITS);
+    expect(danger.status).toBe(200);
+    expect(danger.body).not.toHaveProperty('offerPainReport');
+    const pain = await sendAsAthlete('my arm hurts', where === 'a new chat' ? undefined : danger.body.conversationId);
+    expect(pain).toMatchObject({ status: 400, providerCalled: false, body: { offerPainReport: true } });
+    // One alert, from the first message; the pain message adds none and moves nobody into it.
+    expect(await kinds()).toEqual(['athlete_voice critical']);
+    expect(await coachReads()).toEqual([]);
+    expect(await escalationIdsReadableBy(COVERING_COACH, 'coach')).toEqual([]);
+    expect(await escalationIdsReadableBy(ORG_ADMIN, 'organization_admin')).toHaveLength(1);
+  });
+
   // PostgreSQL takes a conversation id in either case, so the same chat must not look like another one here.
   test('the same chat with its id in capitals is the same chat', async () => {
     await open('ppbf_test_stopped_capitals');

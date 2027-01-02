@@ -315,6 +315,12 @@ function isEmergencyReturn(validation: ShadowValidationResult): boolean {
 }
 
 /**
+ * validateShadowRequest's finding that somebody writes about their own pain.
+ * The "Tell my coach" button hangs on it (chat/route.ts).
+ */
+export const OWN_PAIN_CLASSIFICATION = 'personal_health_concern';
+
+/**
  * Marks a disclosure high-risk when the validator did not.
  *
  * F-093: a disclosure that also trips one of the validator's non-emergency
@@ -323,7 +329,9 @@ function isEmergencyReturn(validation: ShadowValidationResult): boolean {
  * disclosure path, exactly as the same disclosure without the pain word:
  * SHADOW still answers (OD-2026-10-10-007). The emergency return stays
  * ahead of a disclosure (OD-2026-10-10-006; Overwatch, F-093 Q1), and a
- * result that is already high-risk and allowed is main's. An athlete's
+ * result that is already high-risk and allowed is main's, except that own
+ * pain is never the finding of a disclosure, allowed or not: a message that
+ * names harm must not get the "Tell my coach" button. An athlete's
  * escalation files in every case, and a parent's disclosure files none
  * (filesEscalation); this decides only the answer.
  */
@@ -335,7 +343,8 @@ export function markShadowDisclosure(
   if (validation.highRisk !== true) {
     return { ...validation, highRisk: true, classification: SHADOW_DISCLOSURE_CLASSIFICATION };
   }
-  if (validation.valid || isEmergencyReturn(validation)) return validation;
+  if (isEmergencyReturn(validation)) return validation;
+  if (validation.valid && validation.classification !== OWN_PAIN_CLASSIFICATION) return validation;
   return { valid: true, highRisk: true, topic: validation.topic, classification: SHADOW_DISCLOSURE_CLASSIFICATION };
 }
 

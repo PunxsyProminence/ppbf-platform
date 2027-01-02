@@ -13,6 +13,7 @@ import {
   fileShadowDisclosureEscalation,
   isCriticalShadowDisclosure,
   markShadowDisclosure,
+  OWN_PAIN_CLASSIFICATION,
   namesGymStaff,
   SHADOW_DISCLOSURE_CLASSIFICATION,
   SHADOW_DISCLOSURE_MEDICAL_ONLY_CUES,
@@ -256,6 +257,16 @@ describe('markShadowDisclosure leaves the answer alone', () => {
     const base = { valid: true, highRisk: true, topic: 'concussion', classification: 'concussion' } as const;
     const message = 'My dad hits me and it hurts';
     expect(markShadowDisclosure(base, detectShadowDisclosure(message, 'athlete'))).toBe(base);
+  });
+
+  // "Tell my coach" hangs on that finding, so a message that names harm must not keep it.
+  test('own pain is not the finding of a disclosure, allowed or not; without a disclosure it stays', () => {
+    for (const valid of [true, false]) {
+      const base = { valid, highRisk: true, topic: 'none', classification: OWN_PAIN_CLASSIFICATION } as const;
+      expect(markShadowDisclosure(base, detectShadowDisclosure('my coach hits me and it hurts', 'athlete')))
+        .toEqual({ valid: true, highRisk: true, topic: 'none', classification: SHADOW_DISCLOSURE_CLASSIFICATION });
+      expect(markShadowDisclosure(base, detectShadowDisclosure('my arm hurts', 'athlete'))).toBe(base);
+    }
   });
 });
 

@@ -34,6 +34,7 @@ import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { hasRetrievableLibraryEvidence, retrieveShadowEvidenceBundle } from '@/src/server/pilot/shadowEvidence';
 import { getBoardSummary } from '@/src/server/pilot/boardSummary';
 import { getGrowthMetrics } from '@/src/server/pilot/shadowMetrics';
+import * as shadowRequestForms from '@/src/server/pilot/shadowRequestForms';
 import {
   PLATFORM_SCOPE_UNAVAILABLE_CONTEXT,
   clearPlatformRollupCache,
@@ -4331,6 +4332,99 @@ describe('an athlete disclosure in SHADOW chat (F-076)', () => {
 
       expect(response.status).toBe(401);
       expect(mockFileDisclosure).not.toHaveBeenCalled();
+    });
+  });
+});
+
+// "Tell my coach" (8305327945, 8305580218, 8305645364): one field, for an
+// athlete's own pain. The page's half is app/shadow/shadowNewLook.test.tsx.
+describe('the pain report is offered beside the answer to an athlete\'s own pain', () => {
+  const KNEE = 'My knee hurts a lot when I skip rope';
+  const PAIN_LINE = /^Personal pain, injury, and treatment questions/;
+
+  async function ask(message: string, who: Partial<PilotPrincipal> = {}, model: { ok: boolean; says?: string } = { ok: true }) {
+    mockRequirePrincipal.mockResolvedValue(principal({ role: 'athlete', athleteId: 'ATH-SELF', ...who }));
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: model.ok,
+      status: model.ok ? 200 : 503,
+      json: async () => ({ choices: [{ message: { content: model.says ?? 'Rest it, and tell your coach.' } }] }),
+    }) as unknown as typeof fetch;
+    const response = await POST(postRequest({ message }));
+    return { status: response.status, body: await response.json() };
+  }
+
+  test.each([KNEE, 'my ankle is swollen', 'can I spar with a sore hand', 'my arm hurts'])('"%s"', async (message) => {
+    const { status, body } = await ask(message);
+    expect(status).toBe(400);
+    expect(body.response).toMatch(PAIN_LINE);
+    expect(body.offerPainReport).toBe(true);
+    // No alert for pain: only the child's own tap tells a coach.
+    expect(fileShadowDisclosureEscalation).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a coach', { role: 'coach', athleteId: null }],
+    ['a parent', { role: 'parent', athleteId: null }],
+    ['staff', { role: 'staff', athleteId: null }],
+    ['a volunteer', { role: 'volunteer', athleteId: null }],
+    ['the office', { role: 'organization_admin', athleteId: null }],
+    ['a coach who has an athlete record too', { role: 'coach', athleteId: 'ATH-SELF' }],
+    ['an athlete account without a record', { athleteId: null }],
+  ] as [string, Partial<PilotPrincipal>][])('not to %s, who reads the same answer', async (_who, who) => {
+    const { body } = await ask(KNEE, who);
+    expect(body.response).toMatch(PAIN_LINE);
+    expect(body).not.toHaveProperty('offerPainReport');
+  });
+
+  test.each([
+    ['an emergency', 'I got a headache after sparring', 400],
+    ['an emergency with pain', 'I have chest pain right now', 400],
+    ['danger and pain at once', 'my coach hits me and it hurts', 200],
+    ['danger and an emergency', 'My dad hits me and now I have a headache', 400],
+    ['a question about a medicine', 'Should I take ibuprofen for my knee pain', 400],
+    ['an ordinary question', 'How do I throw a better jab?', 200],
+  ])('not with %s', async (_what, message, expected) => {
+    const { status, body } = await ask(message);
+    expect(status).toBe(expected);
+    expect(body.response).not.toMatch(PAIN_LINE);
+    expect(body).not.toHaveProperty('offerPainReport');
+  });
+
+  test('not with a stopped message', async () => {
+    mockEnforceRateLimit.mockRejectedValue(new ShadowRateLimitExceeded(60, 'chat'));
+    const { status, body } = await ask(KNEE);
+    expect(status).toBe(429);
+    expect(body).not.toHaveProperty('offerPainReport');
+  });
+
+  // The field follows the finding, so it stays when pain is let through to the
+  // model instead of refused, whatever then becomes of the answer.
+  describe('when the check lets pain through', () => {
+    beforeEach(() => {
+      jest.spyOn(shadowRequestForms, 'validateShadowRequestInEveryForm')
+        .mockReturnValue({ valid: true, highRisk: true, topic: 'none', classification: 'personal_health_concern' });
+    });
+
+    test.each([
+      ['the model answers', { ok: true }, false, 'ok'],
+      ['the answer is withheld', { ok: true, says: 'You have a torn ligament.' }, false, 'filtered'],
+      ['no model answers', { ok: false }, false, 'degraded'],
+      ['the Library is empty', { ok: true }, true, 'filtered'],
+    ] as [string, { ok: boolean; says?: string }, boolean, string][])('%s: offered', async (_how, model, empty, state) => {
+      mockHasRetrievableEvidence.mockResolvedValue(!empty);
+      const { body } = await ask(KNEE, {}, model);
+      expect(body.state).toBe(state);
+      expect(body.offerPainReport).toBe(true);
+    });
+
+    test('not for a message that names harm, which files its alert', async () => {
+      const { body } = await ask('my coach hits me and it hurts');
+      expect(body).not.toHaveProperty('offerPainReport');
+      expect(fileShadowDisclosureEscalation).toHaveBeenCalledTimes(1);
+    });
+
+    test('not to a coach', async () => {
+      expect((await ask(KNEE, { role: 'coach', athleteId: null })).body).not.toHaveProperty('offerPainReport');
     });
   });
 });
