@@ -201,7 +201,7 @@ export default function CoachCoveragePage() {
   }
 
   async function revoke(coverageId: string) {
-    const confirmed = window.confirm('Revoke this coverage grant? The covering coach loses access immediately.');
+    const confirmed = window.confirm('Revoke this coverage grant? The cover ends immediately. Every coach can still see every athlete in the gym.');
     if (!confirmed) return;
 
     setPendingCoverageIds((prev) => new Set(prev).add(coverageId));
@@ -245,9 +245,9 @@ export default function CoachCoveragePage() {
             <p className="t-eyebrow">Members &amp; staff</p>
             <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Coach Coverage</h1>
             <p className="t-body mt-[var(--s3)] max-w-4xl">
-              A coverage grant lets a covering coach read one athlete&rsquo;s record temporarily -- a sub, a
-              guest instructor, a coach filling in on short notice. Grants expire on their own; revoke ends one
-              immediately.
+              Every coach in your gym can already see every athlete. A coverage grant puts one athlete on a covering
+              coach&rsquo;s own lists and alerts for a while -- a sub, a guest instructor, a coach filling in on
+              short notice. Grants expire on their own; revoke ends one immediately.
             </p>
             {errorMessage ? (
               <p role="alert" className="alert alert--warning mt-[var(--s3)]">

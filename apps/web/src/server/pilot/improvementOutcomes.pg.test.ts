@@ -507,10 +507,11 @@ describe('two at once', () => {
            values ($1, $2::uuid, 'outcome', 'ath-oc-freed', $3, $4, 'closed', 'none')`, [GYM, other, COACH, requestKey]);
         const run = answer(close(coach, id, { requestKey }));
         await waiting(ON_THE_KEY);
-        // Next in line for the draft, which the close lets go of when it finds the key taken.
+        // Next in line for the table, which the close lets go of when it finds the key taken. Waiting for the draft's row is not
+        // enough: a row goes to whoever asks first once it is free, and that can be the close again.
         await between.query('begin');
-        const turn = between.query('select 1 from pilot.improvement_drafts where row_id = $1::uuid for update', [id]);
-        await waiting(ON_THE_DRAFT);
+        const turn = between.query('lock table pilot.improvement_drafts in access exclusive mode');
+        await waiting('lock table pilot.improvement_drafts%');
         await first.query('commit');
         await turn;
         await between.query(`delete from pilot.athletes where organization_id = $1 and athlete_id = 'ath-oc-freed'`, [GYM]);
