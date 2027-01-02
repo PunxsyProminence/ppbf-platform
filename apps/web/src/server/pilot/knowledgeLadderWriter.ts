@@ -307,7 +307,7 @@ export async function insertLadderSnapshot(client: Pick<PoolClient, 'query'>, ro
   if (lesson) await assertLessonRow(client, row, lesson, JSON.parse(json));
   else assertLadderEvaluation(JSON.parse(json), row.admittedObservationIds);
   const result = await client.query<{ snapshot_id: string }>(INSERT_SNAPSHOT, [
-    row.organizationId, row.athleteId, row.behaviourKey, row.policyKind, row.policyId, row.policyVersion, row.calibrationPolicyId,
+    row.organizationId, row.athleteId, row.behaviourKey, policyKind, row.policyId, row.policyVersion, row.calibrationPolicyId,
     row.calibrationPolicyVersion, row.evidenceCutoff, row.algorithmVersion, [...row.admittedObservationIds], row.tier,
     lesson?.interventionId ?? null, lesson?.outcomeId ?? null, lesson?.patternSnapshotId ?? null, lesson?.label ?? null,
     lesson?.verdicts?.rulingC ?? null, lesson?.verdicts?.mannWhitneyNap ?? null, lesson?.verdicts?.dualCriterion ?? null,
@@ -449,10 +449,10 @@ const READ_CLOCK = `select to_char(clock_timestamp() at time zone 'UTC', 'YYYY-M
 const TAP_TABLES = `select to_regclass('pilot.behaviour_observations_windows') is not null as windows,
          to_regclass('pilot.behaviour_observations_drafts') is not null as drafts`;
 
-/** A freshness check failed under the subject lock: the attempt is rolled back, and the whole of it runs again. */
 /** A deadlock, or a lock not had in time. */
 export const isLockFailure = (error: unknown): boolean => ['40P01', '55P03'].includes((error as { code?: string } | null)?.code ?? '');
 
+/** A freshness check failed under the subject lock: the attempt is rolled back, and the whole of it runs again. */
 export class LadderRetry extends Error {
   constructor(readonly reason: 'evidence_moved' | 'newer_snapshot') {
     super(reason);

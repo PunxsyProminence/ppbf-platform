@@ -30,6 +30,7 @@ import { insertLadderSnapshot, KNOWLEDGE_LADDER_WRITER_ENV, LESSON_ALGORITHM_VER
 import * as policies from './learningPolicies';
 import { APPROVED_OBSERVER_CALIBRATION_V1, APPROVED_PATTERN_FORMATION_V1 } from './learningPolicyApprovedV1';
 import { evaluateLessons, readLessonRecord, saveLessons, type LessonSaveOptions, type LessonSubject } from './lessonEvaluator';
+import * as judgement from './lessonJudgement';
 import { APPROVED_LESSON_POLICY_V2 } from './lessonPolicyApprovedV2';
 import type { LessonRowEvaluation } from './lessonRow';
 
@@ -40,6 +41,10 @@ jest.mock('./learningPolicies', () => {
 });
 // The writer's hold, replaced: lessonRowsHeld.ts is the one thing in the app that holds lesson rows (F6).
 const mockHold = { held: true };
+jest.mock('./lessonJudgement', () => {
+  const actual = jest.requireActual('./lessonJudgement');
+  return { ...actual, judgeLessons: jest.fn(actual.judgeLessons) };
+});
 jest.mock('./lessonRowsHeld', () => ({ get LESSON_ROWS_HELD() { return mockHold.held; } }));
 const listPolicies = jest.mocked(policies.listActiveLearningPolicies);
 const readPolicies = jest.requireActual<typeof policies>('./learningPolicies').listActiveLearningPolicies;
@@ -884,7 +889,7 @@ describe('with both holds out of the way: what is saved, and the next night from
     const moved: readonly [string, boolean, (of: LessonSubject, org: string) => Promise<unknown>][] = [
       ['a report of 00:10 on the next gym day', false, (of, org) => report({ org, athlete: of.athleteId, key: of.behaviourKey, day: 51, over: { observed_at: at(51, '00:10:00'), session_key: `day:${dayOf(49)}` } })],
       ['a teammate\'s report', false, (of, org) => report({ org, athlete: TEAMMATE, key: of.behaviourKey, day: 40 })],
-      ['a report taken back', false, (of, org) => db.query("update pilot.behaviour_observations set deidentified_at = now(), athlete_id = $3 where organization_id = $1 and athlete_id = $2 and observed_at > $4", [org, of.athleteId, `anon_${randomUUID()}`, at(49)])],
+      ['a report taken back', true, (of, org) => db.query("update pilot.behaviour_observations set deidentified_at = now(), athlete_id = $3 where organization_id = $1 and athlete_id = $2 and observed_at > $4", [org, of.athleteId, `anon_${randomUUID()}`, at(49)])],
       ['a revised review', true, (of, org) => db.query("update pilot.intervention_outcome_reviews set hypothesis_result = 'unresolved' where organization_id = $1 and execution_id = $2", [org, lessonOf(of)])],
       ['a corrected start', true, (of) => corrected(of, { actual_start: at(34), actual_end: at(34, '18:30:00') })],
       ['another lesson', false, (of) => execution(of, `other-${of.athleteId}`, { actual_start: at(40), actual_end: at(40, '18:30:00') })],
@@ -895,7 +900,6 @@ describe('with both holds out of the way: what is saved, and the next night from
         "update pilot.knowledge_ladder_snapshots set evidence_cutoff = $3 where organization_id = $1 and athlete_id = $2 and policy_kind = 'pattern_formation'", [org, of.athleteId, endOf(27)])],
       ['a new lesson bar', true, (_of, org) => ratify(org, 'lesson')],
       ['a new pattern bar', true, (_of, org) => ratify(org, 'pattern')],
-      ['the direction of the behaviour', false, (of, org) => db.query("update pilot.behaviour_keys set improvement_direction = 'increase' where organization_id = $1 and behaviour_key = $2", [org, of.behaviourKey])],
     ];
     describe.each(['beforeTransaction', 'beforeInsert', 'beforeLastRead'] as const)('the record moves (%s)', (hook) => {
       test.each(moved)('%s: what was judged before it is not saved over it', async (_name, held, change) => {
@@ -915,7 +919,7 @@ describe('with both holds out of the way: what is saved, and the next night from
       });
     });
 
-    test.each([['beforeTransaction', [1, 2]], ['beforeInsert', [1, 2]], ['beforeLastRead', [1]]] as const)('a lesson that is not judged tonight is corrected meanwhile (%s): one current row, of the new execution', async (hook, expected) => {
+    test.each([['beforeTransaction', [1, 2]], ['beforeInsert', [1, 2]], ['beforeLastRead', [1]]] as const)('a lesson that is not judged tonight is corrected meanwhile (%s): one current row, of the execution that was current', async (hook, expected) => {
       const { of, org } = await worked();
       await saveAt(of, 50);
       await db.query("update pilot.behaviour_keys set improvement_direction = 'increase' where organization_id = $1 and behaviour_key = $2", [org, of.behaviourKey]);
@@ -1052,6 +1056,46 @@ describe('with both holds out of the way: what is saved, and the next night from
       expect((await rowsOf(of)).map(({ label, current, evaluation }) => [label, current, evaluation.standing])).toEqual([['likely_worked', false, 'standing'], [null, true, 'standing']]);
     });
 
+    test('a label that stands higher than when it was saved is left under a bar since replaced', async () => {
+      const { of, org } = await worked();
+      await saveAt(of, 50);
+      await ratify(org, 'calibration');
+      // As if the record now gave the next label too.
+      const judging = jest.mocked(judgement.judgeLessons);
+      const judge = judging.getMockImplementation()!;
+      const steps: string[][] = [];
+      judging.mockImplementation((...asked) => JSON.parse(JSON.stringify(judge(...asked)), (key, value) => {
+        if (key !== 'standings') return value;
+        const raised = value.map((each: { state: string }, index: number) => (index === 1 ? { ...each, state: 'reached' } : each));
+        steps.push(raised.map((each: { state: string }) => each.state));
+        return raised;
+      }));
+      try {
+        expect(await saveAt(of, 51)).toEqual(saved({ outcome: 'unchanged', rows: 0, standingUnderReplacedBars: 1 }));
+      } finally {
+        judging.mockImplementation(judge);
+      }
+      expect(steps).toContainEqual(['reached', 'reached', 'not_enough_yet']);
+    });
+
+    test('a label that stands under a bar since replaced, but with more in its take-backs, is not left: they are kept, and it ends', async () => {
+      const { of, org } = await worked();
+      await saveAt(of, 50);
+      await relapse(of);
+      await saveAt(of, 60);
+      // The coaches had it wrong: no fault was shown on those days. So the label stands again, with the take-back still stored.
+      await db.query("update pilot.behaviour_observations set polarity = 'counterexample' where organization_id = $1 and athlete_id = $2 and observed_at > $3", [org, of.athleteId, at(51)]);
+      await saveAt(of, 60);
+      expect(await saveAt(of, 60)).toEqual(saved({ outcome: 'unchanged', rows: 0 }));
+      await ratify(org, 'calibration');
+      expect(await saveAt(of, 61)).toEqual(saved({ outcome: 'unchanged', rows: 0, standingUnderReplacedBars: 1 }));
+      await report({ org, athlete: of.athleteId, key: of.behaviourKey, day: 52, shown: false });
+      expect(await saveAt(of, 61)).toEqual(saved({}));
+      const [before, now] = (await rowsOf(of)).slice(-2);
+      expect([before, now]).toMatchObject([{ label: 'improved_after', evaluation: { standing: 'standing' } }, { label: null, current: true, evaluation: { standing: 'standing' } }]);
+      expect(now.evaluation.takeBacks[0].restedOn.length).toBeGreaterThan(before.evaluation.takeBacks[0].restedOn.length);
+    });
+
     describe('a judging that runs out of time', () => {
       /** Each time it is asked, `step` milliseconds later. */
       const clock = (step: number) => { let time = 0; return () => { time += step; return time; }; };
@@ -1175,9 +1219,12 @@ describe('with both holds out of the way: what is saved, and the next night from
       ...[{ look: evaluationOf(taken).look }, { alsoWithheld: [withheld] }].map((more) => ({ ...waiting, evaluation: { ...evaluationOf(waiting), ...more } })),
     ];
     expect([outcomeId, patternSnapshotId, verdicts, evaluationOf(taken).look]).not.toContain(null);
+    // One with no answer that waits for nothing may hold its other answers.
+    const manyLooks: LadderSnapshotRow = { ...waiting, evaluation: { ...evaluationOf(waiting), reasons: ['TOO_MANY_POSSIBLE_LOOKS'], alsoWithheld: [withheld] } };
     for (const row of [...refusals, ...unearned, ...telling]) await expect(save([row])).rejects.toThrow('KNOWLEDGE_LADDER_LESSON_ROW_NOT_ITS_ANSWER');
     await save([taken]);
     await save([stands]);
     await save([waiting]);
+    await save([manyLooks]);
   });
 });

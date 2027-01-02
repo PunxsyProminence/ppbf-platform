@@ -334,7 +334,7 @@ export interface LessonSave {
   readonly outcome: LessonSaveOutcome;
   /** How many rows were written, would be, or are held. */
   readonly rows: number;
-  /** Labels that stand under a bar since replaced. They are left as they are: no label is written again under it. */
+  /** Lessons that stand under a bar since replaced, whether or not their label has ended. Their rows are left: no label is written again under it. */
   readonly standingUnderReplacedBars: number;
   /** Lessons whose judging ran out of time. */
   readonly outOfTime: number;
@@ -442,7 +442,8 @@ async function attemptSave(subject: LessonSubject, attempt: number, started: num
       throw error;
     }
   }).catch(async (error: { code?: unknown }) => {
-    // The table refuses a row that names what has changed since the check. When nothing has, it is the row that is wrong, and that is no `busy`.
+    // The table refuses a row that names what has changed since the check. When nothing the judging reads has, the row is wrong or its athlete
+    // is gone, and that is no `busy`.
     if (error.code === '23514' && hasMoved(record, await readAlone(subject))) throw new LadderRetry('evidence_moved');
     throw error;
   });
