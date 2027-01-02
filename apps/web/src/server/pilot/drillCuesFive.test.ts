@@ -53,9 +53,9 @@ const STANDARD = 'Guard returns after every punch.';
 const CUES: Record<string, string[]> = {
   drl_3c2aad1eb8baa9: ['Say the purpose first', 'Throw what you said', 'Fist and wrist in line', 'Yes or no: did you do it?'],
   drl_111f0a8ae15fc3: ['Hands up, loose, wait', 'Go on the call, not before', 'Load, strike, bring it back', 'Reset the guard'],
-  drl_0ffe13585e6bdc: ['Lead foot outside', 'Hands back before feet', 'Jab to stop the walk-in', 'Angle off, not straight back'],
+  drl_0ffe13585e6bdc: ['Opposite stance: lead foot outside theirs', 'Hands back before feet', 'Jab to stop the walk-in', 'Angle off, not straight back'],
   [HOLD]: [STANDARD, 'Land the last one like the first.'],
-  drl_c11293701ebdec: ['Same steps, hand on or off', 'Weight over the base foot', 'Fingertips, not a grip', 'Keep the rhythm'],
+  drl_c11293701ebdec: ['Same steps, hand on the support', 'Weight over the base foot', 'Use the support you need', 'Keep the rhythm'],
 };
 const NAMES: Record<string, string> = {
   drl_3c2aad1eb8baa9: 'Bag Work With Stated Purpose',
