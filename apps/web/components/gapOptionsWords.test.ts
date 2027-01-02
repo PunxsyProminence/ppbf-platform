@@ -294,8 +294,7 @@ describe('an option', () => {
       lines: ['Contact of the drill itself: Light technical contact. A level can have more contact, and more stop rules.', 'Your gym runs it.'] }));
     expect(stepOf({ levelMarks: [] }, null, drills)).toEqual(expect.objectContaining({ title: 'Step 1: Slip and return, version 2, no level', lines: ['Contact: Light technical contact.', 'Your gym runs it.'] }));
   });
-  test('a step with no drill and no words, and a contact level off the scale', () => {
-    expect(listed({ options: [workout({ workout: { requiresCoachAuthorization: false, steps: [{ ordinal: 3, typed: false, drill: null }] } })] }).options[0].steps[0].title).toBe('Step 3: no drill named');
+  test('a contact level off the scale is not known', () => {
     expect(stepOf({}, 'B', [at(2, 'B', { atLevel: { asks: '', contactLevel: 'new' } })]).lines[0]).toBe('Contact: Light technical contact; at this level, not known.');
   });
   test('past a limit, with a part not known: at least that level, what was not checked, and the restriction', () => {

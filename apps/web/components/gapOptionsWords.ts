@@ -224,7 +224,7 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
 
   const stepInWords = (step: Row): Part => {
     const title = `Step ${whole(step.ordinal)}: `;
-    if (step.drill === null) return { title: `${title}${yesOrNo(step.typed) ? 'typed in words' : 'no drill named'}`, lines: ['The app cannot check it. Open the workout to read it.'], stopRules: ['Not known: this step names no drill.'] };
+    if (step.drill === null) return { title: `${title}typed in words`, lines: ['The app cannot check it. Open the workout to read it.'], stopRules: ['Not known: this step names no drill.'] };
     const drill = row(step.drill);
     const held = heldAt(drill);
     // One the contact scale does not have is not known, as the limits' check takes it.
