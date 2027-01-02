@@ -116,9 +116,6 @@ const nextConfig: NextConfig = {
 	// process (or reuse its build artifacts). Production keeps Next's default.
 	...(process.env.PPBF_OFFLINE_RUNTIME === "true" ? { distDir: ".next-offline" } : {}),
 	poweredByHeader: false,
-	// Next's own upgrade reminders for AI agents, off: a version goes up here only
-	// on the owner's yes. On, `next dev` also writes them into AGENTS.md.
-	experimental: { agentUpgrade: false },
 	// pdf-parse starts pdfjs-dist's worker with a dynamic import of a sibling
 	// file (pdf.worker.mjs). Bundled by Turbopack, that file does not exist next
 	// to the chunk and every parse fails at runtime ("Cannot find module
