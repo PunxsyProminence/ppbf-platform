@@ -410,6 +410,15 @@ describe("an issued workout keeps its shape on the guardian's page", () => {
   const stepOf = (panel: HTMLElement, title: string) =>
     within(panel).getByRole('heading', { name: title }).closest('[data-testid="issued-workout-step"]') as HTMLElement;
 
+  // ALGO-IMPROVE slice 14a (#3005, 8299224777): the level as a plain word beside the drill, and nothing else about it.
+  test('a drill issued at a level says the level; one that was not says none; a step keeps its own', async () => {
+    open([drill('as-loose', 'Shadowbox', { demand_level: 'C' }), drill('as-late', 'Heavy Bag'), drill('as-w1', 'Skip Rope', { demand_level: 'C' })], [WORKOUT]);
+    const section = await drillSection();
+    const scales = (title: string) => within(section).getByRole('heading', { name: title }).closest('[data-testid="issued-workout-step"], li, article, .mat-leather, .mat-card, [data-rung]')
+      ?.textContent?.match(/Scale: [A-Za-z]+ \([ABC]\)/g) ?? [];
+    expect([scales('Shadowbox'), scales('Heavy Bag'), scales('Skip Rope')]).toEqual([['Scale: Harder (C)'], [], ['Scale: Easier (A)']]);
+  });
+
   test('the workout is one panel where the first of its drills stood: steps in the coach order, a block name wherever the block changes, other drills outside it', async () => {
     open(WORK, [WORKOUT]);
     const section = await drillSection();

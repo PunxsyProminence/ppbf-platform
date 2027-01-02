@@ -201,6 +201,19 @@ describe('what the coach set, as it stands', () => {
     expect(card).toHaveTextContent('Assigned');
   });
 
+  // ALGO-IMPROVE slice 14a (#3005, 8299224777): the level as a plain word beside the drill, and nothing else about it.
+  test('a drill issued at a level says the level; one that was not says none', async () => {
+    installFetch(async () => jsonResponse({
+      items: [assignment('a_level', 'Levelled drill', 'assigned', { demand_level: 'C' }), assignment('a_plain', 'Plain drill', 'assigned', { demand_level: null })],
+      workouts: [],
+    }));
+    await renderAssignments();
+    const cardOf = (name: string) => screen.getByText(name).closest('[data-testid="assignment"]') as HTMLElement;
+    await screen.findByText('Levelled drill');
+    expect(cardOf('Levelled drill')).toHaveTextContent('Scale: Harder (C)');
+    expect(cardOf('Plain drill')).not.toHaveTextContent('Scale');
+  });
+
   test('an issued workout is one panel, its steps in the coach’s order under their blocks', async () => {
     installFetch();
     await renderAssignments();

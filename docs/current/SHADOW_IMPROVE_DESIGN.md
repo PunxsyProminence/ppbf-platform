@@ -451,7 +451,7 @@ Nothing slow happens while the locks are held: no person is waited for and no la
 
 INFERRED from how PostgreSQL's row locks and foreign keys work; the tests in slices 13 and 14 prove it, each with two connections: a cap, a limit, a restriction and a drill version changed between the check and the write; accept against accept; accept against close; issue against issue, for one athlete and for two athletes with the same drill; and issue against today's workout issue and against the deletion purge, where the test also shows that a purge the database cancelled completes when it is run again.
 
-**Who may read and write the new records.** This covers `improvement_drafts` and its later rows, the option and session fields on an execution, and the confirmations.
+**Who may read and write the new records.** This covers `improvement_drafts` and its later rows, the option and session fields on an execution, and the confirmations on an acceptance. The confirmations given at issue are on the link from the acceptance to the work (`improvement_issues`, slice 14): the same rules, but for deletion.
 
 | | Rule |
 |---|---|
@@ -460,7 +460,7 @@ INFERRED from how PostgreSQL's row locks and foreign keys work; the tests in sli
 | Gym | The organization comes from the signed-in person, never from the request, and is part of every key and join |
 | Fields | Only those in the next table. A slice that needs another field adds it there first. A read never returns a whole row, and an unknown field in a request is refused |
 | Refusals | A record that does not exist and one the person may not see give the same answer (`hiddenNotFound`, as `apps/web/app/api/pilot/shadow/recommendations/decide/route.ts:88-97` does) |
-| Deletion | De-identified at the final purge, as set out under **Deletion** below |
+| Deletion | De-identified at the final purge, but for the link, which is deleted with the athlete, as set out under **Deletion** below |
 | Tests every route below must have | Refused: no sign-in, an athlete, a parent, the platform owner, a coach of another gym, a deleted athlete, and a record of another gym named by its id |
 
 | Route (slice) | Accepts | Returns | Its own refusal tests, besides those above |
@@ -486,7 +486,7 @@ Starting the work is a separate act, later than accepting, because a plan is not
 
 **The starting point's own rules (slice 21).** The table of contributors is read by the server only: no route returns it, and no log names it. The other rules above apply, with one more test in each slice: a request can never lead to a total on fewer than 11 athletes.
 
-**Deletion.** Coaching records are to be kept de-identified at the final purge (OD-2026-10-06-023, ruling 5, `OD:12575`). The working example is `pilot.behaviour_observations`: the athlete becomes a token and names are scrubbed from notes (`docs/DATA_RETENTION.md:363-371`). `improvement_drafts` follows it, with links to deleted rows emptied. Decisions and recommendations are not an example to copy: the purge job names neither, so they are deleted with the athlete today. The slice that adds the table also adds it to the purge and to the privacy list (`pilot/privacyTiers.ts`).
+**Deletion.** Coaching records are to be kept de-identified at the final purge (OD-2026-10-06-023, ruling 5, `OD:12575`). The working example is `pilot.behaviour_observations`: the athlete becomes a token and names are scrubbed from notes (`docs/DATA_RETENTION.md:363-371`). `improvement_drafts` follows it, with links to deleted rows emptied. The link from an acceptance to the work issued for it (`improvement_issues`, with the confirmations given at issue) is deleted with the athlete instead: the record kept is the acceptance, and the link holds only what the purge empties on a draft, ids of rows that go with the athlete and their limit rows (App Overwatch, #3005 comment 8299302130). Decisions and recommendations are not an example to copy: the purge job names neither, so they are deleted with the athlete today. The slice that adds the table also adds it to the purge and to the privacy list (`pilot/privacyTiers.ts`).
 
 ## 8. Simulation first
 

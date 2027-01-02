@@ -420,6 +420,9 @@ the athlete under those limit and observation ids, and an intervention record's 
 the athlete. An entry is the athlete's by their id, their status's, their recommendation row's or their
 decision's. The trigger
 `pilot_improvement_drafts_follow_athlete` deletes any list still naming the athlete when the athlete row goes.
+The link from an accepted option to the work issued for it (`pilot.improvement_issues`, ALGO-IMPROVE slice 14) is
+deleted with the athlete, not de-identified: the record that stays is the acceptance, and the link holds only ids of
+rows that go with the athlete, their limit rows and what the coach confirmed at issue.
 
 **Marked deleted -- no screen shows them after the deletion:**
 - Videos: the video lists (coach and admin), any read of one video (publishing, clipping,

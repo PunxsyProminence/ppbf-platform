@@ -1304,6 +1304,38 @@ describe('W-D4B: opening the drill an assignment was issued against', () => {
     expect(routed.filter((r) => r.startsWith('unrouted'))).toEqual([]);
   });
 
+  // ALGO-IMPROVE slice 14a (#3005, 8299302130, point 4).
+  test('a drill issued at a level says the level on its card, and opens that level with its own contact', async () => {
+    const drill = {
+      ...ATHLETE_INSTRUCTION.drill, contact_level: 'none',
+      scale_levels: [
+        { scale_level: 'B', is_starting_point: true, demand_description: 'As designed.', constraint_applied: '', contact_level: 'none', coach_watch_point: '' },
+        { scale_level: 'C', is_starting_point: false, demand_description: 'Live.', constraint_applied: '', contact_level: 'controlled_sparring', coach_watch_point: '' },
+      ],
+    };
+    const opener = await renderAssignedWork(mockAssignedWork({
+      assignments: [{ ...DRILL_ASSIGNMENT, demand_level: 'C' }], instruction: async () => json({ ...ATHLETE_INSTRUCTION, drill }),
+    }));
+    expect(within(opener.closest(CARD) as HTMLElement).getByText('Scale: Harder (C)')).toBeTruthy();
+
+    const openedView = openDrill(opener);
+    const article = await within(openedView).findByRole('article', { name: DRILL_NAME });
+    const context = within(openedView).getByRole('region', { name: ASSIGNMENT_NAME });
+    expect(within(context).getByText('Scale: Harder (C)')).toBeTruthy();
+    expect(within(context).getByText('Contact: Controlled sparring')).toBeTruthy();
+    expect(within(openedView).queryByText('Contact: No contact')).toBeNull();
+    const level = (name: RegExp) => within(article).getByText(name, { selector: 'summary' }).closest('details') as HTMLDetailsElement;
+    expect([level(/^Harder \(C\).*Controlled sparring/).open, level(/^Standard \(B\)/).open]).toEqual([true, false]);
+  });
+
+  test('a drill issued at no level says none, on its card and opened', async () => {
+    const opener = await renderAssignedWork(mockAssignedWork());
+    expect(document.body.textContent).not.toContain('Scale:');
+    const openedView = openDrill(opener);
+    await within(openedView).findByRole('article', { name: DRILL_NAME });
+    expect(within(openedView).getByRole('region', { name: ASSIGNMENT_NAME }).textContent).not.toMatch(/Scale:|Contact:/);
+  });
+
   test('the opened drill sits under the assignment it was opened from', async () => {
     const opener = await renderAssignedWork(mockAssignedWork());
     const list = assignedWorkList();

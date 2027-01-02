@@ -3774,6 +3774,46 @@ describe('a Floor card starts closed and opens in place, level by level (RH-1)',
     expect(instructionReads()).toBe(0);
   });
 
+  // ALGO-IMPROVE slice 14a (#3005, 8299302130, point 4): the level a single drill was issued at may carry more contact
+  // than the drill itself, and the lower one must not read as what this work is done at.
+  const AT_C = { scale_levels: [{ level: 'C', is_starting_point: false, contact_level: 'controlled_sparring' }] };
+  test('a drill issued at a level with more contact says that level\'s contact, and names the lower one as the drill\'s', async () => {
+    const lowGroupRule = { text: 'Headgear on.', contact_levels: ['controlled_sparring'] };
+    await openFloorWith(
+      [assignment({ drill_display_name: 'Jab Ladder', demand_level: 'C' })],
+      { cards: { 'as-1': lines({ contact_level: 'none', ...AT_C }) }, top: top({ before_contact: [lowGroupRule] }) },
+    );
+    const card = cardOf('Jab Ladder');
+    expect(card.textContent).toContain("Contact: Controlled sparringDrill's contact level: No contact");
+    expect(within(card).queryByText('Contact: No contact')).toBeNull();
+    fireEvent.click(doIt('Jab Ladder'));
+    expect(within(cardOf('Jab Ladder')).getByText('Scale: Harder (C)')).toBeTruthy();
+  });
+
+  test.each([
+    ['is the drill\'s own', { contact_level: 'controlled_sparring', ...AT_C }, 'Contact: Controlled sparring', "Drill's contact level"],
+    ['is not known', { contact_level: 'none', scale_levels: [] }, "Drill's contact level: No contact", 'Contact: No contact'],
+    ['is blank in the library', { contact_level: 'none', scale_levels: [{ ...AT_C.scale_levels[0], contact_level: '' }] },
+      "Drill's contact level: No contact", 'Contact: No contact'],
+  ])('a level whose contact %s: one line, and never one that is not so', async (_name, card, shown, absent) => {
+    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder', demand_level: 'C' })], { cards: { 'as-1': lines(card) }, top: top() });
+    expect(cardOf('Jab Ladder').textContent).toContain(`Jab Ladder${shown}`);
+    expect(cardOf('Jab Ladder').textContent).not.toContain(absent);
+  });
+
+  test('a workout\'s step keeps its own level, whatever its assignment says', async () => {
+    storedWorkouts = [{
+      issue_id: 'issue-1', athlete_id: 'ath_1', template_name: 'Technical Tuesday', template_version: 1, issued_at: '2026-10-11T15:00:00.000Z',
+      issued_by_name: 'Coach', steps: [{ ordinal: 1, block: 'main_work', scale_level: null, contact_level: 'none', coach_note: null, assignment_id: 'as-1' }],
+    }];
+    await openFloorWith(
+      [assignment({ drill_display_name: 'Jab Ladder', demand_level: 'C' })],
+      { cards: { 'as-1': lines({ contact_level: 'none', ...AT_C }) }, top: top() }, 'Step 1, Jab Ladder',
+    );
+    expect(cardOf('Step 1, Jab Ladder').textContent).toContain('Contact: No contact');
+    expect(cardOf('Step 1, Jab Ladder').textContent).not.toContain('Controlled sparring');
+  });
+
   test('"Do it" draws the dose, the row line and Log completion at once, the library text once read, and reads once', async () => {
     let answer: (response: Response) => void = () => {};
     instructionAnswer = () => new Promise<Response>((resolve) => { answer = resolve; });

@@ -602,5 +602,11 @@ describe('every migration is dispatchable and in the rebuild path', () => {
       expect(at(prerequisite)).toBeGreaterThan(-1);
       expect(at('improvement-drafts')).toBeGreaterThan(at(prerequisite));
     }
+    // improvement-issue adds a column to the assignments and a table that keys onto them, the issued workouts and
+    // the lists' acceptances; its SQL refuses to run without any of the three.
+    for (const prerequisite of ['progression', 'coach-cards', 'workout-issues', 'improvement-drafts']) {
+      expect(at(prerequisite)).toBeGreaterThan(-1);
+      expect(at('improvement-issue')).toBeGreaterThan(at(prerequisite));
+    }
   });
 });
