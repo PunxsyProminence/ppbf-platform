@@ -131,13 +131,12 @@ describe('a choice made on one card', () => {
     await page();
     await choose('one');
     expect([sent().at(-1), screen.queryByText('Loading what was chosen...')]).toEqual([`GET ${CHOICES}ath-1`, null]);
-    await at(CHOICES).reply(200, open([choice({ acceptanceId: 'acc-2', name: 'Zig' })]));
+    await at(CHOICES).reply(200, open([choice({ acceptanceId: 'acc-2', name: 'Zig' })], [choice()]));
     expect(screen.getByRole('button', { name: 'Give this out: Zig, Standard (B)' })).toBeVisible();
     expect(screen.getByText('Chosen on November 5, 2026: Zig, Standard (B). Nothing has been given out yet. It is under “Chosen, not given out yet”, above the gaps.')).toHaveFocus();
     // Once: the list is not read for the same choice again when a form on it comes and goes.
-    await tap('Give this out: Zig, Standard (B)');
-    await at('shadow/options?draftId').reply(200, list());
-    await tap('Give this out: Zig, Standard (B)');
+    await tap(WRITE);
+    await tap(WRITE);
     expect(asked.filter((each) => each.path.startsWith(CHOICES))).toHaveLength(1);
   });
 
