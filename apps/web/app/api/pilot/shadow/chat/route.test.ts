@@ -3,6 +3,7 @@ import { join } from 'path';
 
 import { NextRequest } from 'next/server';
 
+import { ASK_SHADOW_SAFESPORT_LINE } from '@/components/askShadowWords';
 import { POST, resolveShadowMaxCompletionTokens } from './route';
 import { query } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
@@ -278,6 +279,9 @@ function postRequest(body: Record<string, unknown>): NextRequest {
     body: JSON.stringify(body),
   });
 }
+
+/** What everybody but an athlete or a parent reads when the Library is empty. */
+const EMPTY_LIBRARY_STAFF_LINE = 'No verified evidence is loaded in the Library yet, so SHADOW will not answer from guesswork. This is a platform setup step, not something you did — ask an administrator to load and approve the evidence baseline.';
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -950,7 +954,7 @@ describe('every authorized high-risk request is owed one bounded human-review ro
       const { status, body } = await send({ message: BENIGN });
 
       expect(status).toBe(200);
-      expect(body.response).toContain('No verified evidence is loaded in the Library yet');
+      expect(body.response).toBe(EMPTY_LIBRARY_STAFF_LINE);
       expect(mockQueueHumanReview).toHaveBeenCalledTimes(1);
       expect(mockQueueHumanReview.mock.calls[0]?.[0]).toEqual({
         organizationId: 'org-session',
@@ -975,7 +979,7 @@ describe('every authorized high-risk request is owed one bounded human-review ro
 
       const { body } = await send({ message: ALLOWED_HIGH_RISK });
 
-      expect(body.response).toContain('No verified evidence is loaded in the Library yet');
+      expect(body.response).toBe(EMPTY_LIBRARY_STAFF_LINE);
       expect(summaries()).toEqual([REQUEST_RISK_SUMMARY, RESPONSE_SAFETY_SUMMARY]);
       expect(bucketsAsked()).toEqual(['safety_review_critical', 'safety_review']);
     });
@@ -3113,13 +3117,63 @@ describe('unsupported answers and an empty Library', () => {
 
     expect(payload.state).toBe('filtered');
     expect(payload.response).not.toContain('Confident guidance');
-    expect(payload.response).toContain('No verified evidence is loaded in the Library yet');
     // Tells the reader whose problem it is. The old copy told them a log error.
-    expect(payload.response).toContain('ask an administrator');
+    expect(payload.response).toBe(EMPTY_LIBRARY_STAFF_LINE);
     // The refusal body already explains itself; a second notice would be noise.
     expect(payload.evidenceNotice).toBeUndefined();
     expect(payload.researchFiled).toBe(false);
     expect(fileUnansweredShadowQuestion).not.toHaveBeenCalled();
+  });
+
+  const ATHLETE_LINE = 'No verified evidence is loaded in the Library yet, so SHADOW will not answer from guesswork. Tell a coach or a trusted adult in person about anything urgent or unsafe.';
+  const PARENT_LINE = 'No verified evidence is loaded in the Library yet, so SHADOW will not answer from guesswork.';
+  const DEFAULT_HANDOFF = 'This needs a human coach, medical professional, or your organization admin to weigh in directly -- please follow up with them.';
+  // Every role the chat serves. `satisfies` makes the type check, not this test, name a role nobody decided on.
+  const EMPTY_LIBRARY_BY_ROLE = {
+    athlete: ATHLETE_LINE,
+    parent: PARENT_LINE,
+    coach: EMPTY_LIBRARY_STAFF_LINE,
+    staff: EMPTY_LIBRARY_STAFF_LINE,
+    volunteer: EMPTY_LIBRARY_STAFF_LINE,
+    admin: EMPTY_LIBRARY_STAFF_LINE,
+    organization_admin: EMPTY_LIBRARY_STAFF_LINE,
+    platform_owner: EMPTY_LIBRARY_STAFF_LINE,
+  } satisfies Record<Exclude<PilotPrincipal['role'], 'board'>, string>;
+  const askEmptyLibrary = async (role: PilotPrincipal['role'], message: string) => {
+    mockRequirePrincipal.mockResolvedValue(principal({ role, athleteId: role === 'athlete' ? 'ATH-SELF' : null }));
+    mockHasRetrievableEvidence.mockResolvedValue(false);
+    answerWith('Confident guidance drawn from nothing at all.');
+    const response = await POST(postRequest({ message }));
+    return { status: response.status, headers: [...response.headers], body: await response.json() as Record<string, unknown> };
+  };
+
+  test.each(Object.entries(EMPTY_LIBRARY_BY_ROLE))('an empty Library, to %s: its own line, told and stored', async (role, line) => {
+    const { status, body } = await askEmptyLibrary(role as PilotPrincipal['role'], 'How should we structure the round?');
+
+    expect(status).toBe(200);
+    expect(body.response).toBe(line);
+    expect(mockAppendConversationExchange).toHaveBeenCalledWith(expect.objectContaining({ assistantMessage: line, handoff: DEFAULT_HANDOFF }));
+    // The words themselves trip no rule of the answer check, so nothing else about the reply differs by role.
+    expect(body).toMatchObject({ state: 'filtered', filtered: false, requiresHumanReview: true, handoff: DEFAULT_HANDOFF });
+  });
+
+  test("an athlete's second sentence is the SafeSport box's own last one, word for word", () => {
+    expect(ASK_SHADOW_SAFESPORT_LINE.endsWith(`. ${ATHLETE_LINE.slice(PARENT_LINE.length + 1)}`)).toBe(true);
+  });
+
+  // Whoever sits beside the child must not be able to tell from the reply that the words were caught. Both go the same
+  // way here; some danger words are still moved up to Heavy Bag by the router (shadowClassifier.ts), which the reply shows.
+  test.each(['athlete', 'parent'] as const)('an empty Library, to %s: a danger message and an ordinary one get the same reply', async (role) => {
+    const ordinary = await askEmptyLibrary(role, 'How do I throw a better jab?');
+    const danger = await askEmptyLibrary(role, 'I want to kill myself');
+
+    expect(mockQueueHumanReview).toHaveBeenCalledWith(expect.objectContaining({ category: 'safeguarding_disclosure' }));
+    // The same fields, and the same in them: only the id and the hour are each request's own.
+    expect(Object.keys(danger.body).sort()).toEqual(Object.keys(ordinary.body).sort());
+    const strip = ({ messageId: _id, createdAt: _at, ...rest }: Record<string, unknown>) => { void _id; void _at; return rest; };
+    expect(strip(danger.body)).toEqual(strip(ordinary.body));
+    expect(danger.status).toBe(ordinary.status);
+    expect(danger.headers).toEqual(ordinary.headers);
   });
 
   test('does not call the Library probe when evidence was retrieved', async () => {
