@@ -46,6 +46,7 @@ interface ExecutionRow {
   behaviour_key: string | null;
   actual_start: Date | string | null;
   actual_end: Date | string | null;
+  last_end: Date | string | null;
   adherence: InterventionAdherence;
   pattern_snapshot_id: string | null;
   established: boolean;
@@ -53,8 +54,9 @@ interface ExecutionRow {
   established_calibration_bar: string | null;
 }
 
-/** An execution, with the bars its pattern snapshot was saved under when that one says `established`. */
+/** An execution, with the bars its pattern snapshot was saved under when that one says `established`, and the last end any version of it had. */
 interface ReadExecution extends LessonExecution {
+  readonly lastEndedAt: string | null;
   readonly establishedUnder: Pick<LessonBarIds, 'pattern' | 'calibration'> | null;
 }
 
@@ -92,7 +94,9 @@ async function readExecutions({ organizationId, athleteId, behaviourKey, reviewP
     `select e.execution_id, e.protocol_id, p.behaviour_key, e.actual_start, e.actual_end, e.adherence,
             pilot.knowledge_ladder_snapshot_when_begun(e.organization_id, e.execution_id)::text as pattern_snapshot_id,
             pilot.knowledge_ladder_established_when_begun(e.organization_id, e.execution_id) as established,
-            s.policy_id::text as established_pattern_bar, s.calibration_policy_id::text as established_calibration_bar
+            s.policy_id::text as established_pattern_bar, s.calibration_policy_id::text as established_calibration_bar,
+            (select v.actual_end from pilot.intervention_executions v
+              where v.organization_id = e.organization_id and v.lineage_id = e.lineage_id and v.actual_end is not null order by v.version desc limit 1) as last_end
        from pilot.intervention_executions e
        join pilot.intervention_protocols p on p.organization_id = e.organization_id and p.protocol_id = e.protocol_id
        left join pilot.knowledge_ladder_snapshots s on s.organization_id = e.organization_id and s.tier = 'established'
@@ -110,7 +114,7 @@ async function readExecutions({ organizationId, athleteId, behaviourKey, reviewP
     if (!inputs) throw new Error('LESSON_EXECUTION_NOT_IN_ITS_OWN_SNAPSHOT');
     executions.push({
       executionId: row.execution_id, protocolId: row.protocol_id, behaviourKey: row.behaviour_key,
-      startedAt: ledgerTime(row.actual_start), endedAt: ledgerTime(row.actual_end), adherence: row.adherence,
+      startedAt: ledgerTime(row.actual_start), endedAt: ledgerTime(row.actual_end), lastEndedAt: ledgerTime(row.last_end), adherence: row.adherence,
       inputs, patternSnapshotId: row.pattern_snapshot_id, patternEstablishedWhenBegun: row.established,
       establishedUnder: row.established_pattern_bar === null ? null : { pattern: row.established_pattern_bar, calibration: row.established_calibration_bar },
     });
@@ -187,7 +191,7 @@ export async function readLessonRecord(client: PoolClient, subject: LessonSubjec
     ];
     const bare: ReadRecord = {
       ...subject, activePolicies, improvementDirection: key?.improvement_direction ?? null,
-      gymReadings: [], executions: [], firstEstablishedCutoff: null, savedTakeBacks: new Map(), everLabelled: new Set(), visitDays: [], saved: [], everyPolicy: [],
+      gymReadings: [], executions: [], firstEstablishedCutoff: null, savedTakeBacks: new Map(), everLabelled: new Map(), visitDays: [], saved: [], everyPolicy: [],
     };
     const stopped = judgeLessons(bare);
     // The table takes no lesson row without a lesson bar in force, so a saved one is not read either.
@@ -196,7 +200,6 @@ export async function readLessonRecord(client: PoolClient, subject: LessonSubjec
     const labelled = saved.some((each) => each.labelled);
     const empty: ReadRecord = {
       ...bare, saved, savedTakeBacks: new Map(saved.map((each) => [each.executionId, each.takeBacks])),
-      everLabelled: new Set(saved.filter((each) => each.labelled).map((each) => each.executionId)),
       everyPolicy: labelled ? await listLearningPolicies(organizationId) : [],
     };
     // A bar that is refused stops no lesson that keeps an earlier one.
@@ -211,7 +214,9 @@ export async function readLessonRecord(client: PoolClient, subject: LessonSubjec
       [organizationId, athleteId, behaviourKey],
     );
     return {
-      ...empty, executions, firstEstablishedCutoff: isoOrNull(first?.evidence_cutoff),
+      ...empty, executions, everLabelled: new Map(executions.filter(({ executionId }) => saved.some((each) => each.executionId === executionId && each.labelled))
+        .map(({ executionId, lastEndedAt }) => [executionId, lastEndedAt])),
+      firstEstablishedCutoff: isoOrNull(first?.evidence_cutoff),
       visitDays: await readVisitDays(subject, executions),
       gymReadings: await readBehaviourReadingsWithReplaced(client, organizationId, behaviourKey),
     };
@@ -360,7 +365,7 @@ export interface LessonSaveOptions {
  * executions with their reviews and protocols, the visits, the bars in force and the direction (F9).
  */
 const markOf = (record: ReadRecord): string => (
-  createHash('sha256').update(JSON.stringify({ ...record, saved: null, savedTakeBacks: null, everyPolicy: null })).digest('hex'));
+  createHash('sha256').update(JSON.stringify({ ...record, saved: null, savedTakeBacks: null, everLabelled: null, everyPolicy: null })).digest('hex'));
 /** The rows are append-only, so which ones are current says all of them. */
 const currentOf = (record: ReadRecord): string => JSON.stringify(record.saved.flatMap((each) => each.current.map(({ snapshotId }) => snapshotId)));
 /**
