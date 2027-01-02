@@ -1083,19 +1083,21 @@ export async function issueWorkoutTemplate(params: WorkoutTemplateIssueParams, o
  * save, and the issue has already read them, from the version it issued. Not
  * in the result, so the result and the route's answer keep their shape.
  * stepLevels is null for anything but an issue written now (a refusal, a
- * repeat, not found), and a step missing from it is not read.
+ * repeat, not found), and a step missing from it is not read. scaleLevels is
+ * the level, A, B or C, each of those steps has its drill at; null for none.
  */
 export async function issueWorkoutTemplateWithLevels(params: WorkoutTemplateIssueParams, onClient?: PoolClient): Promise<{
   result: TemplateIssueResult;
   stepLevels: ReadonlyMap<string, WorkoutTemplateItemContactLevel> | null;
+  scaleLevels: ReadonlyMap<string, WorkoutTemplateItemWithDrillHead['scale_level']> | null;
 }> {
   const read: { items?: readonly WorkoutTemplateItemWithDrillHead[] } = {};
   const result = await issueReadingSteps(params, read, onClient);
+  const written = result.outcome === 'issued' ? read.items : undefined;
   return {
     result,
-    stepLevels: result.outcome === 'issued' && read.items
-      ? new Map(read.items.map((item) => [item.item_id, item.contact_level]))
-      : null,
+    stepLevels: written ? new Map(written.map((item) => [item.item_id, item.contact_level])) : null,
+    scaleLevels: written ? new Map(written.map((item) => [item.item_id, item.scale_level])) : null,
   };
 }
 

@@ -94,7 +94,7 @@ export async function POST(request: NextRequest) {
 
     // The organization is the session's, never the body's.
     // With the stored contact level of each step it wrote, for the notes below.
-    const { result, stepLevels } = await issueWorkoutTemplateWithLevels({
+    const { result, stepLevels, scaleLevels } = await issueWorkoutTemplateWithLevels({
       organizationId: principal.organizationId,
       templateId,
       athleteId,
@@ -144,7 +144,8 @@ export async function POST(request: NextRequest) {
     // Backbone P14 notes (lane BB2-FU, FU-6; plan PR #2379 Q2 A), after the
     // save, on a new issue only (a repeat wrote nothing; above). At sparring level as
     // P22 gates a workout: a step stored at controlled or open sparring
-    // (recordWorkoutIssue), or a step's drill at that level (issueCoachCard).
+    // (recordWorkoutIssue), or a step's drill, or the level the step has it
+    // at (14b-1), at that level (issueCoachCard).
     // A step's stored level is its template item's (issueWorkoutTemplate copies
     // item.contact_level), from the version just issued: the items the issue
     // itself read, not read again (lane TPLSPEED-1 PR b). An issued step whose
@@ -164,7 +165,7 @@ export async function POST(request: NextRequest) {
         }
         for (const step of result.steps) {
           const drillId = step.assignment.drill_id;
-          if (drillId && (await drillIsAtSparringLevel(organizationId, drillId))) return true;
+          if (drillId && (await drillIsAtSparringLevel(organizationId, drillId, undefined, scaleLevels?.get(step.item_id) ?? null))) return true;
         }
         return false;
       },
