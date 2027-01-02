@@ -162,7 +162,7 @@ export function lessonRow({ answer, barsInForce, judgedUnder, ...input }: {
 }): { readonly lesson: LessonColumns; readonly admittedObservationIds: readonly string[]; readonly evaluation: LessonRowEvaluation } | null {
   const kept = said(answer);
   if (kept.standing === 'not_answered' && !input.saved && answer.takeBacks.length === 0) return null;
-  // Before the look or the review a row holds its code and the take-backs, and nothing another judging read (design section 9).
+  // Before the look or the review a row holds its code and the take-backs: what another judging says would tell of the readings (design section 9).
   const waits = kept.reasons.some((reason) => reason === 'NO_LOOK_YET' || reason === 'REVIEW_MISSING');
   const inForce = barsInForce.lesson === judgedUnder.lesson && barsInForce.pattern === judgedUnder.pattern && barsInForce.calibration === judgedUnder.calibration;
   const look = answer.state === 'looked' ? answer.look : null;
@@ -177,7 +177,7 @@ export function lessonRow({ answer, barsInForce, judgedUnder, ...input }: {
     evaluation: {
       ...kept, look: look && { at: look.evaluation.evaluatedAt, baselineFrom: look.baselineFrom }, judgedUnder,
       labelled: label !== null || input.saved?.labelled === true, patternEstablishedWhenBegun: input.patternEstablishedWhenBegun,
-      alsoWithheld: others(kept, answer).filter((each) => !waits || each.standing === 'not_answered'), takeBacks: answer.takeBacks,
+      alsoWithheld: waits ? [] : others(kept, answer), takeBacks: answer.takeBacks,
     },
   };
 }

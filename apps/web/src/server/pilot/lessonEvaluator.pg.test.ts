@@ -730,7 +730,7 @@ describe('with both holds out of the way: what is saved, and the next night from
     expect(await evaluateLessons({ ...of, reviewPoint: endOf(60) })).toMatchObject({ state: 'judged', lessons: [{ state: 'no_look', reasons: ['NO_LOOK_YET'], takeBacks: [] }], rows: [] });
   });
 
-  test('a lesson that never had a label, which the night does not read: what its row said of the pattern is kept under the same pattern and calibration bars', async () => {
+  test.each(['pattern', 'calibration'] as const)('a lesson that never had a label, which the night does not read: what its row said of the pattern is kept under a new lesson bar and not under a new %s bar', async (newer) => {
     const { org, bars } = await ownGym();
     const of = await lessonThatWorked({ org }, bars);
     await db.query("update pilot.intervention_outcome_reviews set hypothesis_result = 'unresolved' where execution_id = $1", [lessonOf(of)]);
@@ -738,9 +738,9 @@ describe('with both holds out of the way: what is saved, and the next night from
     expect(evaluationOf(unlabelled)).toMatchObject({ standing: 'no_label', labelled: false, judgedUnder: bars, patternEstablishedWhenBegun: true });
     await save([unlabelled]);
     const id = await corrected(of, { actual_start: at(61), actual_end: at(61, '18:30:00') });
-    // What the row says is what the database says: a newer lesson bar changes nothing, a newer pattern or calibration bar does.
+    // For this start the row says what the database says.
     let inForce = bars;
-    for (const [bar, kept] of [[null, true], ['lesson', true], ['calibration', false], ['pattern', false]] as const) {
+    for (const [bar, kept] of [[null, true], ['lesson', true], [newer, false]] as const) {
       if (bar) inForce = { ...inForce, [bar]: await ratify(org, bar) };
       const { said } = (await db.query<{ said: boolean }>('select pilot.knowledge_ladder_established_when_begun($1, $2) as said', [org, id])).rows[0];
       expect([bar, evaluationOf(await rowAt(of, 60)), said]).toEqual([
