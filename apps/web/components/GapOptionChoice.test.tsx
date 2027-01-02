@@ -351,6 +351,18 @@ describe('look first', () => {
     expect(screen.getAllByLabelText(SEEN)).toHaveLength(1);
   });
 
+  test('a second refusal that names the same limit again: it is asked once', async () => {
+    const rows = { [STAGE]: 'cap-2', [DAYS]: 'cap-2' };
+    await choosing();
+    await tap(SAVE);
+    for (const pastLimits of [[PAST_STAGE], [PAST_STAGE, PAST_DAYS]]) {
+      await last().reply(409, toConfirm({ limitRows: rowsOf(rows), pastLimits }));
+      await last().reply(200, list({ limits: limitsOf(rows) }));
+      if (pastLimits.length === 1) { await tick(SEEN); await tap(SAVE); }
+    }
+    expect(screen.getAllByLabelText(SEEN)).toHaveLength(2);
+  });
+
   test('a 7-day number set and ended again: going on without one is asked again, not remembered', async () => {
     const WITHOUT = 'Go on without that number';
     const option1 = option('Able', { spars: true, ...limited({ notOrdered: [{ reason: 'no_7_day_number' }] }) });
