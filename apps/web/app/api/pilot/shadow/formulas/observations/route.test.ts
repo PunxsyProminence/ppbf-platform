@@ -572,7 +572,8 @@ describe('non-contact observations are not gated', () => {
       expect(response.status).toBe(200);
       expect(mockFlagNearMiss).not.toHaveBeenCalled();
       expect(mockMedicalStatus).not.toHaveBeenCalled();
-      expect(mockQueryOne).not.toHaveBeenCalled();
+      // No gate read. The cap check after the save is not a gate: it reads the coach's membership.
+      expect(mockQueryOne.mock.calls.filter(([sql]) => !String(sql).includes('pilot.organization_memberships'))).toEqual([]);
       expect(mockSaveObservation).toHaveBeenCalledTimes(1);
       expect(mockSaveObservation).toHaveBeenCalledWith(expect.objectContaining({ kind, value: null }));
     },
@@ -1410,5 +1411,39 @@ describe('OBS-1: the answer says what was stored', () => {
     expect(body).not.toHaveProperty('calculation');
     expect(body.autoCalculatedResultCount).toBe(0);
     expect(errorLog).not.toHaveBeenCalled();
+  });
+});
+
+// The coach-set sparring cap on a staff save (OD-2026-10-04-004: warn, never
+// block). Real rows: sparringPartnerNote.pg.test.ts.
+describe('the coach-set sparring cap', () => {
+  const capReads = () => mockQueryOne.mock.calls.filter(([sql]) => String(sql).includes('athlete_contact_caps'));
+
+  test('a cap that cannot be read: the entry is saved and the answer says it was not checked', async () => {
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockQueryOne.mockImplementation(async (sql: string) => {
+      if (sql.includes('organization_memberships')) return { role: 'coach' };
+      if (sql.includes('athlete_contact_caps')) throw new Error('connection refused');
+      return null;
+    });
+    const response = await postObservation(jsonRequest(contactObservationBody));
+    log.mockRestore();
+    expect(response.status).toBe(200);
+    expect(mockSaveObservation).toHaveBeenCalledTimes(1);
+    expect((await response.json()).cap_check).toEqual({ warnings: [{
+      kind: 'cap_unknown',
+      message: "This athlete's cap could not be read just now, so this entry was not checked against it. Saved. The coach decides.",
+    }] });
+  });
+
+  test('an athlete\'s own save reads no cap and its answer names none; nor do the entry\'s other numbers', async () => {
+    mockQueryOne.mockImplementation(async (sql: string) => (sql.includes('organization_memberships') ? { role: 'coach' } : null));
+    expect(await (await postObservation(jsonRequest({ ...contactObservationBody, kind: 'punch_landed', unit: 'count' }))).json())
+      .not.toHaveProperty('cap_check');
+    mockRequirePrincipal.mockResolvedValue(principal({ role: 'athlete', athleteId: 'athlete-1' }));
+    const own = await postObservation(jsonRequest(contactObservationBody));
+    expect(own.status).toBe(200);
+    expect(await own.json()).not.toHaveProperty('cap_check');
+    expect(capReads()).toEqual([]);
   });
 });
