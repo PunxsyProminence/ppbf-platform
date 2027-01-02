@@ -204,15 +204,16 @@ async function waiting(like: string, n = 1): Promise<void> {
   throw new Error(`nothing waited: ${like}`);
 }
 const ON_THE_DRAFT = '%from pilot.improvement_drafts%for update%';
-/** Runs `change` in a transaction left open, sends the acceptance, and ends the transaction once the acceptance waits for it. */
-async function changedMeanwhile(waitsOn: string, change: (on: Db) => Promise<unknown>, run: () => Promise<AcceptAnswer>, end: 'commit' | 'rollback' = 'commit'): Promise<Answer> {
+/** Runs `change` in a transaction left open, sends the acceptance, and ends the transaction once the acceptance waits for it, after a `look` at what it holds by then. */
+async function changedMeanwhile(waitsOn: string, change: (on: Db) => Promise<unknown>, run: () => Promise<AcceptAnswer>, look?: () => Promise<void>): Promise<Answer> {
   const other = await connect();
   try {
     await other.query('begin');
     await change(other);
     const accepting = answer(run());
     await waiting(waitsOn);
-    await other.query(end);
+    await look?.();
+    await other.query('commit');
     return await accepting;
   } finally {
     await other.end();
@@ -245,6 +246,27 @@ async function tablesNaming(text: string): Promise<string[]> {
     if ((n as number) > 0) found.push(table_name as string);
   }
   return found;
+}
+/**
+ * Every table that names the athlete and can be reached from these values: from row to row, by any id or exact time two rows
+ * share. The gym, the accounts, days and words are common to all rows, so they lead nowhere.
+ */
+async function leadsTo(athlete: string, from: string[]): Promise<string[]> {
+  const tables = await sql(`select table_name from information_schema.tables where table_schema = 'pilot' and table_type = 'BASE TABLE' order by 1`);
+  const rows: Array<{ table: string; row: string }> = [];
+  for (const { table_name } of tables) {
+    for (const { row } of await sql(`select to_jsonb(t)::text as row from pilot."${table_name}" t`)) rows.push({ table: table_name as string, row: row as string });
+  }
+  const links = (row: string) => row.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\d{4}-\d\d-\d\dT[\d:]+\.\d+/g) ?? [];
+  const [seen, next, named] = [new Set(from), [...from], new Set<string>()];
+  for (let value = next.pop(); value !== undefined; value = next.pop()) {
+    for (const { table, row } of rows) {
+      if (!row.includes(value)) continue;
+      if (row.includes(athlete)) named.add(table);
+      for (const link of links(row)) if (!seen.has(link)) { seen.add(link); next.push(link); }
+    }
+  }
+  return [...named];
 }
 
 beforeAll(async () => {
@@ -761,12 +783,40 @@ describe('the limits, read again', () => {
 
 describe('the locks of 7.2, in its order', () => {
   const ON = {
-    library: '%from pilot.drill_library%for share%', workouts: '%from pilot.workout_templates%for share%', gym: '%from pilot.drills where%for share%',
-    athlete: '%from pilot.athletes%for update%', restrictions: '%from pilot.medical_restrictions%for share%',
+    library: '%from pilot.drill_library%for share%', workouts: '%from pilot.workout_templates%for share%', athlete: '%from pilot.athletes%for update%', restrictions: '%from pilot.medical_restrictions%for share%',
   };
   const restrict = (athlete: string) => sql(
     `insert into pilot.medical_restrictions (organization_id, restriction_id, athlete_id, source, loss_of_consciousness, start_date, minimum_end_date, recorded_by_account_id, recorded_by_role)
      values ($1, gen_random_uuid(), $2, 'other', 'none', current_date, current_date + 30, $3, 'coach')`, [GYM, athlete, COACH]);
+
+  // Stopped at each lock in turn: what comes before it is held, what comes after it is free. Another order could deadlock with the writers of today.
+  test('the library, the workout, the gym\'s drills, the athlete, the restrictions: one after the other, and the library in id order', async () => {
+    const athlete = await addAthlete('ath-ac-lk-order');
+    for (const lineage of ['lk-order-1', 'lk-order-2']) await addDrill(lineage);
+    await addGymDrill('g-lk-order', 'lk-order-1');
+    await addWorkout('t-lk-order', [['lk-order-2', 'A'], ['lk-order-1', 'A']]);
+    await restrict(athlete);
+    const LOCKS = {
+      first: `pilot.drill_library where drill_id = 'lk-order-1'`, second: `pilot.drill_library where drill_id = 'lk-order-2'`, workout: `pilot.workout_templates where template_id = 't-lk-order'`,
+      gym: `pilot.drills where drill_id = 'g-lk-order'`, athlete: `pilot.athletes where athlete_id = '${athlete}'`, restriction: `pilot.medical_restrictions where athlete_id = '${athlete}'`,
+    };
+    const ORDER = Object.keys(LOCKS) as Array<keyof typeof LOCKS>;
+    for (const [at, waitsOn] of [['first', ON.library], ['second', ON.library], ['workout', ON.workouts], ['athlete', ON.athlete], ['restriction', ON.restrictions]] as const) {
+      const list = await listFor(athlete);
+      const looker = await connect();
+      const held: string[] = [];
+      try {
+        expect(await changedMeanwhile(waitsOn, (on) => sql(`select 1 from ${LOCKS[at]} for update`, [], on), () => accept(list, { option: workout('t-lk-order') }), async () => {
+          for (const name of ORDER) {
+            if (name !== at && (await answer(sql(`select 1 from ${LOCKS[name]} for update nowait`, [], looker) as never)).refused?.code === '55P03') held.push(name);
+          }
+        })).toEqual(ACCEPTED);
+      } finally {
+        await looker.end();
+      }
+      expect([at, held]).toEqual([at, ORDER.slice(0, ORDER.indexOf(at))]);
+    }
+  });
 
   // A change that was under way when the acceptance came is waited for, and then seen.
   test('a drill edited meanwhile was replaced', async () => {
@@ -793,12 +843,45 @@ describe('the locks of 7.2, in its order', () => {
     expect(await changedMeanwhile(ON.workouts, (on) => addWorkout('t-lk-edit', [['jab', 'A']], 2, on), () => accept(list, { option: workout('t-lk-edit') }))).toEqual(REPLACED);
   });
 
-  test('a gym drill retired meanwhile: accepted, and the answer says the gym retired it', async () => {
+  test('a gym drill that is being changed is not waited for: try again, and then the answer says what the gym did', async () => {
     await addDrill('lk-gym');
     await addGymDrill('g-lk-gym', 'lk-gym');
     const list = await listFor(await addAthlete('ath-ac-lk-gym'));
-    expect(await changedMeanwhile(ON.gym, (on) => sql(`update pilot.drills set active = false where drill_id = 'g-lk-gym'`, [], on), () => accept(list, { option: drillAt('lk-gym') })))
-      .toEqual({ value: expect.objectContaining({ kind: 'accepted', standing: expect.objectContaining({ drills: [expect.objectContaining({ gym: 'retired_by_gym' })] }) }) });
+    const other = await connect();
+    try {
+      await other.query('begin');
+      await other.query(`update pilot.drills set active = false where drill_id = 'g-lk-gym'`);
+      expect(await answer(accept(list, { option: drillAt('lk-gym') }))).toEqual(TRY_AGAIN);
+      await other.query('commit');
+    } finally {
+      await other.end();
+    }
+    expect(await written('ath-ac-lk-gym', list.id)).toEqual(NOTHING);
+    expect(await accept(list, { option: drillAt('lk-gym') })).toEqual(expect.objectContaining({
+      kind: 'accepted', standing: expect.objectContaining({ drills: [expect.objectContaining({ gym: 'retired_by_gym' })] }) }));
+  });
+
+  // Today's workout issue moves the gym's drills to a newer version in the library's order, whatever their own ids are. It holds the first and wants the second.
+  test('a workout issue that holds one gym drill and wants another is not held up by an acceptance', async () => {
+    for (const [lineage, gym] of [['lk-issue-1', 'g-lk-issue-z'], ['lk-issue-2', 'g-lk-issue-a']]) {
+      await addDrill(lineage);
+      await addGymDrill(gym, lineage);
+    }
+    await addWorkout('t-lk-issue', [['lk-issue-1', 'A'], ['lk-issue-2', 'A']]);
+    const list = await listFor(await addAthlete('ath-ac-lk-issue'));
+    const issue = await connect();
+    try {
+      await issue.query('begin');
+      await issue.query(`select 1 from pilot.drills where drill_id = 'g-lk-issue-z' for update`);
+      // It would hold the other one while it waited, until the database ended one of the two.
+      const accepting = answer(accept(list, { option: workout('t-lk-issue') }));
+      expect(await Promise.race([accepting, new Promise((resolve) => { setTimeout(() => resolve('waits'), 1_500).unref(); })])).toEqual(TRY_AGAIN);
+      expect(await answer(issue.query(`select 1 from pilot.drills where drill_id = 'g-lk-issue-a' for update`) as never)).toEqual({ value: expect.anything() });
+      await issue.query('commit');
+    } finally {
+      await issue.end();
+    }
+    expect(await answer(accept(list, { option: workout('t-lk-issue') }))).toEqual(ACCEPTED);
   });
 
   test('a limit set meanwhile comes back by name', async () => {
@@ -870,23 +953,24 @@ describe('the locks of 7.2, in its order', () => {
     await addDrill('lk-held-step');
     await addGymDrill('g-lk-held-step', 'lk-held-step');
     await addWorkout('t-lk-held', [['lk-held-step', 'A']]);
+    await addWorkout('t-lk-held', [['lk-held-step', 'A']], 2);
     await restrict(athlete);
     const [list, other] = [await listFor(athlete), await listFor(athlete)];
-    const held = async (on: Db, text: string) => answer(sql(text, [], on) as never).then((ended) => ended.refused?.code ?? 'did not wait');
-    const CHANGES = {
+    const held = async (change: Promise<unknown>) => answer(change as never).then((ended) => ended.refused?.code ?? 'did not wait');
+    const CHANGES: Record<string, string> = {
       // The version on the list, the one the library has now, and the gym's own row of the drill.
       version: `update pilot.drill_library set superseded_at = now() where drill_id = 'lk-held'`, current: `update pilot.drill_library set superseded_at = now() where drill_id = 'lk-held-v2'`,
       gym: `update pilot.drills set active = false where drill_id = 'g-lk-held'`,
       step: `update pilot.drill_library set superseded_at = now() where drill_id = 'lk-held-step'`, stepGym: `update pilot.drills set active = false where drill_id = 'g-lk-held-step'`,
-      workout: `update pilot.workout_templates set superseded_at = now() where template_id = 't-lk-held'`,
+      workoutBefore: `update pilot.workout_templates set superseded_at = now() where template_id = 't-lk-held'`, workout: `update pilot.workout_templates set superseded_at = now() where template_id = 't-lk-held-v2'`,
       limit: `insert into pilot.athlete_contact_caps (organization_id, cap_id, athlete_id, highest_allowed_stage, note, set_by_account_id, set_by_role)
                 values ('${GYM}', gen_random_uuid(), '${athlete}', 'none', '', '${COACH}', 'coach')`,
       birthday: `update pilot.athletes set dob = '2012-01-01' where athlete_id = '${athlete}'`,
       restriction: `update pilot.medical_restrictions set updated_at = now() where athlete_id = '${athlete}'`,
     };
-    const ABOUT_ALL = ['limit', 'birthday', 'restriction'];
+    const ABOUT_ALL = ['limit', 'day', 'birthday', 'restriction'];
     for (const [of, option, waits] of [
-      [list, drillAt('lk-held', 'B', 2), ['version', 'current', 'gym', ...ABOUT_ALL]], [other, workout('t-lk-held'), ['step', 'stepGym', 'workout', ...ABOUT_ALL]],
+      [list, drillAt('lk-held', 'B', 2), ['version', 'current', 'gym', ...ABOUT_ALL]], [other, workout('t-lk-held', 2), ['step', 'stepGym', 'workoutBefore', 'workout', ...ABOUT_ALL]],
     ] as const) {
       const [gate, editor] = [await connect(), await connect()];
       try {
@@ -896,7 +980,7 @@ describe('the locks of 7.2, in its order', () => {
         await waiting('%insert into pilot.shadow_recommendations%');
         await editor.query(`set lock_timeout = '150ms'`);
         const ended: Row = {};
-        for (const name of waits) ended[name] = await held(editor, CHANGES[name as keyof typeof CHANGES]);
+        for (const name of waits) ended[name] = await held(name === 'day' ? addHardDay(athlete, editor) : sql(CHANGES[name], [], editor));
         expect(ended).toEqual(Object.fromEntries(waits.map((name) => [name, '55P03'])));
         await gate.query('commit');
         expect(await accepting).toEqual(ACCEPTED);
@@ -1017,31 +1101,26 @@ describe('the final purge', () => {
       await sql(`insert into pilot.audit_events (event_type, actor_account_id, actor_role, organization_id, entity_type, entity_id, details)
                  values ('update', $1, 'coach', $2, 'fixture', $3, $4::jsonb)`, [COACH, GYM, id, JSON.stringify({ athlete_id: athlete })]);
     }
-    const [audit] = (await written(athlete, list.id)).audit;
+    expect((await written(athlete, list.id)).audit).toHaveLength(1);
     const [{ time }] = await sql(`select to_jsonb(created_at) #>> '{}' as time from pilot.improvement_drafts where row_id = $1::uuid`, [value.acceptanceId]);
 
     await deletedLongAgo(athlete);
     expect(await purge()).toEqual(COMPLETED);
     // The two rows above are the app's own, kept by its rule on audit rows (docs/DATA_RETENTION.md); nothing else names them.
-    expect((await tablesNaming(athlete)).filter((table) => !['audit_events', 'shadow_events'].includes(table))).toEqual([]);
+    expect(await tablesNaming(athlete)).toEqual(['audit_events']);
     const naming = await sql(`select entity_type from pilot.audit_events a where to_jsonb(a)::text like $1`, [`%${athlete}%`]);
     expect(naming).toEqual([{ entity_type: 'fixture' }, { entity_type: 'fixture' }]);
     // The acceptance stays, under the draft's token.
     const kept = await sql(`select row_kind, athlete_id, deidentified_at is not null as gone, decision_id, limit_rows, request_key from pilot.improvement_drafts where draft_id = $1::uuid`, [list.id]);
     expect(kept).toHaveLength(2);
     for (const row of kept) expect(row).toEqual(expect.objectContaining({ athlete_id: expect.stringMatching(/^anon_/), gone: true, decision_id: null, limit_rows: null, request_key: null }));
-    // Every id in the audit row, and its exact time: each row found by one of them names no athlete.
-    const ids = Object.values(audit as Row).filter((held): held is string => typeof held === 'string' && !['update', COACH, 'coach', GYM, 'improvement_draft'].includes(held));
-    expect(ids).toEqual(expect.arrayContaining([list.id]));
-    for (const held of [...ids, time as string, sent.requestKey]) {
-      for (const table of await tablesNaming(held)) {
-        const found = await sql(`select to_jsonb(t)::text as row from pilot."${table}" t where to_jsonb(t)::text like '%' || $1 || '%'`, [held]);
-        for (const { row } of found) expect([table, held, (row as string).includes(athlete)]).toEqual([table, held, false]);
-      }
-    }
+    // From what the draft, the outcome and the audit row hold, over any number of rows.
+    expect(await leadsTo(athlete, [list.id, value.acceptanceId, time as string, sent.requestKey])).toEqual([]);
+    // The search does find a way where there is one.
+    expect(await leadsTo(athlete, [value.decisionId])).toEqual(['audit_events']);
   });
 
-  test('the acceptance first, and the purge comes while it is being stored: the purge waits, then takes it too', async () => {
+  test('the acceptance first, and the athlete is marked deleted while it is being stored: that waits, and the purge then takes the acceptance too', async () => {
     const athlete = await addAthlete('ath-ac-first');
     const list = await listFor(athlete);
     const [gate, deleter] = [await connect(), await connect()];

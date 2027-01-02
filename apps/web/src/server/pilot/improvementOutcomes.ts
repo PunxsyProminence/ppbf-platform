@@ -13,8 +13,10 @@
  * row, FOR UPDATE: two outcomes for one draft come one after the other, and the second sees the first. A close takes no
  * other. An acceptance goes on in the order of 7.2: every version of the option's drills and of the workout, the gym's
  * own rows of those drills, the athlete, the athlete's medical restrictions; then it reads the option and every limit
- * again. So what it checks is what holds when it is stored. When the database ends a request, for the time limit or a
- * deadlock, nothing of it is written and the person is told to try again. The final purge wants the drafts only of an
+ * again. So what it checks is what holds when it is stored. It does not wait for a gym drill that is being changed: today's
+ * workout issue moves several of them to a newer version in an order of its own (workoutTemplates.ts), and a wait could
+ * end that issue in a deadlock. When a request ends there, or the database ends it for the time limit or a deadlock,
+ * nothing of it is written and the person is told to try again. The final purge wants the drafts only of an
  * athlete already marked deleted, whom both refuse without waiting, so they do not deadlock over an athlete. One may wait
  * for the other, and when the purge is done no list or outcome names the athlete.
  *
@@ -342,7 +344,7 @@ function standingOf(drill: DrillToday, gymDrills: Array<{ version: number; activ
 }
 
 /**
- * Locks 2 to 5 of section 7.2, in its order. Every version of a lineage, so that an edit of the current one waits too.
+ * Locks 2 to 5 of section 7.2, in its order; the gym's drills without waiting (the head of this file). Every version of a lineage, so that an edit of the current one waits too.
  * Whether the athlete was deleted meanwhile is for the caller to ask again, with access.
  */
 async function lockForAccept(client: PoolClient, org: string, athleteId: string, option: OptionIdentity, lineages: string[]): Promise<void> {
@@ -351,7 +353,7 @@ async function lockForAccept(client: PoolClient, org: string, athleteId: string,
   if (option.kind === 'workout') {
     await client.query('select 1 from pilot.workout_templates where organization_id = $1 and lineage_id = $2 order by template_id for share', [org, option.lineage]);
   }
-  await client.query(`select 1 from pilot.drills where organization_id = $1 and reference_drill_id in (select drill_id ${library}) order by drill_id for share`, [org, lineages]);
+  await client.query(`select 1 from pilot.drills where organization_id = $1 and reference_drill_id in (select drill_id ${library}) order by drill_id for share nowait`, [org, lineages]);
   await client.query('select 1 from pilot.athletes where organization_id = $1 and athlete_id = $2 for update', [org, athleteId]);
   await client.query('select 1 from pilot.medical_restrictions where organization_id = $1 and athlete_id = $2 order by restriction_id for share', [org, athleteId]);
 }
