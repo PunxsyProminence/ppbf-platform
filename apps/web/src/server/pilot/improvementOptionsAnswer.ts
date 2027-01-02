@@ -69,7 +69,8 @@ export type OptionsAnswer =
       /** A minor's 7-day number, while none is set and an option spars or may. */
       askFor: LimitName[];
       drills: DrillOnList[];
-      gymStopRules: Array<{ id: string; text: string }>;
+      /** `contactLevels`: the ones it is for, or null for every drill. */
+      gymStopRules: Array<{ id: string; text: string; contactLevels: string[] | null }>;
       /** By option key: does any part spar. null when a part's contact level is not known or not picked, and no other part spars. */
       spars: Record<string, boolean | null>;
       hold: StaffHoldWarningRead;
@@ -138,7 +139,7 @@ async function drillsOnList(org: string, listed: readonly Listed[]): Promise<Pic
       },
     };
   });
-  return { drills, gymStopRules: gym.map((rule) => ({ id: rule.universal_rule_id, text: rule.condition_text })) };
+  return { drills, gymStopRules: gym.map((rule) => ({ id: rule.universal_rule_id, text: rule.condition_text, contactLevels: rule.applies_to_contact_levels })) };
 }
 
 const SEVEN_DAYS = 'max_hard_open_sessions_per_7_days';

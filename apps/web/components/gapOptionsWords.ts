@@ -187,8 +187,12 @@ export type DrawnAnswer =
       options: DrawnOption[]; pastALimit: DrawnOption[];
       /** The drills on it with a level, for "something harder": what is sent, and its words. */
       drillsAtALevel: Array<{ sent: string; words: string }>;
+      /** For a drill that is not on it (pickedDrillInWords). */
+      restriction: Restriction; gymRules: Array<{ text: string; contactLevels: string[] | null }>;
     };
+export type Listed = Extract<DrawnAnswer, { kind: 'listed' }>;
 
+const listOf = (value: unknown): string[] => (Array.isArray(value) ? value.map(text) : unknown());
 const page = (value: unknown) => (text(value).startsWith('/coach/') ? value as string : unknown());
 
 type Restriction = 'in_force' | 'unreadable' | null;
@@ -374,6 +378,7 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
       const words = say(NOTES, note.note, note, nameOf);
       return [words, { text: words, ...(note.note === 'uncoded_drills' ? { href: '/coach/drills' } : {}) }] as const;
     })).values()],
+    restriction, gymRules: rows(body.gymStopRules).map((rule) => ({ text: text(rule.text), contactLevels: rule.contactLevels === null ? null : listOf(rule.contactLevels) })),
     options: rows(body.options).sort(byName).map((option) => optionInWords(option, false)),
     pastALimit: rows(body.pastALimit).sort(byName).map((option) => optionInWords(option, true)),
     drillsAtALevel: all.sort(byName).filter((option) => row(option.identity).kind === 'drill' && row(option.identity).demandLevel !== null && option.name !== null).map((option) => {
@@ -381,6 +386,64 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
       return { sent: JSON.stringify({ lineage, version, demandLevel }), words: `${option.name}, version ${version}, ${levelOf(demandLevel)}` };
     }),
   };
+}
+
+/** GATED_CONTACT_LEVELS (medicalRestrictions.ts), which no screen imports; the test holds the two the same. */
+export const SPARRING: readonly ContactStage[] = ['controlled_sparring', 'open_sparring'];
+export interface GymDrills { drills: Array<{ id: string; name: string; needsCue: boolean }>; older: string[] }
+/**
+ * The drills a coach can pick from the gym's full list: each library drill in its current version that the gym runs in that
+ * version. `older`: the gym runs another version, and the library has moved on. The library's list leaves hidden drills out.
+ */
+export function gymDrillsInWords(library: Row, gym: Row): GymDrills | null {
+  try {
+    const running = rows(gym.items).filter((each) => yesOrNo(each.active));
+    const lifecycle = row(library.lifecycle);
+    const named = rows(library.drills).map((drill) => ({ id: text(drill.drill_id), name: text(drill.name) })).sort((x, y) => x.name.localeCompare(y.name))
+      .map((drill) => ({ ...drill, own: running.filter((each) => each.reference_drill_id === drill.id), now: row(lifecycle[drill.id]) }));
+    return {
+      drills: named.filter(({ own }) => own.length > 0).map(({ id, name, own }) => ({ id, name, needsCue: own.every((each) => each.needs_cue === true) })),
+      older: named.filter(({ own, now }) => own.length === 0 && now.state === 'newer_version_available' && running.some((each) => each.drill_id === now.operational_drill_id)).map(({ name }) => name),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** One of those drills at each of its levels, in the words an option has; null for an answer this screen does not know. */
+export function pickedDrillInWords(body: Row, needsCue: boolean, list: Listed): Array<{ level: string; option: DrawnOption }> | null {
+  try {
+    const drill = row(body.drill);
+    const [lineage, version, contact] = [text(drill.lineage_id), whole(drill.version), wordOf(CONTACT, drill.contact_level)];
+    const marks = drill.field_drafts === undefined ? {} : row(row(drill.field_drafts).scale_levels ?? {});
+    const own = rows(drill.stop_rules).map((rule) => written(rule.condition_text)).filter(Boolean);
+    return rows(drill.scale_levels).sort((x, y) => text(x.scale_level).localeCompare(text(y.scale_level))).map((at) => {
+      const [demandLevel, level] = [at.scale_level as ScaleLevel, wordOf(LEVELS, at.scale_level)];
+      const contacts = [drill.contact_level, at.contact_level] as ContactStage[];
+      const notGivenOut = restrictionLine(list.restriction, contacts.some((each) => SPARRING.includes(each)));
+      const facts = {
+        hidden: false, gym: 'runs_this_version', needsCue, requiresCoachAuthorization: drill.requires_coach_authorization,
+        levelMarks: [{ level: demandLevel, authoringState: at.authoring_state, mark: marks[demandLevel] === true ? 'draft' : marks[demandLevel] === false ? 'not_draft' : 'not_checked' }],
+      };
+      return {
+        level,
+        option: {
+          key: JSON.stringify([lineage, version, demandLevel]), title: `${text(drill.name)}, ${level}`, steps: [],
+          lines: [
+            `Drill, version ${version}.`, `Contact: ${[...new Set([contact, wordOf(CONTACT, at.contact_level)])].join('; at this level, ')}.`, notGivenOut,
+            written(at.demand_description, 'At this level: '), ...factLines(facts),
+          ].filter(Boolean),
+          stopRules: [...(own.length > 0 ? own : ['None written for this drill.']), ...list.gymRules.filter((rule) => rule.contactLevels === null || rule.contactLevels.some((each) => contacts.includes(each as ContactStage))).map((rule) => rule.text)],
+          choosing: list.drillsAtALevel.some(({ sent }) => sent === JSON.stringify({ lineage, version, demandLevel })) ? 'This is on the list above. Choose it there.' : {
+            // Which limits it goes over is asked when it is saved: the route judges it as it does any option, and nothing is saved until the coach has looked.
+            option: { kind: 'drill', lineage, version, demandLevel }, past: [], noSevenDayNumber: false, stops: [...stopsGivingOut(facts, null), notGivenOut].filter(Boolean),
+          },
+        },
+      };
+    });
+  } catch {
+    return null;
+  }
 }
 
 /** What came back in place of a choice, when a coach has to look first: the limits changed, or the option is past one. */

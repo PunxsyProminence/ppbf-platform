@@ -70,6 +70,7 @@ const CHOOSE = 'Choose this: Able, Standard (B)';
 const SAVE = 'Save this choice: Able, Standard (B)';
 const AGAIN = 'Send it again';
 const CLOSE = 'Close this list without choosing from it';
+const OTHER = 'Pick a drill your gym runs that is not on this list';
 const pick = (value: string) => act(async () => { fireEvent.change(screen.getByLabelText('What to work on: Made-up gap'), { target: { value } }); });
 /** The card, with a list on it. */
 async function withList(over: Row = {}, target = 'behaviour:bk_slip') {
@@ -93,7 +94,7 @@ const LOOK_FIRST = 'Nothing was saved yet. This athlete’s limits were read aga
 
 test('one option: the words filled in, no reason picked, and everything the list showed goes with it', async () => {
   await withList();
-  expect(buttons()).toEqual([SHOW, CHOOSE, 'Choose this: Zig, Standard (B)', CLOSE]);
+  expect(buttons()).toEqual([SHOW, CHOOSE, 'Choose this: Zig, Standard (B)', OTHER, CLOSE]);
   expect(screen.queryByLabelText(WORK)).toBeNull();
   await tap(CHOOSE);
   expect([screen.getByLabelText(WORK), screen.getByLabelText(EXPECT)].map((each) => (each as HTMLTextAreaElement).value)).toEqual(['Work on Slips the jab with Able, Standard (B).', 'Better readings on Slips the jab.']);
@@ -157,7 +158,7 @@ test('what accepting refuses has no button, and says why', async () => {
   const noLevel = option('Able', { identity: { kind: 'drill', lineage: 'l-Able', version: 1, demandLevel: null } });
   const notKnown = option('Words', { identity: { kind: 'workout', lineage: 'w', version: 1, demandLevel: null }, drill: null, ...limited({ contactLevel: 'not_known', status: 'not_ordered' }), workout: { requiresCoachAuthorization: false, steps: [{ ordinal: 1, typed: true, drill: null }] } });
   await withList({ options: [noLevel, notKnown], drills: [{ lineage: 'l-Able', version: 1, level: null, held: { name: 'Able', contactLevel: 'none', atLevel: null, stopRules: [], gymStopRules: [] } }] });
-  expect(buttons()).toEqual([SHOW, CLOSE]);
+  expect(buttons()).toEqual([SHOW, OTHER, CLOSE]);
   expect(screen.getByText('It has no level, so it cannot be chosen from this list.')).toBeVisible();
   expect(screen.getByText('The contact level of some of it is not known, so it cannot be chosen from this list.')).toBeVisible();
 });
@@ -353,10 +354,10 @@ describe('one save', () => {
       await tap(SAVE);
       const sent = last().body;
       await lost(last());
-      expect([said(), buttons()]).toEqual([NOT_KNOWN, [SHOW, CHOOSE, ...Object.values(ACCEPT_REASONS), AGAIN, 'Choose this: Zig, Standard (B)', CLOSE]]);
+      expect([said(), buttons()]).toEqual([NOT_KNOWN, [SHOW, CHOOSE, ...Object.values(ACCEPT_REASONS), AGAIN, 'Choose this: Zig, Standard (B)', OTHER, CLOSE]]);
       expect([WORK, EXPECT].map((label) => screen.getByLabelText(label).matches(':disabled'))).toEqual([true, true]);
       // Nor is it put away, or another opened, while nobody knows.
-      for (const name of [CHOOSE, 'Choose this: Zig, Standard (B)', CLOSE]) await tap(name);
+      for (const name of [CHOOSE, 'Choose this: Zig, Standard (B)', OTHER, CLOSE]) await tap(name);
       expect(screen.getByLabelText(WORK)).toHaveValue(String(sent.recommendationText));
       // The first one may be at work still: a refusal for that, or for too many requests, is no answer about it.
       for (const [status, body] of [[409, { error: 'Try again.', code: 'IMPROVEMENT_DRAFT_TRY_AGAIN' }], [429, { error: 'Too many.' }]] as const) {
@@ -446,7 +447,7 @@ describe('one save', () => {
     // A new list is a new one to answer.
     await tap(SHOW);
     await last().reply(200, list({ draftId: 'draft-2' }));
-    expect(buttons()).toEqual([SHOW, CHOOSE, 'Choose this: Zig, Standard (B)', CLOSE]);
+    expect(buttons()).toEqual([SHOW, CHOOSE, 'Choose this: Zig, Standard (B)', OTHER, CLOSE]);
   });
 
   test('any other refusal is said in the server\'s words, and the form stays', async () => {

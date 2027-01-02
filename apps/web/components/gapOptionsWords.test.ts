@@ -5,8 +5,9 @@
 import type { Delivery, EarlierStanding, GatherNote, GatherReason, GymStanding, Mark } from '@/src/server/pilot/improvementGather';
 import { GATHER_WORDS } from '@/src/server/pilot/improvementGather';
 import { LIMIT_NAMES, type LimitName, type NotOrderedReason, type PastLimit, WHERE_LIMIT_IS_SET } from '@/src/server/pilot/improvementLimits';
+import { GATED_CONTACT_LEVELS } from '@/src/server/pilot/medicalRestrictions';
 
-import { COPIED_WORDS, type DrawnAnswer, type DrawnOption, lookFirstInWords, optionsInWords } from './gapOptionsWords';
+import { COPIED_WORDS, type DrawnAnswer, type DrawnOption, gymDrillsInWords, lookFirstInWords, optionsInWords, pickedDrillInWords, SPARRING } from './gapOptionsWords';
 
 // The two modules' own words are read below; their database client is not.
 jest.mock('@/src/server/pilot/db', () => ({}));
@@ -34,7 +35,7 @@ const limit = (name: LimitName, over: Row = {}): Row => ({ row: 'not_set', value
 const answer = (over: Row = {}): Row => ({
   ok: true, listed: true, read_by_account_id: 'acct-1', created: true, draftId: 'd', athleteId: 'ath-1', createdAt: '2026-11-02T17:04:00.000Z', askedOn: '2026-11-02', target: { kind: 'energy' }, gapId: null, harderThan: null,
   ordering: 'unordered', athleteIsMinor: false, askFor: [], notes: [], options: [option()], pastALimit: [], limits: Object.fromEntries(LIMIT_NAMES.map((name) => [name, limit(name)])), changed: [],
-  drills: [{ lineage: 'slip', version: 2, level: 'B', held: held() }], gymStopRules: [{ id: 'any', text: 'Stop on any injury.' }, { id: 'other', text: 'Not for this drill.' }], hold: null, restriction: null, ...over,
+  drills: [{ lineage: 'slip', version: 2, level: 'B', held: held() }], gymStopRules: [{ id: 'any', text: 'Stop on any injury.', contactLevels: null }, { id: 'other', text: 'Not for this drill.', contactLevels: ['open_sparring'] }], hold: null, restriction: null, ...over,
 });
 type Listed = Extract<DrawnAnswer, { kind: 'listed' }>;
 function listed(over: Row = {}): Listed {
@@ -455,4 +456,78 @@ test('no sentence ranks an option or says that work changed anything', () => {
   ];
   expect(all(drawn).filter((line) => RULED_OUT.test(line))).toEqual([]);
   expect(all(drawn).length).toBeGreaterThan(400);
+});
+
+describe('a drill that is not on the list', () => {
+  const libraryDrill = (id: string, state = 'operational', gymDrill: string | null = `gym-${id}`, over: Row = {}): { drill: Row; now: Row } => ({ drill: { drill_id: id, name: `Name ${id}`, ...over }, now: { state, operational_drill_id: gymDrill } });
+  const library = (...all: Array<{ drill: Row; now: Row }>): Row => ({ drills: all.map(({ drill }) => drill), lifecycle: Object.fromEntries(all.map(({ drill, now }) => [drill.drill_id as string, now])) });
+  const own = (id: string, over: Row = {}): Row => ({ drill_id: `gym-${id}`, reference_drill_id: id, name: 'The gym’s name', active: true, ...over });
+
+  test('the gym\'s drills in the library\'s current version, by the library\'s name; an older one beside them; the rest not at all', () => {
+    const body = library(
+      libraryDrill('zig'), libraryDrill('able'), libraryDrill('old', 'newer_version_available', 'gym-old-v1'), libraryDrill('retired', 'retired'), libraryDrill('new', 'available', null),
+      libraryDrill('resting', 'newer_version_available', 'gym-resting-v1'),
+    );
+    const gym = { items: [own('zig'), own('able', { needs_cue: true }), own('old-v1'), own('retired', { active: false }), own('resting-v1', { active: false }), own('hidden'), { drill_id: 'typed', reference_drill_id: null, name: 'Typed', active: true }] };
+    expect(gymDrillsInWords(body, gym)).toEqual({ drills: [{ id: 'able', name: 'Name able', needsCue: true }, { id: 'zig', name: 'Name zig', needsCue: false }], older: ['Name old'] });
+    expect(gymDrillsInWords({ drills: [], lifecycle: {} }, { items: [] })).toEqual({ drills: [], older: [] });
+  });
+
+  test('two of the gym\'s drills from one library drill: it has a cue when one of them has', () => {
+    const gym = { items: [own('zig', { needs_cue: true }), own('zig', { drill_id: 'second' })] };
+    expect(gymDrillsInWords(library(libraryDrill('zig')), gym)?.drills).toEqual([{ id: 'zig', name: 'Name zig', needsCue: false }]);
+  });
+
+  test.each<[string, Row, Row]>([['no lifecycle', { drills: [] }, { items: [] }], ['a drill with no standing', { drills: [{ drill_id: 'x', name: 'X' }], lifecycle: {} }, { items: [] }],
+    ['a drill with no name', library(libraryDrill('x', 'operational', null, { name: ' ' })), { items: [] }], ['no items', library(), {}], ['a gym drill that does not say if it runs', library(), { items: [{ drill_id: 'x' }] }]])('%s: not read', (_, body, gym) => {
+    expect(gymDrillsInWords(body, gym)).toBeNull();
+  });
+
+  const at = (scale_level: string, contact_level: string, over: Row = {}): Row => ({ scale_level, contact_level, demand_description: `Asks ${scale_level}.`, authoring_state: 'authored', ...over });
+  const detail = (over: Row = {}): Row => ({ drill: {
+    drill_id: 'zig-3', lineage_id: 'zig', version: 3, name: 'Zig', contact_level: 'light_technical', requires_coach_authorization: false, stop_rules: [{ condition_text: 'Stop if they turn away.' }],
+    scale_levels: [at('C', 'open_sparring'), at('A', 'light_technical')], field_drafts: { scale_levels: { A: false, C: true } }, ...over,
+  } });
+  const words = (over: Row = {}, needsCue = false, rest: Row = {}) => pickedDrillInWords(detail(over), needsCue, listed(rest))!.map((each) => each.option);
+
+  test('each level, easier first: its contact, what it asks, its stop rules with the gym\'s for that contact, and what is sent', () => {
+    const lines = (contact: string, asks: string, mark: string[]) => ['Drill, version 3.', `Contact: ${contact}.`, `At this level: ${asks}`, 'Your gym runs it.', ...mark];
+    expect(pickedDrillInWords(detail(), false, listed())).toEqual([
+      { level: 'Easier (A)', option: {
+        key: '["zig",3,"A"]', title: 'Zig, Easier (A)', steps: [], lines: lines('Light technical contact', 'Asks A.', []), stopRules: ['Stop if they turn away.', 'Stop on any injury.'],
+        choosing: { option: { kind: 'drill', lineage: 'zig', version: 3, demandLevel: 'A' }, past: [], noSevenDayNumber: false, stops: [] },
+      } },
+      { level: 'Harder (C)', option: {
+        key: '["zig",3,"C"]', title: 'Zig, Harder (C)', steps: [], lines: lines('Light technical contact; at this level, Open sparring', 'Asks C.', [`The text of Harder (C): ${AI_DRAFT_MARK}.`]),
+        stopRules: ['Stop if they turn away.', 'Stop on any injury.', 'Not for this drill.'],
+        choosing: { option: { kind: 'drill', lineage: 'zig', version: 3, demandLevel: 'C' }, past: [], noSevenDayNumber: false, stops: [] },
+      } },
+    ]);
+  });
+
+  test('no cue, authorization, a text nobody checked, no stop rule written', () => {
+    const [option] = words({ requires_coach_authorization: true, stop_rules: [{ condition_text: ' ' }], scale_levels: [at('A', 'none')], field_drafts: undefined }, true);
+    expect(option.lines).toEqual(expect.arrayContaining(['It has no coaching cue. It needs one before it can be used.', 'Coach authorization required.', `The text of Easier (A): ${DRAFT_NOT_CHECKED}.`]));
+    expect([option.stopRules, (option.choosing as { stops: string[] }).stops]).toEqual([['None written for this drill.', 'Stop on any injury.'], ['It has no coaching cue. It needs one before you give this out.']]);
+  });
+
+  test('a medical restriction: said at the level that spars, and at each when the drill itself does', () => {
+    const line = 'It spars, so it will not be given out while the medical restriction is in force.';
+    const said = (over: Row, rest: Row) => words(over, false, rest).map((option) => [option.lines.includes(line), (option.choosing as { stops: string[] }).stops]);
+    expect(said({}, { restriction: { message: 'Made-up words.' } })).toEqual([[false, []], [true, [line]]]);
+    expect(said({ contact_level: 'controlled_sparring' }, { restriction: { message: 'Made-up words.' } })).toEqual([[true, [line]], [true, [line]]]);
+    expect(said({}, {})).toEqual([[false, []], [false, []]]);
+    expect(SPARRING).toEqual(GATED_CONTACT_LEVELS);
+  });
+
+  test('a level that is on the list is chosen there; the same drill at another level, here', () => {
+    const on = [option({ identity: { kind: 'drill', lineage: 'zig', version: 3, demandLevel: 'A' } })];
+    const rest = { options: on, drills: [{ lineage: 'zig', version: 3, level: 'A', held: held() }] };
+    expect(words({}, false, rest).map(({ choosing }) => typeof choosing === 'string' ? choosing : 'here')).toEqual(['This is on the list above. Choose it there.', 'here']);
+  });
+
+  test.each<[string, Row]>([['no drill', { drill: null }], ['a new contact level', detail({ contact_level: 'new' })], ['a new one at a level', detail({ scale_levels: [at('A', 'new')] })], ['a new level', detail({ scale_levels: [at('D', 'none')] })],
+    ['no stop rules', detail({ stop_rules: null })], ['no levels', detail({ scale_levels: undefined })], ['no word on authorization', detail({ requires_coach_authorization: null })]])('%s: not read', (_, body) => {
+    expect(pickedDrillInWords(body, false, listed())).toBeNull();
+  });
 });

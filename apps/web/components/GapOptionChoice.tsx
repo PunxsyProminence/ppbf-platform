@@ -13,13 +13,12 @@
 import Link from 'next/link';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
-import { type Choosing, type DrawnAnswer, type LookFirst, lookFirstInWords, type PastInWords } from '@/components/gapOptionsWords';
+import { type Choosing, type Listed, type LookFirst, lookFirstInWords, type PastInWords } from '@/components/gapOptionsWords';
 import { ask } from '@/components/GapStartDay';
 import { formatGymDay } from '@/src/lib/gymTime';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
 import { ACCEPT_REASONS, CLOSE_REASONS } from '@/src/server/pilot/improvementReasons';
 
-export type Listed = Extract<DrawnAnswer, { kind: 'listed' }>;
 type Row = Record<string, unknown>;
 type LimitName = PastInWords['limit'];
 export type Phase = 'open' | 'sending' | 'unanswered';

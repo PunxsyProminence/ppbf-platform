@@ -13,9 +13,10 @@
 import Link from 'next/link';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
-import { COPIED_WORDS, type DrawnAnswer, type DrawnOption, type Line, optionsInWords } from '@/components/gapOptionsWords';
+import { COPIED_WORDS, type DrawnAnswer, type DrawnOption, type Line, type Listed, optionsInWords } from '@/components/gapOptionsWords';
 import { ask } from '@/components/GapStartDay';
-import { ACCOUNT_CHANGED, type CardSide, ChooseForm, CloseForm, endOf, LABEL, type Listed, newKey, type Phase, SMALL } from '@/components/GapOptionChoice';
+import { ACCOUNT_CHANGED, type CardSide, ChooseForm, CloseForm, endOf, LABEL, newKey, type Phase, SMALL } from '@/components/GapOptionChoice';
+import { OtherDrill } from '@/components/GapOtherDrill';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
 
 const ROUTE = '/api/pilot/shadow/options';
@@ -203,8 +204,10 @@ function OptionsList({ list, about, held, ...card }: ListProps) {
       {open === at ? form : null}
     </>
   ));
-  const asChoice = (option: DrawnOption) => asOption(option, typeof option.choosing === 'string' ? <p className={SMALL}>{option.choosing}</p>
-    : turn(`option ${option.key}`, 'Choose this', `Choose this: ${option.title}`, <ChooseForm list={list} title={option.title} about={about} choosing={option.choosing} side={side} />));
+  const formOf = ({ key, title, choosing }: DrawnOption) => (typeof choosing === 'string' ? <p className={SMALL}>{choosing}</p>
+    : <ChooseForm key={key} list={list} title={title} about={about} choosing={choosing} side={side} />);
+  const asChoice = (option: DrawnOption) => asOption(option, typeof option.choosing === 'string' ? formOf(option)
+    : turn(`option ${option.key}`, 'Choose this', `Choose this: ${option.title}`, formOf(option)));
   return (
     <div className="mt-[var(--s3)] space-y-[var(--s2)]">
       <p className={SMALL}>{list.made}</p>
@@ -224,6 +227,7 @@ function OptionsList({ list, about, held, ...card }: ListProps) {
       ) : null}
       {list.notes.length > 0 ? <h4 className={HEAD}>About this list</h4> : null}
       {list.notes.map(asLine)}
+      {turn('other', 'Pick another drill', 'Pick a drill your gym runs that is not on this list', <OtherDrill list={list} held={held} onEnded={card.onEnded} draw={(option) => asOption(option, formOf(option))} />)}
       {turn('close', 'Close this list', 'Close this list without choosing from it', <CloseForm list={list} side={side} />)}
     </div>
   );
