@@ -98,8 +98,8 @@ test('the list, as a coach reads it: limits with their links, no ranking, each o
   await press();
   await asked[0].reply(200, list(['Able'], { pastALimit: [past('Round')], notes: [{ note: 'uncoded_drills', count: 3 }], hold: 'unreadable' }));
   const headings = screen.getAllByRole('heading').map((each) => each.textContent);
-  expect(screen.getAllByRole('heading').map((each) => each.tagName)).toEqual(['H3', 'H4', 'H4', 'H5', 'H4', 'H5', 'H4']);
-  expect(headings).toEqual(['Options to work on', 'This athlete’s limits', 'Options', 'Able, Standard (B)', 'Past a limit a coach set', 'Round, Standard (B)', 'About this list']);
+  expect(screen.getAllByRole('heading').map((each) => each.tagName)).toEqual(['H3', 'H4', 'H4', 'H5', 'H4', 'H5', 'H4', 'H4']);
+  expect(headings).toEqual(['Options to work on', 'This athlete’s limits', 'Options', 'Able, Standard (B)', 'Past a limit a coach set', 'Round, Standard (B)', 'About this list', 'Not from this list']);
   expect(screen.getByText('Listed by name. This is not a ranking.')).toBeVisible();
   expect(screen.getByText('Whether this athlete is under a training hold could not be read. Do not read this as “no hold”.')).toBeVisible();
   expect(screen.getAllByRole('link').map((each) => [each.textContent, each.getAttribute('href')])).toEqual([

@@ -6,9 +6,10 @@ import type { Delivery, EarlierStanding, GatherNote, GatherReason, GymStanding, 
 import { GATHER_WORDS } from '@/src/server/pilot/improvementGather';
 import { LIMIT_NAMES, type LimitName, type NotOrderedReason, type PastLimit, WHERE_LIMIT_IS_SET } from '@/src/server/pilot/improvementLimits';
 import { AI_DRAFT_MARK, DRAFT_NOT_CHECKED } from '@/src/lib/sessionScriptWords';
+import { CONTACT_STAGES } from '@/src/server/pilot/athleteContactCaps';
 import { GATED_CONTACT_LEVELS } from '@/src/server/pilot/medicalRestrictions';
 
-import { COPIED_WORDS, type DrawnAnswer, type DrawnOption, gymDrillsInWords, lookFirstInWords, optionsInWords, pickedDrillInWords, SPARRING } from './gapOptionsWords';
+import { COPIED_WORDS, type DrawnAnswer, type DrawnOption, gymDrillsInWords, LADDER, lookFirstInWords, optionsInWords, pickedDrillInWords, SPARRING } from './gapOptionsWords';
 
 // The two modules' own words are read below; their database client is not.
 jest.mock('@/src/server/pilot/db', () => ({}));
@@ -496,19 +497,19 @@ describe('a drill that is not on the list', () => {
   const library = (...all: Array<{ drill: Row; now: Row }>): Row => ({ drills: all.map(({ drill }) => drill), lifecycle: Object.fromEntries(all.map(({ drill, now }) => [drill.drill_id as string, now])) });
   const own = (id: string, over: Row = {}): Row => ({ drill_id: `gym-${id}`, reference_drill_id: id, name: 'The gym’s name', active: true, ...over });
 
-  test('the gym\'s drills in the library\'s current version, by the library\'s name; an older one beside them; the rest not at all', () => {
+  test('the gym\'s drills in the library\'s current version, by the library\'s name, with the gym\'s own where it is another; an older one beside them; the rest not at all', () => {
     const body = library(
       libraryDrill('zig'), libraryDrill('able'), libraryDrill('old', 'newer_version_available', 'gym-old-v1'), libraryDrill('retired', 'retired'), libraryDrill('new', 'available', null),
       libraryDrill('resting', 'newer_version_available', 'gym-resting-v1'),
     );
-    const gym = { items: [own('zig'), own('able', { needs_cue: true }), own('old-v1'), own('retired', { active: false }), own('resting-v1', { active: false }), own('hidden'), { drill_id: 'typed', reference_drill_id: null, name: 'Typed', active: true }] };
-    expect(gymDrillsInWords(body, gym)).toEqual({ drills: [{ id: 'able', name: 'Name able', needsCue: true }, { id: 'zig', name: 'Name zig', needsCue: false }], older: ['Name old'] });
+    const gym = { items: [own('zig'), own('able', { needs_cue: true, name: 'Name able' }), own('old-v1'), own('retired', { active: false }), own('resting-v1', { active: false }), own('hidden'), { drill_id: 'typed', reference_drill_id: null, name: 'Typed', active: true }] };
+    expect(gymDrillsInWords(body, gym)).toEqual({ drills: [{ id: 'able', name: 'Name able', here: '', needsCue: true }, { id: 'zig', name: 'Name zig', here: 'The gym’s name', needsCue: false }], older: ['Name old'] });
     expect(gymDrillsInWords({ drills: [], lifecycle: {} }, { items: [] })).toEqual({ drills: [], older: [] });
   });
 
   test('two of the gym\'s drills from one library drill: it has a cue when one of them has', () => {
-    const gym = { items: [own('zig', { needs_cue: true }), own('zig', { drill_id: 'second' })] };
-    expect(gymDrillsInWords(library(libraryDrill('zig')), gym)?.drills).toEqual([{ id: 'zig', name: 'Name zig', needsCue: false }]);
+    const gym = { items: [own('zig', { needs_cue: true }), own('zig', { drill_id: 'second', name: 'Another' }), own('zig', { drill_id: 'third', name: 'Name zig' })] };
+    expect(gymDrillsInWords(library(libraryDrill('zig')), gym)?.drills).toEqual([{ id: 'zig', name: 'Name zig', here: 'The gym’s name; Another', needsCue: false }]);
   });
 
   test.each<[string, Row, Row]>([['no lifecycle', { drills: [] }, { items: [] }], ['a drill with no standing', { drills: [{ drill_id: 'x', name: 'X' }], lifecycle: {} }, { items: [] }],
@@ -528,12 +529,12 @@ describe('a drill that is not on the list', () => {
     expect(pickedDrillInWords(detail(), false, listed())).toEqual([
       { level: 'Easier (A)', option: {
         key: '["zig",3,"A"]', title: 'Zig, Easier (A)', steps: [], lines: lines('Light technical contact', 'Asks A.', []), stopRules: ['Stop if they turn away.', 'Stop on any injury.'],
-        choosing: { option: { kind: 'drill', lineage: 'zig', version: 3, demandLevel: 'A' }, past: [], noSevenDayNumber: false, stops: [] },
+        choosing: { option: { kind: 'drill', lineage: 'zig', version: 3, demandLevel: 'A' }, notCompared: true, past: [], noSevenDayNumber: false, stops: [] },
       } },
       { level: 'Harder (C)', option: {
-        key: '["zig",3,"C"]', title: 'Zig, Harder (C)', steps: [], lines: lines('Light technical contact; at this level, Open sparring', 'Asks C.', [`The text of Harder (C): ${AI_DRAFT_MARK}.`]),
+        key: '["zig",3,"C"]', title: 'Zig, Harder (C)', steps: [], lines: lines('Open sparring', 'Asks C.', [`The text of Harder (C): ${AI_DRAFT_MARK}.`]),
         stopRules: ['Stop if they turn away.', 'Stop on any injury.', 'Not for this drill.'],
-        choosing: { option: { kind: 'drill', lineage: 'zig', version: 3, demandLevel: 'C' }, past: [], noSevenDayNumber: false, stops: [] },
+        choosing: { option: { kind: 'drill', lineage: 'zig', version: 3, demandLevel: 'C' }, notCompared: true, past: [], noSevenDayNumber: false, stops: [] },
       } },
     ]);
   });
@@ -545,6 +546,23 @@ describe('a drill that is not on the list', () => {
 
   test('one that is not the current version by now, which still answers by its id: said so', () => {
     expect(pickedDrillInWords(detail({ superseded_at: '2026-11-02T10:00:00.000Z' }), false, listed())).toBe('moved_on');
+  });
+
+  test('a level below the drill\'s own contact: the contact is the drill\'s, as on the list and as a limit is compared', () => {
+    expect(words({ contact_level: 'open_sparring', scale_levels: [at('A', 'light_technical')] })[0].lines).toContain('Contact: Open sparring.');
+  });
+
+  test('a medical restriction that could not be read is said too', () => {
+    const line = 'It spars, so it will not be given out until the medical restrictions can be read.';
+    const [, harder] = words({}, false, { restriction: 'unreadable' });
+    expect([harder.lines.includes(line), (harder.choosing as { stops: string[] }).stops]).toEqual([true, [line]]);
+  });
+
+  test.each<[string, Row, Row, string]>([
+    ['a text nobody wrote yet', { authoring_state: 'scaffold_needs_coach_review' }, { A: false }, AI_DRAFT_MARK],
+    ['a mark that says it was not checked', {}, { A: null }, DRAFT_NOT_CHECKED],
+  ])('%s: said', (_, level, marks, mark) => {
+    expect(words({ scale_levels: [at('A', 'none', level)], field_drafts: { scale_levels: marks } })[0].lines).toContain(`The text of Easier (A): ${mark}.`);
   });
 
   test('no cue, authorization, a text nobody checked, no stop rule written', () => {
@@ -559,7 +577,7 @@ describe('a drill that is not on the list', () => {
     expect(said({}, { restriction: { message: 'Made-up words.' } })).toEqual([[false, []], [true, [line]]]);
     expect(said({ contact_level: 'controlled_sparring' }, { restriction: { message: 'Made-up words.' } })).toEqual([[true, [line]], [true, [line]]]);
     expect(said({}, {})).toEqual([[false, []], [false, []]]);
-    expect(SPARRING).toEqual(GATED_CONTACT_LEVELS);
+    expect([SPARRING, LADDER]).toEqual([GATED_CONTACT_LEVELS, CONTACT_STAGES]);
   });
 
   test('a level that is on the list is chosen there; the same drill at another level, here', () => {

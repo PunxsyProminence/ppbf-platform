@@ -171,6 +171,8 @@ export interface Choosing {
   noSevenDayNumber: boolean;
   /** What the list knows that stops it from being given out as things stand. It stops no choice. */
   stops: string[];
+  /** It is not on the list, so nothing was compared with the athlete's limits before the save. */
+  notCompared?: true;
 }
 export interface PastInWords { limit: LimitName; words: string }
 /** `choosing` is a sentence where an acceptance would be refused: why this one cannot be chosen here. */
@@ -396,12 +398,14 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
   };
 }
 
-/** GATED_CONTACT_LEVELS (medicalRestrictions.ts), which no screen imports; the test holds the two the same. */
+/** CONTACT_STAGES (athleteContactCaps.ts) and GATED_CONTACT_LEVELS (medicalRestrictions.ts), which no screen imports; the test holds each pair the same. */
+export const LADDER = Object.keys(CONTACT) as ContactStage[];
 export const SPARRING: readonly ContactStage[] = ['controlled_sparring', 'open_sparring'];
-export interface GymDrills { drills: Array<{ id: string; name: string; needsCue: boolean }>; older: string[] }
+export interface GymDrills { drills: Array<{ id: string; name: string; here: string; needsCue: boolean }>; older: string[] }
 /**
  * The drills a coach can pick from the gym's full list: each library drill in its current version that the gym runs in that
- * version. `older`: the gym runs another version, and the library has moved on. The library's list leaves hidden drills out.
+ * version, with what the gym calls it where that is another name. `older`: the gym runs another version, and the library has
+ * moved on. The library's list leaves hidden drills out.
  */
 export function gymDrillsInWords(library: Row, gym: Row): GymDrills | null {
   try {
@@ -410,7 +414,9 @@ export function gymDrillsInWords(library: Row, gym: Row): GymDrills | null {
     const named = rows(library.drills).map((drill) => ({ id: text(drill.drill_id), name: text(drill.name) })).sort((x, y) => x.name.localeCompare(y.name))
       .map((drill) => ({ ...drill, own: running.filter((each) => each.reference_drill_id === drill.id), now: row(lifecycle[drill.id]) }));
     return {
-      drills: named.filter(({ own }) => own.length > 0).map(({ id, name, own }) => ({ id, name, needsCue: own.every((each) => each.needs_cue === true) })),
+      drills: named.filter(({ own }) => own.length > 0).map(({ id, name, own }) => ({
+        id, name, here: [...new Set(own.map((each) => text(each.name)))].filter((here) => here !== name).join('; '), needsCue: own.every((each) => each.needs_cue === true),
+      })),
       older: named.filter(({ own, now }) => own.length === 0 && now.state === 'newer_version_available' && running.some((each) => each.drill_id === now.operational_drill_id)).map(({ name }) => name),
     };
   } catch {
@@ -423,12 +429,14 @@ export function pickedDrillInWords(body: Row, needsCue: boolean, list: Listed): 
   try {
     const drill = row(body.drill);
     if (drill.superseded_at !== null) return typeof drill.superseded_at === 'string' ? 'moved_on' : null;
-    const [lineage, version, contact] = [text(drill.lineage_id), whole(drill.version), wordOf(CONTACT, drill.contact_level)];
+    const [lineage, version] = [text(drill.lineage_id), whole(drill.version)];
     const marks = drill.field_drafts === undefined ? {} : row(row(drill.field_drafts).scale_levels ?? {});
     const own = rows(drill.stop_rules).map((rule) => written(rule.condition_text)).filter(Boolean);
     return rows(drill.scale_levels).sort((x, y) => text(x.scale_level).localeCompare(text(y.scale_level))).map((at) => {
       const [demandLevel, level] = [at.scale_level as ScaleLevel, wordOf(LEVELS, at.scale_level)];
       const contacts = [drill.contact_level, at.contact_level] as ContactStage[];
+      // As on the list: the higher of the two, which is what a limit is compared with (improvementLimits.ts).
+      const contact = contacts.map((each) => ({ rank: LADDER.indexOf(each), words: wordOf(CONTACT, each) })).sort((x, y) => y.rank - x.rank)[0].words;
       const notGivenOut = restrictionLine(list.restriction, contacts.some((each) => SPARRING.includes(each)));
       const facts = {
         hidden: false, gym: 'runs_this_version', needsCue, requiresCoachAuthorization: drill.requires_coach_authorization,
@@ -439,13 +447,13 @@ export function pickedDrillInWords(body: Row, needsCue: boolean, list: Listed): 
         option: {
           key: JSON.stringify([lineage, version, demandLevel]), title: `${text(drill.name)}, ${level}`, steps: [],
           lines: [
-            `Drill, version ${version}.`, `Contact: ${[...new Set([contact, wordOf(CONTACT, at.contact_level)])].join('; at this level, ')}.`, notGivenOut,
+            `Drill, version ${version}.`, `Contact: ${contact}.`, notGivenOut,
             written(at.demand_description, 'At this level: '), ...factLines(facts),
           ].filter(Boolean),
           stopRules: [...(own.length > 0 ? own : ['None written for this drill.']), ...list.gymRules.filter((rule) => rule.contactLevels === null || rule.contactLevels.some((each) => contacts.includes(each as ContactStage))).map((rule) => rule.text)],
           choosing: list.drillsAtALevel.some(({ sent }) => sent === JSON.stringify({ lineage, version, demandLevel })) ? 'This is on the list above. Choose it there.' : {
             // Which limits it goes over is asked when it is saved: the route judges it as it does any option, and nothing is saved until the coach has looked.
-            option: { kind: 'drill', lineage, version, demandLevel }, past: [], noSevenDayNumber: false, stops: [...stopsGivingOut(facts, null), notGivenOut].filter(Boolean),
+            option: { kind: 'drill', lineage, version, demandLevel }, notCompared: true, past: [], noSevenDayNumber: false, stops: [...stopsGivingOut(facts, null), notGivenOut].filter(Boolean),
           },
         },
       };

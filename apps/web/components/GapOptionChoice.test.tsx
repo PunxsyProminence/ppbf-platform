@@ -69,8 +69,8 @@ const SHOW = 'Show options: Made-up gap';
 const CHOOSE = 'Choose this: Able, Standard (B)';
 const SAVE = 'Save this choice: Able, Standard (B)';
 const AGAIN = 'Send it again';
-const CLOSE = 'Close this list without choosing from it';
-const OTHER = 'Pick a drill your gym runs that is not on this list';
+const CLOSE = 'Close this list: Made-up gap';
+const OTHER = 'Pick another drill: Made-up gap';
 const pick = (value: string) => act(async () => { fireEvent.change(screen.getByLabelText('What to work on: Made-up gap'), { target: { value } }); });
 /** The card, with a list on it. */
 async function withList(over: Row = {}, target = 'behaviour:bk_slip') {
@@ -666,7 +666,7 @@ describe('closing the list', () => {
     const pressed = screen.getByRole('button', { name: 'Close this list: something else' });
     await tap('Close this list: something else');
     await last().lose();
-    expect(buttons().filter((name) => /^Close this list: /.test(name!) || name === AGAIN)).toEqual([AGAIN]);
+    expect(buttons().filter((name) => /^Close this list: /.test(name!) || name === AGAIN)).toEqual([CLOSE, AGAIN]);
     expect(screen.getByRole('button', { name: AGAIN })).toBe(pressed);
     // Nobody knows yet whether the list is closed: nothing else of the card can be used.
     const sent = asked.length;
@@ -679,6 +679,7 @@ describe('closing the list', () => {
     await withList();
     await tap(CLOSE);
     expect(Object.values(CLOSE_REASONS).map((name) => screen.getByRole('button', { name }).getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false']);
+    expect(screen.getByText('For a drill your gym runs, use “Pick another drill”. “Something else” is for other work. Closing ends this list.')).toBeVisible();
     await tap(CLOSE_REASONS.not_right_now);
     await tap(`Close this list: ${words}`);
     expect(screen.getByText(button)).toBeVisible();

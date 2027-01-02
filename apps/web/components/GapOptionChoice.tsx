@@ -221,6 +221,7 @@ export function ChooseForm({ list, title, about, choosing, side }: Readonly<{ li
       </div>
       {look && look.changed.length > 0 ? <p className={STRONG}>Changed since you looked</p> : null}
       {look?.changed.map((limit) => <p key={limit} className={SMALL}>{list.limitsNow[limit].text}</p>)}
+      {choosing.notCompared && !look ? <p className={SMALL}>Its contact level is compared with this athlete’s contact limits when you save. If it goes over one, you are asked first.</p> : null}
       {shown.map((limit) => <p key={limit} className={SMALL}>{list.limitsNow[limit].text}. The app cannot check this option against it.</p>)}
       {seen.map(({ limit, words }) => <div key={limit}><p className={STRONG}>It goes over a limit a coach set</p><p id={`${id}-${limit}`} className={SMALL}>{words}</p>{tick(limit, 'I have seen this', `${id}-${limit}`)}</div>)}
       {fits.map((limit) => (
@@ -260,7 +261,7 @@ export function CloseForm({ list, side }: Readonly<{ list: Listed; side: CardSid
   return (
     <Form save={{ ...save, send: close }} presses={(Object.keys(CLOSED) as Array<keyof typeof CLOSED>).map((closedAs) => ({ words: CLOSED[closedAs], label: `Close this list: ${CLOSED[closedAs].toLowerCase()}`, onPress: () => void close({ closedAs, reason }) }))}>
       <Reasons words={CLOSE_REASONS} picked={reason} onPick={setReason} />
-      <p className={SMALL}>“Something else” is for work that is not on this list.</p>
+      <p className={SMALL}>For a drill your gym runs, use “Pick another drill”. “Something else” is for other work. Closing ends this list.</p>
     </Form>
   );
 }

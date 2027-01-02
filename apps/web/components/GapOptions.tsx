@@ -182,7 +182,7 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
         </>
       ) : null}
       {asked.phase === 'done' && answer?.kind === 'listed' ? (
-        <OptionsList key={answer.draftId} list={answer} about={asked.about} held={held !== 'open'} onPhase={setHeld} onEnded={ended} readAgain={() => readAgain(answer, asked.about)} />
+        <OptionsList key={answer.draftId} gapName={gapName} list={answer} about={asked.about} held={held !== 'open'} onPhase={setHeld} onEnded={ended} readAgain={() => readAgain(answer, asked.about)} />
       ) : null}
     </div>
   );
@@ -193,9 +193,9 @@ function asLine({ text, href }: Line) {
   return <p key={text} className={SMALL}>{text}{href ? <> <Link className="underline" href={href} aria-label={`${linkWords(href)}: ${text}`}>{linkWords(href)}</Link></> : null}</p>;
 }
 
-type ListProps = Readonly<{ list: Listed; about: string; held: boolean } & Omit<CardSide, 'onAnswered'>>;
+type ListProps = Readonly<{ gapName: string; list: Listed; about: string; held: boolean } & Omit<CardSide, 'onAnswered'>>;
 /** The list, with one form open at a time. Once it has its answer, that is said where the form was, and no button is left. */
-function OptionsList({ list, about, held, ...card }: ListProps) {
+function OptionsList({ gapName, list, about, held, ...card }: ListProps) {
   const [open, setOpen] = useState<string | null>(null);
   const [answered, setAnswered] = useState<string | null>(null);
   const side: CardSide = { ...card, onAnswered: setAnswered };
@@ -228,8 +228,9 @@ function OptionsList({ list, about, held, ...card }: ListProps) {
       ) : null}
       {list.notes.length > 0 ? <h4 className={HEAD}>About this list</h4> : null}
       {list.notes.map(asLine)}
-      {turn('other', 'Pick another drill', 'Pick a drill your gym runs that is not on this list', <OtherDrill list={list} held={held} onEnded={card.onEnded} draw={(option) => asOption(option, formOf(option))} />)}
-      {turn('close', 'Close this list', 'Close this list without choosing from it', <CloseForm list={list} side={side} />)}
+      {answered === null || open === 'other' || open === 'close' ? <h4 className={HEAD}>Not from this list</h4> : null}
+      {turn('other', 'Pick another drill', `Pick another drill: ${gapName}`, <OtherDrill gapName={gapName} list={list} held={held} onEnded={card.onEnded} draw={(option) => asOption(option, formOf(option))} />)}
+      {turn('close', 'Close this list', `Close this list: ${gapName}`, <CloseForm list={list} side={side} />)}
     </div>
   );
 }

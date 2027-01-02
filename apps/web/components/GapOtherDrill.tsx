@@ -2,7 +2,7 @@
 
 // A drill the gym runs that is not on the list, chosen with the same form (docs/current/SHADOW_IMPROVE_DESIGN.md 7.2,
 // "Accept"; slice 15c-2b). Drawn by GapOptions.tsx. The gym's drills and a drill's levels are read as the Drill Library reads
-// them. Nothing here was checked against the athlete's limits: the route does that when it is saved, and asks first.
+// them. Nothing here was compared with the athlete's limits: the route does that when it is saved, and asks first.
 
 import Link from 'next/link';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
@@ -17,7 +17,7 @@ const MOVED_ON = 'The library has a newer version of this drill by now. Close th
 /** An answer that ends the card: who is signed in, or what they may open, has changed. */
 const ends = (answer: Awaited<ReturnType<typeof ask>>) => (answer?.status === 401 || answer?.status === 403 ? endOf(answer) : null);
 
-export function OtherDrill({ list, held, onEnded, draw }: Readonly<{ list: Listed; held: boolean; onEnded: CardSide['onEnded']; draw: (option: DrawnOption) => ReactNode }>) {
+export function OtherDrill({ gapName, list, held, onEnded, draw }: Readonly<{ gapName: string; list: Listed; held: boolean; onEnded: CardSide['onEnded']; draw: (option: DrawnOption) => ReactNode }>) {
   const id = useId();
   const [gym, setGym] = useState<GymDrills | 'reading' | 'failed'>('reading');
   const [picked, setPicked] = useState('');
@@ -67,27 +67,26 @@ export function OtherDrill({ list, held, onEnded, draw }: Readonly<{ list: Liste
       {gym.drills.length === 0 ? <p className={SMALL}>There are none.</p> : (
         <div className="field">
           <label className="t-label" style={LABEL} htmlFor={`${id}-drill`}>Drill</label>
-          <select id={`${id}-drill`} className="select" style={TAP} disabled={held} value={picked} onChange={(event) => { read.current.drill = ''; setDetail('reading'); setLevel(''); setPicked(event.target.value); }}>
+          <select aria-label={`Drill: ${gapName}`} id={`${id}-drill`} className="select" style={TAP} disabled={held} value={picked} onChange={(event) => { read.current.drill = ''; setDetail('reading'); setLevel(''); setPicked(event.target.value); }}>
             <option value="">Pick one</option>
-            {gym.drills.map((each) => <option key={each.id} value={each.id}>{each.name}</option>)}
+            {gym.drills.map((each) => <option key={each.id} value={each.id}>{each.here ? `${each.name} (your gym calls it ${each.here})` : each.name}</option>)}
           </select>
         </div>
       )}
       {gym.older.length > 0 ? (
         <p className={SMALL}>Your gym runs an older version of these than the library has now, so they cannot be picked here: {gym.older.join('; ')}. <Link className="underline" href="/coach/drills">Open the Drill Library</Link></p>
       ) : null}
-      <p className={SMALL}>A drill your gym wrote itself, or one that is hidden in the Drill Library, is not here. Give it out with “Assign drill”, as before.</p>
-      <p role="status" className={SMALL}>{!drill ? '' : answer === 'reading' ? 'Loading its levels...' : answer === null ? `This drill ${NOT_LOADED}` : answer === 'moved_on' ? MOVED_ON : levels.length === 0 ? 'It has no level, so it cannot be chosen here.' : ''}</p>
+      <p className={SMALL}>A drill your gym wrote itself, or one it runs that is hidden in the Drill Library, is not here. “Assign drill” is still the way to give those out.</p>
+      <p role="status" className={SMALL}>{!drill ? '' : answer === 'reading' ? 'Loading its levels...' : answer === null ? `This drill ${NOT_LOADED}` : answer === 'moved_on' ? MOVED_ON : levels.length === 0 ? 'It has no level, so it cannot be chosen here.' : option ? `${option.title} is below.` : ''}</p>
       {levels.length > 0 ? (
         <div className="field">
           <label className="t-label" style={LABEL} htmlFor={`${id}-level`}>Level</label>
-          <select id={`${id}-level`} className="select" style={TAP} disabled={held} value={level} onChange={(event) => setLevel(event.target.value)}>
+          <select aria-label={`Level: ${gapName}`} id={`${id}-level`} className="select" style={TAP} disabled={held} value={level} onChange={(event) => setLevel(event.target.value)}>
             <option value="">Pick one</option>
             {levels.map((each) => <option key={each.level} value={each.level}>{each.level}</option>)}
           </select>
         </div>
       ) : null}
-      {option && typeof option.choosing !== 'string' ? <p className={SMALL}>It was not checked against this athlete’s limits yet. That is done when you save, and you are asked about any it goes over.</p> : null}
       {option ? draw(option) : null}
     </div>
   );

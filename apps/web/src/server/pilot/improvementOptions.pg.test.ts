@@ -756,12 +756,13 @@ describe('a choice made from the answer', () => {
     const [drillRoute, libraryRoute] = [await import('@/app/api/pilot/drills/route'), await import('@/app/api/pilot/drill-library/route')];
     const read = async (handler: { GET: (request: NextRequest) => Promise<Response> }, at: string) => await (await handler.GET(new NextRequest(`http://localhost/api/pilot/${at}`, { headers: signedIn('coach') }))).json() as Body;
     const gym = gymDrillsInWords(await read(libraryRoute, 'drill-library'), await read(drillRoute, 'drills'));
-    expect(gym).toEqual({ drills: [{ id: 'no-cue', name: 'Drill no-cue', needsCue: true }, { id: 'pick', name: 'Picked drill', needsCue: false }], older: ['Drill older'] });
+    expect(gym).toEqual({ drills: [{ id: 'no-cue', name: 'Drill no-cue', here: 'gym-no-cue', needsCue: true }, { id: 'pick', name: 'Picked drill', here: 'gym-pick', needsCue: false }], older: ['Drill older'] });
 
     const athlete = await addAthlete('ath-op-other-drill');
     await setCap(athlete, 'conditioned', null);
     const list = wordsOf(await listed('coach', ask(athlete)));
-    const levels = pickedDrillInWords(await read(libraryRoute, 'drill-library?drill_id=pick'), false, list)!.map(({ option }) => option);
+    const levels = (pickedDrillInWords(await read(libraryRoute, 'drill-library?drill_id=pick'), false, list) as Array<{ option: List['options'][number] }>).map(({ option }) => option);
+    expect(pickedDrillInWords(await read(libraryRoute, 'drill-library?drill_id=older'), false, list)).toBe('moved_on');
     for (const [at, level] of (['A', 'B', 'C'] as const).entries()) {
       const page = await library.getDrillWithDetail(GYM, 'pick', level);
       expect([level, levels[at].stopRules]).toEqual([level, [...page!.stop_rules, ...page!.universal_stop_rules].map((rule) => rule.condition_text)]);
