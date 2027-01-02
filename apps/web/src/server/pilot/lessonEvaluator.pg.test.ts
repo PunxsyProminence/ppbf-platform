@@ -990,6 +990,16 @@ describe('with both holds out of the way: what is saved, and the next night from
       expect((await rowsOf(of)).map(({ label, current, evaluation }) => [label, current, evaluation.standing])).toEqual([['improved_after', false, 'standing'], [null, true, 'taken_back']]);
     });
 
+    test('a label under a bar since replaced whose watch the next lesson ends leaves one row with no label', async () => {
+      const { of, org } = await worked();
+      await saveAt(of, 50);
+      await ratify(org, 'calibration');
+      await execution(of, `next-${of.athleteId}`, { actual_start: at(52), actual_end: at(52, '18:30:00') });
+      expect(await saveAt(of, 53)).toEqual(saved({}));
+      expect(await saveAt(of, 53)).toEqual(saved({ outcome: 'unchanged', rows: 0 }));
+      expect((await rowsOf(of)).map(({ label, current, evaluation }) => [label, current, evaluation.standing])).toEqual([['improved_after', false, 'standing'], [null, true, 'watch_ended']]);
+    });
+
     test('a label that no longer stands as high under a bar since replaced is not left, and no weaker one is written', async () => {
       const { of, org } = await worked();
       await saveAt(of, 50);
@@ -1085,16 +1095,23 @@ describe('with both holds out of the way: what is saved, and the next night from
     }
     await execution(elsewhere, `elsewhere-${of.athleteId}`);
     const restedOn = (over: Partial<(typeof takeBack.restedOn)[number]>) => ({ takeBacks: [{ ...takeBack, restedOn: [{ ...takeBack.restedOn[0], ...over }, ...takeBack.restedOn.slice(1)] }] });
+    const said = (row: LadderSnapshotRow) => {
+      const { standing, datesMoved, reasons, about, steps, takenBack, watchEnded, relapsed } = evaluationOf(row);
+      return { standing, datesMoved, reasons, about, steps, takenBack, watchEnded, relapsed };
+    };
     const withEvaluation = (over: Partial<LessonRowEvaluation>): LadderSnapshotRow => ({ ...taken, evaluation: { ...evaluationOf(taken), ...over } });
     const refusals: readonly LadderSnapshotRow[] = [
       ...theirs.map((observationId) => withEvaluation(restedOn({ observationId, sessionId: `day:${dayOf(5)}` }))),
       // Its own report, under another of the athlete's own sessions.
       withEvaluation(restedOn({ sessionId: takeBack.restedOn.find((one) => one.sessionId !== takeBack.restedOn[0].sessionId)!.sessionId })),
+      // The same again, beside the right one.
+      withEvaluation({ takeBacks: [{ ...takeBack, restedOn: [{ ...takeBack.restedOn[0], sessionId: takeBack.restedOn.find((one) => one.sessionId !== takeBack.restedOn[0].sessionId)!.sessionId }, ...takeBack.restedOn] }] }),
       withEvaluation({ takeBacks: [{ ...takeBack, sessionId: 'day:2020-01-01' }] }),
       withEvaluation({ takenBack: [{ rule: 'FAULTS_IN_A_ROW', week: null, at: at(59), sessionId: 'run:made-up' }] }),
       withEvaluation({ about: [`elsewhere-${of.athleteId}`] }), withEvaluation({ about: [lessonOf(other)] }), withEvaluation({ relapsed: ['Somebody'] }),
       withEvaluation({ steps: evaluationOf(taken).steps.map((step) => ({ ...step, demonstrations: [lessonOf(other)] })) }),
       withEvaluation({ alsoWithheld: [{ standing: 'refused', datesMoved: false, reasons: ['LOOK_OUT_OF_DATE'], about: [lessonOf(other)], steps: [], takenBack: [], watchEnded: null, relapsed: [] }] }),
+      withEvaluation({ alsoWithheld: [{ ...said(taken), takenBack: [{ rule: 'FAULTS_IN_A_ROW', week: null, at: at(59), sessionId: 'run:made-up' }] }] }),
       ...(['lesson', 'pattern', 'calibration'] as const).map((bar) => withEvaluation({ judgedUnder: { ...bars, [bar]: BARS[bar] } })),
       { ...taken, lesson: { ...taken.lesson!, label: 'improved_after' } },
     ];
@@ -1107,8 +1124,20 @@ describe('with both holds out of the way: what is saved, and the next night from
       over({ standing: 'no_label', steps: evaluationOf(stands).steps.map((step) => ({ ...step, state: 'not_reached' })) }),
       over({ look: null }), over({ labelled: false }), over({ patternEstablishedWhenBegun: false }), over({ alsoWithheld: [withheld] }),
     ];
-    for (const row of [...refusals, ...unearned]) await expect(save([row])).rejects.toThrow('KNOWLEDGE_LADDER_LESSON_ROW_NOT_ITS_ANSWER');
+    // And one that waits for the review, with anything of its look.
+    await db.query("update pilot.intervention_outcome_reviews set status = 'superseded' where execution_id = $1", [lessonOf(of)]);
+    const waiting = await rowAt(of, 60);
+    expect(evaluationOf(waiting)).toMatchObject({ standing: 'not_answered', reasons: ['REVIEW_MISSING'], look: null, alsoWithheld: [] });
+    const { outcomeId, patternSnapshotId, verdicts } = taken.lesson!;
+    const telling = [
+      { ...waiting, admittedObservationIds: taken.admittedObservationIds.slice(0, 1) },
+      ...[{ outcomeId }, { patternSnapshotId }, { verdicts }].map((column) => ({ ...waiting, lesson: { ...waiting.lesson!, ...column } })),
+      ...[{ look: evaluationOf(taken).look }, { alsoWithheld: [withheld] }].map((more) => ({ ...waiting, evaluation: { ...evaluationOf(waiting), ...more } })),
+    ];
+    expect([outcomeId, patternSnapshotId, verdicts, evaluationOf(taken).look]).not.toContain(null);
+    for (const row of [...refusals, ...unearned, ...telling]) await expect(save([row])).rejects.toThrow('KNOWLEDGE_LADDER_LESSON_ROW_NOT_ITS_ANSWER');
     await save([taken]);
     await save([stands]);
+    await save([waiting]);
   });
 });

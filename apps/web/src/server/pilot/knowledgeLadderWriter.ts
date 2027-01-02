@@ -74,7 +74,7 @@ import { readBehaviourReadingsForEvaluation } from './behaviourObservations';
 import { query, readOnClient, withPoolClient, withTransaction } from './db';
 import { ConflictError } from './errors';
 import { LESSON_LABELS, listActiveLearningPolicies, PATTERN_TIERS, type LessonLabel, type PatternTier } from './learningPolicies';
-import { LESSON_ROW_CODES, type LessonColumns, type LessonRowEvaluation } from './lessonRow';
+import { LESSON_ROW_CODES, type LessonColumns, type LessonRowEvaluation, waits } from './lessonRow';
 import { LESSON_ROWS_HELD } from './lessonRowsHeld';
 import { admitObservations } from './patterns/evidence';
 import { evaluateStoredPatternStanding, observationFromStored, standingBars, type NotEvaluatedReason } from './patterns/fromStore';
@@ -218,8 +218,8 @@ export function assertLessonEvaluation(value: unknown): asserts value is LessonR
 
 // Whether a lesson's evaluation names anything that is not this athlete's own: a report of the behaviour under another session, a
 // session none of them is of, another's lesson, or a bar of another gym. A take-back keeps the reports it rested on, so one revised
-// since is named too (F3, #3005 comment 8149339760), and so is one de-identified since, which is nobody's (N1, 8150056638): the
-// table's own check of the admitted ids would refuse both.
+// since is named too (F3, #3005 comment 8149339760), and so is one de-identified since (N1, 8150056638): the table's own check of the
+// admitted ids would refuse both. Nothing says whose a de-identified report was, so any of this gym and behaviour passes for the athlete's.
 const LESSON_NAMES_OTHERS = `with own as (select o.observation_id, o.session_key from pilot.behaviour_observations o
     where o.organization_id = $1 and (o.athlete_id = $2 or o.deidentified_at is not null) and o.behaviour_key = $3)
   select exists (select 1 from unnest($4::uuid[], $5::text[]) as named(observation_id, session_key)
@@ -245,6 +245,9 @@ async function assertLessonRow(client: Pick<PoolClient, 'query'>, row: LadderSna
   assertLessonEvaluation(evaluation);
   const { judgedUnder: bars, takeBacks } = evaluation;
   const answers = [evaluation, ...evaluation.alsoWithheld];
+  // A row with no answer holds why and the take-backs, and nothing of a look.
+  const saysMore = evaluation.standing === 'not_answered' && (row.admittedObservationIds.length > 0 || (waits(evaluation) && evaluation.alsoWithheld.length > 0)
+    || [evaluation.look, lesson.outcomeId, lesson.patternSnapshotId, lesson.verdicts].some((each) => each !== null));
   const readings = new Map(takeBacks.flatMap((each) => each.restedOn).map((one) => [JSON.stringify([one.observationId, one.sessionId]), one]));
   const [{ others }] = (await client.query<{ others: boolean }>(LESSON_NAMES_OTHERS, [
     row.organizationId, row.athleteId, row.behaviourKey, [...readings.values()].map((one) => one.observationId), [...readings.values()].map((one) => one.sessionId),
@@ -252,7 +255,7 @@ async function assertLessonRow(client: Pick<PoolClient, 'query'>, row: LadderSna
     answers.flatMap((each) => [...each.about, ...each.relapsed, ...each.steps.flatMap((step) => step.demonstrations)]),
     [bars.lesson, bars.pattern, bars.calibration],
   ])).rows;
-  if (others || (lesson.label !== null && lesson.label !== labelOf(evaluation, row))) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROW_NOT_ITS_ANSWER');
+  if (others || saysMore || (lesson.label !== null && lesson.label !== labelOf(evaluation, row))) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROW_NOT_ITS_ANSWER');
 }
 
 /** One row of pilot.knowledge_ladder_snapshots, every column the writer may set. */
@@ -497,7 +500,7 @@ export const PATTERN_ALGORITHM_VERSION = `${PATTERN_ENGINE_VERSION}+${PATTERN_EN
 export const LESSON_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
   'lessons@1': '2a0e69b1e5daf5c1f5780b964d849f7ef840cfcdbca38ad6f9c30b74c98645ce',
   // The same answers; a judging can be stopped, and a row can say that it was (TIME_LIMIT).
-  'lessons@2': '6c97aa3f9d6b90d8744515f6576ba6c45fc657af8e2b1363414b7e4e7ccf16e7',
+  'lessons@2': 'd2ce0ffc3427a20635f298d72e734030099abc86f2759cc617b86ba5ad032571',
 });
 export const LESSON_ENGINE_VERSION = 'lessons@2';
 export const LESSON_ALGORITHM_VERSION = `${LESSON_ENGINE_VERSION}+${LESSON_ENGINE_FINGERPRINTS[LESSON_ENGINE_VERSION].slice(0, 12)}`;
