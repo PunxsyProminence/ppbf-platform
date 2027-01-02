@@ -424,28 +424,26 @@ async function fileStoppedDisclosure(
     );
     const adminOnly = params.disclosure.adminOnly
       || await readOnClient(client, () => conversationAlreadyNamedStaff(params));
-    const fileUnlessOpen = async (sourceType: SafetyEscalationSourceType) => {
-      const input = escalationInput(params, sourceType);
-      // athleteVoiceSeverity gives 'critical' or 'high', so these two are "at least as serious".
-      const open = await client.query(
-        `select 1 from pilot.safety_escalations
-         where organization_id = $1 and athlete_id = $2 and source_type = $3 and status = 'open'
-           and metadata->>'channel' = 'shadow_chat' and severity in ('critical', $4)
-           and ($3 <> 'athlete_voice' or metadata->>'conversation_id' is not distinct from $5::text)
-         limit 1`,
-        [params.organizationId, params.athleteId, sourceType, input.severity, params.conversationId],
-      );
-      return open.rows.length > 0 ? null : fileEscalation(input, client);
-    };
+    const input = escalationInput(params, shadowDisclosureSourceType({ adminOnly }));
+    // athleteVoiceSeverity gives 'critical' or 'high', so these two are "at least as serious".
+    const open = await client.query(
+      `select 1 from pilot.safety_escalations
+       where organization_id = $1 and athlete_id = $2 and source_type = $3 and status = 'open'
+         and metadata->>'channel' = 'shadow_chat' and severity in ('critical', $4)
+         and ($3 <> 'athlete_voice' or metadata->>'conversation_id' is not distinct from $5::text)
+       limit 1`,
+      [params.organizationId, params.athleteId, input.sourceType, input.severity, params.conversationId],
+    );
+    if (open.rows.length > 0) return null;
     // PostgreSQL refuses everything after an error in a transaction, so the
     // second way of filing (23514, below) needs the savepoint.
     await client.query('savepoint shadow_disclosure_first');
     try {
-      return await fileUnlessOpen(shadowDisclosureSourceType({ adminOnly }));
+      return await fileEscalation(input, client);
     } catch (error) {
       if ((error as { code?: unknown }).code !== '23514') throw error;
       await client.query('rollback to savepoint shadow_disclosure_first');
-      return fileUnlessOpen('athlete_voice');
+      return fileEscalation(escalationInput(params, 'athlete_voice'), client);
     }
   });
 }

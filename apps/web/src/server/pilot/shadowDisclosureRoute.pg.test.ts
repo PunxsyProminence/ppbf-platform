@@ -645,10 +645,11 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
     expect(await kinds()).toEqual(['shadow_disclosure critical']);
   });
 
-  test('five in a row file one; after an admin takes it up, a new one files one more', async () => {
+  test('five in a row, in two chats, file one; after an admin takes it up, a new one files one more', async () => {
     await open('ppbf_test_stopped_five');
+    const { body: { conversationId } } = await sendAsAthlete('How do I throw a better jab?');
     await spend();
-    for (let i = 0; i < 5; i += 1) await stopped(KILL);
+    for (const chat of [undefined, undefined, conversationId, conversationId, undefined]) await stopped(KILL, chat);
     expect(await kinds()).toEqual(['shadow_disclosure critical']);
 
     await acknowledgeEscalation(ORG_ID, (await alerts())[0].escalation_id, ORG_ADMIN);
@@ -668,6 +669,18 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
     expect(boundFailures()).toBe(0);
   });
 
+  // Each holds one of the pool's ten connections while it waits for the lock. If
+  // the one with the lock needed a second, none could move.
+  test('more at once than the pool has connections file one', async () => {
+    await open('ppbf_test_stopped_burst', async (admin) => {
+      await admin.query(`alter database ppbf_test_stopped_burst set lock_timeout = '3s'`);
+    });
+    await spend();
+    await Promise.all(Array.from({ length: 24 }, () => stopped(KILL)));
+    expect(await kinds()).toEqual(['shadow_disclosure critical']);
+    expect(boundFailures()).toBe(0);
+  });
+
   test('a more serious one still files over an open lower one; a lower one does not file over an open critical one', async () => {
     await open('ppbf_test_stopped_grades');
     await spend();
@@ -682,15 +695,20 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
     expect(await kinds()).toEqual(['shadow_disclosure critical']);
   });
 
-  test('an open alert that only admins see does not stop one the coach should see (another chat)', async () => {
-    await open('ppbf_test_stopped_audience');
-    const first = await sendAsAthlete(COACH_HITS);
-    expect(first.status).toBe(200);
-    await spend();
-    await stopped(KILL);
-    expect(await kinds()).toEqual(['athlete_voice critical', 'shadow_disclosure critical']);
-    expect(await coachReads()).toEqual([(await alerts())[1].escalation_id]);
-  });
+  // Either way round: the chat that named staff has an id and this one has none, or the reverse.
+  test.each(['the new chat', 'the chat with an id'])(
+    'an open alert that only admins see does not stop one the coach should see, in another chat (%s)',
+    async (which) => {
+      const fresh = which === 'the new chat';
+      await open(`ppbf_test_stopped_audience_${fresh ? 'new' : 'id'}`);
+      const { body: { conversationId } } = await sendAsAthlete(fresh ? COACH_HITS : 'How do I throw a better jab?');
+      await spend();
+      if (!fresh) await stopped(COACH_HITS);
+      await stopped(KILL, fresh ? undefined : conversationId);
+      expect(await kinds()).toEqual(['athlete_voice critical', 'shadow_disclosure critical']);
+      expect(await coachReads()).toEqual([(await alerts())[1].escalation_id]);
+    },
+  );
 
   test('only an open SHADOW-chat alert about this athlete in this gym counts', async () => {
     await open('ppbf_test_stopped_others');

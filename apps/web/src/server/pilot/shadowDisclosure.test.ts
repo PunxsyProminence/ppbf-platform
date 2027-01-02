@@ -391,6 +391,16 @@ describe('fileShadowDisclosureEscalation', () => {
     expect(mockFileEscalation).toHaveBeenCalledTimes(1);
   });
 
+  // Inside the limits nothing changed with T2-limit: only a stopped message is
+  // bounded, and only a stopped one is held for admins when the look-up fails.
+  test('inside the limits, a failed look for named staff still files nothing and throws', async () => {
+    jest.mocked(queryOne).mockRejectedValueOnce(Object.assign(new Error('connection lost'), { code: '08006' }));
+    const disclosure = detectShadowDisclosure('My dad hits me', 'athlete')!;
+    await expect(fileShadowDisclosureEscalation({ organizationId: 'org-1', athleteId: 'ATH-1', conversationId: 'conv-1', disclosure }))
+      .rejects.toThrow('connection lost');
+    expect(mockFileEscalation).not.toHaveBeenCalled();
+  });
+
   test('no athlete record files nothing', async () => {
     const disclosure = detectShadowDisclosure('My dad hits me', 'athlete')!;
     await expect(fileShadowDisclosureEscalation({ organizationId: 'org-1', athleteId: null, conversationId: null, disclosure }))
