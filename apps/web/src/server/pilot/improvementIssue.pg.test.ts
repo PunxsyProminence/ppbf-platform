@@ -814,6 +814,25 @@ describe('a workout', () => {
     expect(await give(second.of)).toEqual(workoutIssued(second.of, 3));
   });
 
+  test('a drill it brings up is taken for itself: while anyone holds it, even to read it, it is try again at once', async () => {
+    const { of } = await ofWorkout('held', await toBringIn('wh'));
+    const other = await connect();
+    try {
+      await other.query('begin');
+      await other.query(`select 1 from pilot.drills where drill_id = 'g-wh-behind' for share`);
+      const from = Date.now();
+      expect(await nothingWritten(() => give(of))).toEqual(TRY_AGAIN);
+      expect(Date.now() - from).toBeLessThan(1_800);
+      // One it only gives out may be read by others meanwhile.
+      await other.query('rollback');
+      await other.query('begin');
+      await other.query(`select 1 from pilot.drills where drill_id = 'g-jab' for share`);
+      expect(await give(of)).toEqual(workoutIssued(of, 3, { adopted_drills: ['wh-new'], updated_drills: ['wh-behind'] }));
+    } finally {
+      await other.end();
+    }
+  });
+
   test('asked for a gap, it leaves the gap as it was, as today\'s button does; and the athlete and the parent are told nothing of the list', async () => {
     await addWorkout('t-child', [['jab', 'B']]);
     const gap = await addGap(CHILD);
