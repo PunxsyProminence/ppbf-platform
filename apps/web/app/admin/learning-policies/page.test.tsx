@@ -282,22 +282,22 @@ describe('the gap-outcome verdict bar', () => {
   });
 });
 
-// The lesson bar is shown as the approved v2 set (OD-2026-12-27-006), with no button: that waits for the nightly job to be live
-// (#3005 comment 8297970533).
+// The lesson bar is the approved v2 set (OD-2026-12-27-006), put in force like the others since the nightly job judges by it
+// (#3005 comment 8308819050).
 describe('the lesson bar', () => {
   const lessonSection = () => screen.getByRole('region', { name: 'Lesson results' });
   const stored = (parameters: unknown) => withPolicies([{
     policy_id: 'p-lesson', policy_kind: 'athlete_lesson', version: 1, status: 'active',
     ratified_at: '2026-12-28T15:00:00.000Z', parameters, citations: [],
   }]);
+  const NOTE = 'No screen shows an answer from this bar yet.';
+  const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST');
 
-  test('it is shown with its numbers, who approved which, every cited source, and that it cannot be put in force yet', async () => {
+  test('it is shown with its numbers, who approved which, every cited source, and that no screen shows an answer from it yet', async () => {
     render(<LearningBarsPage />);
     const region = await waitFor(() => lessonSection());
     expect(await within(region).findByText('Not in force')).toBeInTheDocument();
-    expect(within(region).getByText(
-      'No screen shows an answer from this bar yet. It cannot be put in force from here yet.',
-    )).toBeInTheDocument();
+    expect(within(region).getByText(NOTE)).toBeInTheDocument();
     expect(within(region).getByText(/Compares 5\+ sessions before a lesson with 5\+ after/)).toBeInTheDocument();
     expect(within(region).getByText(/Check 1: 96%\+ .*at 0\.05.*\(\|tau\| above 0\.2\)/)).toBeInTheDocument();
     expect(within(region).getByText(/It misses most lessons that worked/)).toBeInTheDocument();
@@ -307,40 +307,61 @@ describe('the lesson bar', () => {
     for (const citation of APPROVED_LESSON_POLICY_V2_CITATIONS) {
       expect(within(region).getByText(citation.source)).toBeInTheDocument();
     }
-    expect(screen.queryByText(/not offered yet/)).toBeNull();
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
     expect(screen.getAllByRole('region').map((item) => item.getAttribute('aria-labelledby'))).toEqual([
       'bar-pattern_formation', 'bar-observer_calibration', 'bar-athlete_lesson', 'bar-gap_outcome_verdict',
     ]);
   });
 
-  test('no button for it, for the admin who can put the other three in force', async () => {
+  test('the organization admin on Microsoft confirms, and the approved v2 set and its sources are sent exactly as approved', async () => {
     render(<LearningBarsPage />);
     const region = await waitFor(() => lessonSection());
-    expect(await within(region).findByText('Not in force')).toBeInTheDocument();
-    expect(await screen.findAllByRole('button', { name: 'Put in force' })).toHaveLength(3);
-    expect(within(region).queryByRole('button')).toBeNull();
+    fireEvent.click(await within(region).findByRole('button', { name: 'Put in force' }));
+    expect(posts()).toHaveLength(0);
+    fireEvent.click(within(region).getByRole('button', { name: 'Yes, put Lesson results in force' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(JSON.parse(String(posts()[0][1].body))).toEqual({
+      kind: 'athlete_lesson', parameters: APPROVED_LESSON_POLICY_V2, citations: APPROVED_LESSON_POLICY_V2_CITATIONS,
+    });
   });
 
-  test('a saved v2 set reads as saved, never as in force, and still says no screen shows an answer from it', async () => {
+  test('cancel sends nothing, and a refused save shows the server\'s reason and leaves it not in force', async () => {
+    fetchMock = jest.fn((url: string, init?: RequestInit) => (init?.method === 'POST'
+      ? respond({ ok: false, error: 'Only an admin of this gym can ratify a bar.' }, false)
+      : respond({ ok: true, policies: [] })));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(<LearningBarsPage />);
+    const region = await waitFor(() => lessonSection());
+    fireEvent.click(await within(region).findByRole('button', { name: 'Put in force' }));
+    fireEvent.click(within(region).getByRole('button', { name: 'Cancel' }));
+    expect(posts()).toHaveLength(0);
+    fireEvent.click(within(region).getByRole('button', { name: 'Put in force' }));
+    fireEvent.click(within(region).getByRole('button', { name: 'Yes, put Lesson results in force' }));
+    expect(await within(region).findByText(/Only an admin of this gym can ratify a bar/)).toBeInTheDocument();
+    expect(within(region).getByText('Not in force')).toBeInTheDocument();
+  });
+
+  test('in force, it shows its version, offers no second button, and still says no screen shows an answer from it', async () => {
     // Keys in another order, as the database returns them.
     stored({ engineFields: Object.fromEntries(Object.entries(APPROVED_LESSON_POLICY_V2.engineFields).reverse()), bar: APPROVED_LESSON_POLICY_V2.bar });
     render(<LearningBarsPage />);
     const region = await waitFor(() => lessonSection());
-    expect(await within(region).findByText(/^Saved: version 1, since /)).toBeInTheDocument();
-    expect(within(region).queryByText(/in force/i)).toBeNull();
-    expect(within(region).getByText('No screen shows an answer from this bar yet.')).toBeInTheDocument();
+    expect(await within(region).findByText(/^In force: version 1, since /)).toBeInTheDocument();
+    expect(within(region).getByText(NOTE)).toBeInTheDocument();
     expect(within(region).queryByRole('button')).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Put in force' })).toHaveLength(3);
   });
 
   test.each([['a v1 lesson bar', APPROVED_LESSON_POLICY_V2.bar], ['no parameters', null],
     ['other engine numbers', { ...APPROVED_LESSON_POLICY_V2, engineFields: { ...APPROVED_LESSON_POLICY_V2.engineFields, minimumNonoverlap: 0.9 } }]])(
-    'a stored row with %s does not read as this bar saved',
+    'a stored row with %s does not read as this bar in force, and this one is offered',
     async (_label, parameters) => {
       stored(parameters);
       render(<LearningBarsPage />);
       const region = await waitFor(() => lessonSection());
       expect(await within(region).findByText('Not in force')).toBeInTheDocument();
-      expect(within(region).queryByText(/(In force|Saved): version/)).toBeNull();
+      expect(within(region).queryByText(/In force: version/)).toBeNull();
+      expect(within(region).getByRole('button', { name: 'Put in force' })).toBeInTheDocument();
     },
   );
 });

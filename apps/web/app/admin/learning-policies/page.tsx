@@ -30,10 +30,9 @@ import s from './SwitchPanel.module.css';
 // SHADOW U5 step 4 adds the gap-outcome verdict bar (OD-2026-12-23-001), put in
 // force here by the organization admin (D5 of OD-2026-12-20-004).
 // The lesson bar is the v2 set (OD-2026-12-27-006). A v1 lesson bar saved before
-// #3009 is not it, so it does not show as saved here. It is shown without
-// "Put in force": that waited for the lesson evaluator (OD-2026-12-27-006;
-// App Overwatch, #3013 comment 8125884498), and now for the nightly job that
-// asks it to be live (#3005 comment 8297970533).
+// #3009 is not it, so it reads "Not in force" and the v2 set is offered. In
+// force, the nightly job judges the gym's lessons by it
+// (knowledgeLadderSweep.ts). Its `note` says what no screen shows yet.
 
 type Kind = 'pattern_formation' | 'athlete_lesson' | 'observer_calibration' | 'gap_outcome_verdict';
 
@@ -88,12 +87,9 @@ interface Bar {
   /** The approved sources, sent with the bar exactly as approved. */
   readonly citations: readonly { readonly source: string; readonly note?: string }[];
   readonly lines: readonly string[];
-  /** Why this bar cannot be put in force from here yet. Set, it is shown and there is no button. */
-  readonly waits?: string;
+  /** Said of the bar whether or not it is in force. */
+  readonly note?: string;
 }
-
-/** Said of a bar that `waits`, saved or not. A saved one is not called in force: nothing uses it (#3013 comment 8129310674). */
-const UNREAD_BAR = 'No screen shows an answer from this bar yet.';
 
 const BARS: readonly Bar[] = [
   {
@@ -126,7 +122,7 @@ const BARS: readonly Bar[] = [
     title: 'Lesson results',
     parameters: APPROVED_LESSON_POLICY_V2,
     citations: APPROVED_LESSON_POLICY_V2_CITATIONS,
-    waits: 'It cannot be put in force from here yet.',
+    note: 'No screen shows an answer from this bar yet.',
     lines: [
       'It misses most lessons that worked: in made-up test data it found about 1 in 3, and the same-time-of-day rule, not in that test, can only lower it. "No effect found" never means the lesson failed.',
       `Compares ${lesson.baselinePoints}+ sessions before a lesson with ${lesson.afterPoints}+ after, recorded by the same coaches `
@@ -164,13 +160,9 @@ const BARS: readonly Bar[] = [
 
 const ENDPOINT = '/api/pilot/admin/learning-policies';
 
-/**
- * How a bar's knife switch stands in the new look: closed only for a bar the page calls in force. A bar that nothing in the
- * app reads has no wires, saved or not, and one whose state is not known has no blade at all.
- */
-function switchOf(known: boolean, inForce: boolean, waits: boolean): string {
+/** How a bar's knife switch stands in the new look: closed only for a bar the page calls in force, and no blade where its state is not known. */
+function switchOf(known: boolean, inForce: boolean): string {
   if (!known) return s.unknown;
-  if (waits) return s.unwired;
   return inForce ? s.closed : s.open;
 }
 
@@ -285,18 +277,18 @@ function LearningBars() {
             <section
               key={bar.kind}
               aria-labelledby={headingId}
-              {...hang('mt-[var(--s5)] border border-[var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]', `${s.slab} ${switchOf(policies !== null || inForce !== null, inForce !== null, Boolean(bar.waits))}`)}
+              {...hang('mt-[var(--s5)] border border-[var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]', `${s.slab} ${switchOf(policies !== null || inForce !== null, inForce !== null)}`)}
               {...(newLook ? { 'data-paper': true } : {})}
             >
               <h2 id={headingId} {...(newLook ? { className: s.plate } : { className: 't-title', style: { fontSize: 'var(--t-lg)' } })}>{bar.title}</h2>
               {(policies || inForce) && (
                 <p {...hang('t-body mt-[var(--s2)]', s.state)} ref={newLook && saved[bar.kind] ? intoSight : undefined}>
                   {inForce
-                    ? `${bar.waits ? 'Saved' : 'In force'}: version ${inForce.version}, since ${formatGymDateTime(inForce.ratified_at) ?? inForce.ratified_at}`
+                    ? `In force: version ${inForce.version}, since ${formatGymDateTime(inForce.ratified_at) ?? inForce.ratified_at}`
                     : 'Not in force'}
                 </p>
               )}
-              {bar.waits && <p {...hang('t-body mt-[var(--s2)]', `t-body ${s.waits}`)}>{UNREAD_BAR}{!inForce && ` ${bar.waits}`}</p>}
+              {bar.note && <p {...hang('t-body mt-[var(--s2)]', `t-body ${s.note}`)}>{bar.note}</p>}
               <ul {...hang('t-body mt-[var(--s3)] list-disc pl-[var(--s5)] text-[color:var(--bone-300)]', `t-body ${s.lines}`)}>
                 {bar.lines.map((line) => <li key={line}>{line}</li>)}
               </ul>
@@ -315,7 +307,7 @@ function LearningBars() {
                   </li>
                 ))}
               </ul>
-              {mayRatify && policies && !inForce && !bar.waits && (
+              {mayRatify && policies && !inForce && (
                 <div {...hang('mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]', s.throw)}>
                   {confirming === bar.kind ? (
                     <>

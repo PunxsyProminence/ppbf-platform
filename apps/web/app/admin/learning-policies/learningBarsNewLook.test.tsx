@@ -85,7 +85,7 @@ async function bothWays(server: Server, steps: (() => Promise<void>)[] = []) {
   return last;
 }
 /** How each switch stands, in the order of the panel. */
-const switches = () => TITLES.map((title) => slab(title).className.split(' ').find((one) => ['closed', 'open', 'unwired', 'unknown'].includes(one)));
+const switches = () => TITLES.map((title) => slab(title).className.split(' ').find((one) => ['closed', 'open', 'unknown'].includes(one)));
 
 beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
@@ -93,15 +93,15 @@ afterEach(cleanup);
 const SAVED_LESSON = kept('athlete_lesson', { parameters: APPROVED_LESSON_POLICY_V2 });
 describe('says, offers and asks for what the old look does, and closes a switch only on a bar that is in force', () => {
   it.each([
-    ['nothing in force', {}, 'P Not in force', ['open', 'open', 'unwired', 'open']],
-    ['one in force, and the lesson bar saved, which nothing reads', { lists: [[kept('pattern_formation'), SAVED_LESSON]] }, /^P In force: version 2, since /, ['closed', 'open', 'unwired', 'open']],
-    ['an old lesson bar saved, and one that was superseded', { lists: [[kept('athlete_lesson'), kept('gap_outcome_verdict', { status: 'superseded' })]] }, 'P Not in force', ['open', 'open', 'unwired', 'open']],
+    ['nothing in force', {}, 'P Not in force', ['open', 'open', 'open', 'open']],
+    ['two in force, the lesson bar one of them', { lists: [[kept('pattern_formation'), SAVED_LESSON]] }, /^P In force: version 2, since /, ['closed', 'open', 'closed', 'open']],
+    ['an old lesson bar saved, and one that was superseded', { lists: [[kept('athlete_lesson'), kept('gap_outcome_verdict', { status: 'superseded' })]] }, 'P Not in force', ['open', 'open', 'open', 'open']],
     ['the list on its way', { lists: ['waiting'] }, 'P Reading the bars…', ['unknown', 'unknown', 'unknown', 'unknown']],
     ['a list that failed', { lists: ['fails'] }, 'SPAN Forbidden: role not allowed', ['unknown', 'unknown', 'unknown', 'unknown']],
     ['a list that never came', { lists: ['lost'] }, 'SPAN Failed to fetch', ['unknown', 'unknown', 'unknown', 'unknown']],
-    ['a coach reading', { who: { ...ADMIN, role: 'coach' } }, /^P Only the gym's organization admin/, ['open', 'open', 'unwired', 'open']],
-    ['an admin on a PIN', { who: { ...ADMIN, authProvider: 'ppbf_local' } }, /^P Only the gym's organization admin/, ['open', 'open', 'unwired', 'open']],
-    ['who is reading not known yet', { who: { loading: true, role: null } }, 'P Not in force', ['open', 'open', 'unwired', 'open']],
+    ['a coach reading', { who: { ...ADMIN, role: 'coach' } }, /^P Only the gym's organization admin/, ['open', 'open', 'open', 'open']],
+    ['an admin on a PIN', { who: { ...ADMIN, authProvider: 'ppbf_local' } }, /^P Only the gym's organization admin/, ['open', 'open', 'open', 'open']],
+    ['who is reading not known yet', { who: { loading: true, role: null } }, 'P Not in force', ['open', 'open', 'open', 'open']],
   ] as [string, Server, string | RegExp, string[]][])('with %s', async (_what, server, says, stand) => {
     const seen = await bothWays(server);
     expect(seen.words.some((one) => (typeof says === 'string' ? one === says : says.test(one)))).toBe(true);
@@ -127,7 +127,15 @@ describe('says, offers and asks for what the old look does, and closes a switch 
     expect(seen.asked[1]).toContain('POST /api/pilot/admin/learning-policies include {"content-type":"application/json"} {"kind":"observer_calibration","parameters":{');
     expect(seen.alerts).toHaveLength(alerts);
     for (const one of seen.alerts) expect(one).toMatch(/^Coach calibration /);
-    expect(switches()).toEqual(['open', stands, 'unwired', 'open']);
+    expect(switches()).toEqual(['open', stands, 'open', 'open']);
+  });
+
+  it('puts the lesson bar in force as it does the others', async () => {
+    const seen = await bothWays({ lists: [[], 'waiting'] }, [
+      () => press('Lesson results', 'Put in force'), () => press('Lesson results', 'Yes, put Lesson results in force'),
+    ]);
+    expect(seen.asked[1]).toContain('{"kind":"athlete_lesson","parameters":{');
+    expect(switches()).toEqual(['open', 'open', 'closed', 'open']);
   });
 
   it('keeps a saved bar in force when the list cannot be read again, and says nothing of the others', async () => {

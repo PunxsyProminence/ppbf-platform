@@ -33,8 +33,8 @@ import type { ApprovedLessonPolicySet, RatifiedLessonBar } from './lessonPolicyC
 // lesson bar is the exception: the save takes only the v2 set, the v1 bar with
 // its engine fields (lessonPolicyApprovedV2.ts, OD-2026-12-27-006), because the
 // v1 bar alone converts to nothing (SIA-07; D5 of OD-2026-12-20-004). App
-// Overwatch opened the save to it (#3013 comment 8122290124); no screen sends it
-// until the lesson evaluator is built (8125884498).
+// Overwatch opened the save to it (#3013 comment 8122290124), and the Learning
+// Bars page sends it (#3005 comment 8308819050).
 //
 // A fourth kind, gap_outcome_verdict (SHADOW U5 step 4): the v2 gap-outcome
 // verdict bar, NAP floor 0.96 and |Kendall tau| ceiling 0.9, for Rule 7 energy

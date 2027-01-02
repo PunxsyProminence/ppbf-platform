@@ -144,13 +144,13 @@ test('part of SIA-04: the nightly job is the one caller of the lesson evaluator'
   expect(naming(SERVER, 'evaluateLessons')).toEqual([evaluator]);
 });
 
-test('SIA-07: one client file names the bars route, and its lesson bar has no "Put in force" until the evaluator is built (#3013 comment 8125884498)', () => {
+test('SIA-07: one client file names the bars route, and it puts the approved v2 lesson bar in force like the others (#3005 comment 8308819050)', () => {
   const page = 'app/admin/learning-policies/page.tsx';
   expect(CLIENT.filter((file) => /api\/pilot\/admin\/learning-policies/.test(code(file)))).toEqual([page]);
-  // The page posts a bar only from its button, and a bar with a reason to wait gets no button (page.test.tsx renders it).
+  // The page posts a bar only from its button, which every bar that is not in force has for the admin (page.test.tsx renders it).
   expect(code(page).match(/putInForce\(/g)).toHaveLength(2);
-  expect(code(page)).toMatch(/mayRatify && policies && !inForce && !bar\.waits && \(/);
-  expect(code(page)).toMatch(/kind: 'athlete_lesson',(?:(?!kind: ')[\s\S])*\bwaits: '/);
+  expect(code(page)).toMatch(/mayRatify && policies && !inForce && \(/);
+  expect(code(page)).toMatch(/kind: 'athlete_lesson',(?:(?!kind: ')[\s\S])*\bparameters: APPROVED_LESSON_POLICY_V2,/);
 });
 
 // The caller, since #3062. This case replaced the pair that looked for one. What the read answers is tested against
