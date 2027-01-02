@@ -188,8 +188,7 @@ async function loadAthlete(client: PoolClient, organizationId: string, number: n
   };
   if (found) return { ...said, result: 'already_there' };
   if (said.standing !== 'established') throw new NotKept({ ...said, result: 'refused', reason: 'NOT_ESTABLISHED' });
-  if (!apply) throw new NotKept({ ...said, result: 'would_load' });
-  return { ...said, result: 'loaded' };
+  return { ...said, result: apply ? 'loaded' : 'would_load' };
 }
 
 interface Lesson {
@@ -255,8 +254,7 @@ async function loadAfterLesson(client: PoolClient, organizationId: string, numbe
   const refused = refusals.find(([is]) => is);
   if (refused) throw new NotKept({ ...said, result: 'refused', reason: refused[1] });
   await writeReports(client, organizationId, athlete.id, sessions);
-  if (!apply) throw new NotKept({ ...said, result: 'would_load' });
-  return { ...said, result: 'loaded' };
+  return { ...said, result: apply ? 'loaded' : 'would_load' };
 }
 
 /** The gym is there and active, and both bars its standings need are in force; else why not. Read only. */
@@ -280,7 +278,12 @@ export async function loadMadeUpLessonHistory(
   const refused = await withTransaction((client) => gymRefusal(client, input.organizationId));
   const lines: (AthleteLine | AfterLessonLine)[] = [];
   for (let number = 1; !refused && number <= input.athletes; number += 1) {
-    const line = await withTransaction<AthleteLine | AfterLessonLine>((client) => loadOne(client, input.organizationId, number, input.apply, now)).catch((error) => {
+    const line = await withTransaction<AthleteLine | AfterLessonLine>(async (client) => {
+      const done = await loadOne(client, input.organizationId, number, input.apply, now);
+      // Whatever it found: readying the gym may have written a row too.
+      if (!input.apply) throw new NotKept(done);
+      return done;
+    }).catch((error) => {
       if (error instanceof NotKept) return error.line;
       if (error instanceof Refusal) return { athlete: number, result: 'refused' as const, reason: error.message, ...nothing };
       throw error;
