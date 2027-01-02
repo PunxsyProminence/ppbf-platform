@@ -389,7 +389,7 @@ async function statements(run: () => Promise<unknown>): Promise<string[]> {
 
 describe('the one transaction', () => {
   // The lessons that have a row are looked up by it, so the row can be replaced; there is none here.
-  test('no lesson bar in force, or a behaviour that is not better less often: said by name, and no execution or report is read', async () => {
+  test('no lesson bar in force, or a behaviour that is not better less often: said by name, and no report is read, nor a lesson but its id', async () => {
     // The same behaviour name in another gym, better less often there and stored first, says nothing here.
     for (const next of [made + 2, made + 3]) {
       await insert('behaviour_keys', {
@@ -400,7 +400,9 @@ describe('the one transaction', () => {
     for (const [of, reason] of [[noBar, 'NO_LESSON_BAR_IN_FORCE'], [more, 'BETTER_IS_NOT_LESS_OFTEN'], [unknown, 'BETTER_IS_NOT_LESS_OFTEN']] as const) {
       await execution(of, `stopped-${of.athleteId}`);
       const sent = await statements(async () => expect(await evaluateLessons(of)).toMatchObject({ state: 'not_judged', reason }));
-      expect(sent.filter((text) => /from pilot\.intervention_executions|behaviour_observations/.test(text))).toEqual([]);
+      expect(sent.filter((text) => /behaviour_observations/.test(text))).toEqual([]);
+      expect(sent.filter((text) => /from pilot\.intervention_executions/.test(text))).toEqual(
+        reason === 'NO_LESSON_BAR_IN_FORCE' ? [] : [expect.stringMatching(/^select e\.execution_id from pilot\.intervention_executions/)]);
       expect(sent.filter((text) => /knowledge_ladder_snapshots/.test(text))).toHaveLength(reason === 'NO_LESSON_BAR_IN_FORCE' ? 0 : 1);
     }
   });
@@ -425,9 +427,9 @@ describe('the one transaction', () => {
     expect(sent.slice(0, 2)).toEqual(['BEGIN', 'set transaction isolation level repeatable read, read only']);
     listPolicies.mockImplementation(readPolicies);
     const real = await statements(() => evaluateLessons(of));
-    expect(real.slice(0, 2)).toEqual(['BEGIN', 'set transaction isolation level repeatable read, read only']);
-    expect(real.filter((text) => text === 'BEGIN')).toHaveLength(1);
-    expect(real.at(-1)).toBe('COMMIT');
+    expect(real[0]).toBe('begin isolation level repeatable read, read only');
+    expect(real.filter((text) => /^begin/i.test(text))).toHaveLength(1);
+    expect(real.at(-1)).toBe('commit');
     await withTransaction(async (client) => {
       await client.query('set transaction isolation level repeatable read, read only');
       refusal = await client.query('delete from pilot.behaviour_observations').catch((error: { code?: string }) => error.code);
@@ -875,7 +877,7 @@ describe('with both holds out of the way: what is saved, and the next night from
       }
       const sent = await statements(async () => expect(await saveAt(of, 50, { dryRun: true })).toEqual(saved({ outcome: 'would_write' })));
       // All of it in transactions that can write nothing.
-      expect(sent.filter((text) => /^begin|^set transaction/i.test(text))).toEqual(['BEGIN', 'set transaction isolation level repeatable read, read only', 'begin isolation level read committed read only']);
+      expect(sent.filter((text) => /^begin|^set transaction/i.test(text))).toEqual(['begin isolation level repeatable read, read only', 'begin isolation level read committed read only']);
       expect(await rowsOf(of)).toEqual([]);
       expect(await saveAt(of, 50)).toEqual(saved({}));
     });

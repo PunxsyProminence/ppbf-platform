@@ -496,7 +496,7 @@ describe('the engine version saved in algorithm_version', () => {
     const LESSON_HISTORY = {
       'lessons@1': '2a0e69b1e5daf5c1f5780b964d849f7ef840cfcdbca38ad6f9c30b74c98645ce',
       'lessons@2': '548246435a9d998d5914c7610ed866be700bc75fdee81b75920e44a2f7c56787',
-      'lessons@3': '9068eda36abb05208f01bf224635918bc1e060df199ad99610478cc60c2c93ff',
+      'lessons@3': '1fa982f42d5433a22fceef9a6441d310932434d7457a7a8b96afcebd68884682',
     };
     const LESSONS: Scope = {
       roots: [`${PILOT}lessonJudgement.ts`, `${PILOT}lessonLedgerInputs.ts`, `${PILOT}lessonRow.ts`],
@@ -504,6 +504,7 @@ describe('the engine version saved in algorithm_version', () => {
       outside: {
         'src/lib/gymTime.ts': (text) => text,
         [`${PILOT}lessonEvaluator.ts`]: (text) => [
+          statement(text, 'const BEGUN = '),
           region(text, 'async function readExecutions('), region(text, 'async function readSaved('), region(text, 'async function readVisitDays('),
           region(text, 'export async function readLessonRecord('), statement(text, 'const samePatternBars = '), region(text, 'function underBars('), region(text, 'function evaluateRecord('),
         ].join('\n'),
@@ -560,7 +561,7 @@ describe('the engine version saved in algorithm_version', () => {
       ...['lessonJudgement.ts', 'lessonLabelStep.ts', 'lessonTestedRange.ts', 'patterns/lessons.ts', 'patterns/inference/singleCase.ts',
         'patterns/inference/recurrence.ts', 'patterns/lessonCalibration.ts', 'lessonLedgerInputs.ts', 'patterns/fromLedger.ts', 'lessonRow.ts']
         .map((file) => [file, PILOT + file, (text: string) => `${text}\n// changed`] as const),
-      ['which lessons are read', `${PILOT}lessonEvaluator.ts`, (text: string) => text.replace("e.status <> 'superseded'\n        and (p.behaviour_key", "true\n        and (p.behaviour_key")],
+      ['which lessons are read', `${PILOT}lessonEvaluator.ts`, (text: string) => text.replace("`e.status <> 'superseded' and ", '`')],
       ['which bars a saved label keeps', `${PILOT}lessonEvaluator.ts`, (text: string) => text.replace("status: 'active' as const", 'status: policy.status')],
       ['the replaced reports', `${PILOT}behaviourObservations.ts`, (text: string) => text.replace(/(ReadingsWithReplaced\([\s\S]*?) and o\.deidentified_at is null/, '$1')],
       ['the visits', `${PILOT}attendancePrecedence.ts`, (text: string) => text.replace('and ($4::date is null or attendance_date <= $4::date)\n     order by', 'order by')],

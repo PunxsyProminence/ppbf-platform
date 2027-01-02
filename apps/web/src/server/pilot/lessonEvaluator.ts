@@ -82,7 +82,7 @@ interface ReadRecord extends LessonRecord {
   readonly saved: readonly SavedLesson[];
   /** Every version of the gym's bars, when a lesson here was ever given a label. */
   readonly everyPolicy: readonly LearningPolicyRow[];
-  /** The lessons on the behaviour, when the judging stops before any is read: only to count them. */
+  /** The lessons on the behaviour, when the judging stops before any is read: only to count them. None with no lesson bar: the outcome says that. */
   readonly notRead: readonly string[];
 }
 
