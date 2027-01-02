@@ -1,8 +1,8 @@
 import type { Page } from '@playwright/test';
 import { aMoment, DESK, expect, job, leavesSignIn, PHONE, step, typePin, type Walk } from './walk';
 import { sql } from './offlineCopy';
-import { emailedSignInLink, ending, gymDay, makeAdmin, makeAthlete, makeCoach, PIN, type Person } from './people';
-import { makeChildRecords, makeEscalation, makeFamilyParent, makeShadowReview, signInOfficeAdmin } from './people.office';
+import { emailedSignInLink, ending, gymDay, makeAdmin, makeAthlete, makeCoach, makeParent, PIN, type Person } from './people';
+import { makeChildRecords, makeEscalation, makeShadowReview } from './people.office';
 
 /* AD: the office, on a desk computer. */
 
@@ -66,7 +66,7 @@ async function pinRefused(walk: Walk, accountId: string, pin: string): Promise<v
 
 job('AD3', async (walk) => {
   const coach = await makeCoach();
-  const { page } = await signInOfficeAdmin(walk);
+  const { page } = await walk.signInOffice();
   const tag = ending();
   const byHand = { id: `walk-hand-${tag}`, name: `Hand Added ${tag}`, signIn: `ring${tag}` };
   const sheet = [
@@ -168,7 +168,7 @@ job('AD6', async (walk) => {
   const newCoach = await makeCoach('Coach Nia');
   const cover = await makeCoach('Coach Cover');
   const athlete = await makeAthlete({ coach });
-  const { admin, page } = await signInOfficeAdmin(walk);
+  const { admin, page } = await walk.signInOffice();
   const title = `Office class ${ending()}`;
   const day = gymDay(1);
 
@@ -272,7 +272,7 @@ async function invitedSignsIn(walk: Walk, email: string, role: Person['role']): 
 }
 
 job('AD2', async (walk) => {
-  const { page } = await signInOfficeAdmin(walk);
+  const { page } = await walk.signInOffice();
   const tag = ending();
   const invites = [
     { role: 'coach' as const, label: /^coach/i, email: `walk-invite-coach-${tag}@offline.invalid` },
@@ -323,7 +323,7 @@ job('AD4', async (walk) => {
   const coach = await makeCoach();
   const child = await makeAthlete({ coach, minor: true, first: 'Kid Kit' });
   const stranger = await makeAthlete({ coach, minor: true, first: 'Not Mine' });
-  const { page } = await signInOfficeAdmin(walk);
+  const { page } = await walk.signInOffice();
   const tag = ending();
   const email = `walk-invite-parent-${tag}@offline.invalid`;
   const name = `Invited Parent ${tag}`;
@@ -371,8 +371,8 @@ job('AD5', async (walk) => {
   const coach = await makeCoach();
   const child = await makeAthlete({ coach, minor: true, first: 'Waiver Wren' });
   const other = await makeAthlete({ coach, first: 'Nothing Ned' });
-  await makeFamilyParent({ children: [child] });
-  const { page } = await signInOfficeAdmin(walk);
+  await makeParent({ children: [child] });
+  const { page } = await walk.signInOffice();
   const signer = `Signing Guardian ${ending()}`;
   const row = (name: string) => page.getByRole('row').filter({ hasText: name });
 
@@ -430,9 +430,9 @@ job('AD5', async (walk) => {
 job('AD8', async (walk) => {
   const coach = await makeCoach();
   const child = await makeAthlete({ coach, minor: true, first: 'Marked May' });
-  const parent = await makeFamilyParent({ children: [child] });
+  const parent = await makeParent({ children: [child] });
   await makeChildRecords({ child, coach, word: 'office' });
-  const { page } = await signInOfficeAdmin(walk);
+  const { page } = await walk.signInOffice();
   const notice = `Walk notice ${ending()}: the gym opens at five.`;
 
   await step('post a notice', async () => {
@@ -493,7 +493,7 @@ job('AD7', async (walk) => {
     await expect.poll(async () => (await sql('select count(*)::int as n from pilot.feedback_submissions where submitted_by_account_id = $1', [athlete.accountId]))[0]).toEqual({ n: 1 });
   });
 
-  const { page } = await signInOfficeAdmin(walk);
+  const { page } = await walk.signInOffice();
   const card = (text: string) => page.getByRole('article').filter({ hasText: text }).or(page.getByRole('listitem').filter({ hasText: text })).first();
 
   await step('the office reads it and marks what was done', async () => {

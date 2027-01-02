@@ -1,7 +1,7 @@
 import { aMoment, expect, job, step } from './walk';
 import { sql } from './offlineCopy';
-import { gymDay, makeAthlete, makeCoach } from './people';
-import { athleteRedeemsCodeAndSignsInLater, coachSeesPain, doAssignedDrill, makeAssignedDrill, makeClassNow, officeAddsAthlete, reportPain } from './people.athlete';
+import { gymDay, makeAthlete, makeClassToday, makeCoach } from './people';
+import { athleteRedeemsCodeAndSignsInLater, coachSeesPain, doAssignedDrill, makeAssignedDrill, officeAddsAthlete, reportPain } from './people.athlete';
 
 /* AT: an adult athlete, on a phone. */
 
@@ -13,7 +13,7 @@ job('AT1', async (walk) => {
 job('AT2', async (walk) => {
   const coach = await makeCoach();
   const athlete = await makeAthlete({ coach });
-  const gymClass = await makeClassNow(coach);
+  const gymClass = await makeClassToday({ coach });
   const page = await walk.signIn(athlete);
   const today = page.getByRole('region', { name: /today.s class/i }).getByRole('listitem').filter({ hasText: gymClass.title });
 

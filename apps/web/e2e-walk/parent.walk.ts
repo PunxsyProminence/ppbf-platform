@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { aMoment, expect, job, leavesSignIn, step } from './walk';
 import { sql } from './offlineCopy';
-import { emailedSignInLink, ending, gymDay, makeAthlete, makeCoach, ORG, PASSWORD } from './people';
-import { makeChildRecords, makeFamilyParent, makeInvitedParent, makeOpenClassToday } from './people.office';
+import { emailedSignInLink, ending, gymDay, makeAthlete, makeClassToday, makeCoach, makeParent, ORG, PASSWORD } from './people';
+import { makeChildRecords } from './people.office';
 
 /* PA: a parent, on a phone. */
 
 job('PA1', async (walk) => {
   const child = await makeAthlete({ coach: await makeCoach(), minor: true });
-  const parent = await makeInvitedParent({ children: [child] });
+  const parent = await makeParent({ children: [child], password: false });
   const page = await walk.openWindow('parent');
 
   await step('open the emailed sign-in link', async () => {
@@ -61,8 +61,8 @@ job('PA2', async (walk) => {
   const coach = await makeCoach();
   const mine = await makeAthlete({ coach, minor: true, first: 'Mine Mina' });
   const theirs = await makeAthlete({ coach, minor: true, first: 'Other Otto' });
-  const parent = await makeFamilyParent({ children: [mine] });
-  await makeFamilyParent({ children: [theirs], first: 'Parent Quinn' });
+  const parent = await makeParent({ children: [mine] });
+  await makeParent({ children: [theirs], first: 'Parent Quinn' });
   const my = await makeChildRecords({ child: mine, coach, word: 'amber' });
   const other = await makeChildRecords({ child: theirs, coach, word: 'violet' });
 
@@ -122,8 +122,8 @@ job('PA2', async (walk) => {
 job('PA3', async (walk) => {
   const coach = await makeCoach();
   const child = await makeAthlete({ coach, minor: true, first: 'Here Hana' });
-  const parent = await makeFamilyParent({ children: [child] });
-  const gymClass = await makeOpenClassToday(coach);
+  const parent = await makeParent({ children: [child] });
+  const gymClass = await makeClassToday({ coach });
   const page = await walk.signIn(parent);
   const row = page.locator('[data-class-row]').filter({ hasText: gymClass.title });
 
@@ -138,10 +138,14 @@ job('PA3', async (walk) => {
     await page.reload();
     await expect(row).toBeVisible();
     await expect(row.getByRole('button', { name: new RegExp(`register.*${child.name}`, 'i') })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: new RegExp(`${child.name} is here`, 'i') })).toBeVisible();
   });
 
-  await step('say my child is here', async () => {
+  await step('pick the class in "Attendance Check-In" and say my child is here', async () => {
+    const picker = page.getByRole('combobox', { name: /^class$/i });
+    // With more than one class today the page opens on the first, even when the child is in another one.
+    if (await picker.inputValue() !== gymClass.classId) walk.note("the check-in box opened on another of today's classes, not the one the child is registered for");
+    await picker.selectOption(gymClass.classId);
+    await expect(page.getByRole('button', { name: new RegExp(`${child.name} is here`, 'i') })).toBeVisible();
     await aMoment(page);
     await page.getByRole('button', { name: new RegExp(`${child.name} is here`, 'i') }).click();
     await expect(page.getByText(/is marked here/i)).toBeVisible();
@@ -166,8 +170,8 @@ async function twoFamilies(first: string) {
   const coach = await makeCoach();
   const child = await makeAthlete({ coach, minor: true, first });
   const stranger = await makeAthlete({ coach, minor: true, first: 'Other Olly' });
-  const parent = await makeFamilyParent({ children: [child] });
-  await makeFamilyParent({ children: [stranger], first: 'Parent Quinn' });
+  const parent = await makeParent({ children: [child] });
+  await makeParent({ children: [stranger], first: 'Parent Quinn' });
   return { coach, child, stranger, parent };
 }
 
@@ -177,8 +181,8 @@ job('PA4', async (walk) => {
   const media = async () => sql<{ status: string; covers_video: boolean | null }>(
     `select status, covers_video from pilot.waivers where athlete_id = $1 and waiver_type = 'photo_media' order by created_at desc limit 1`, [child.athleteId]);
 
-  await step('open photo and video consent from the parent pages', async () => {
-    await page.goto('/parent/consent');
+  await step('open photo and video consent from the parent hub', async () => {
+    await page.getByRole('link', { name: /manage consent/i }).first().click();
     await expect(page.getByRole('article').filter({ hasText: child.name })).toContainText(/consent needed/i);
     await expect(page.locator('body')).not.toContainText(stranger.name);
   });
@@ -232,8 +236,8 @@ job('PA5', async (walk) => {
   );
   const page = await walk.signIn(parent);
 
-  await step('the hub says there is something to read and leads to the safety page', async () => {
-    await page.goto('/parent/safety');
+  await step('go from the parent hub to the safety page', async () => {
+    await page.getByRole('link', { name: /safety status/i }).first().click();
     await expect(page.getByRole('heading', { name: /safety status/i })).toBeVisible();
   });
 
@@ -338,24 +342,27 @@ job('PA7', async (walk) => {
 
   await step('the coach can read the barrier', async () => {
     const theirs = await walk.signIn(coach);
-    await theirs.goto('/coach/barriers-and-attendance');
+    await expect(theirs.getByRole('heading', { name: /family barrier reports/i })).toBeVisible();
     await expect(theirs.getByText(barrier).first()).toBeVisible();
   });
 
-  await step('find the alert switches', async () => {
+  await step('switch email alerts on at Your Profile', async () => {
     await page.goto('/profile');
-    await expect(page.getByRole('heading', { name: /profile/i }).first()).toBeVisible();
-    await page.waitForLoadState('networkidle');
-    for (const [heading, route] of [[/email alerts/i, 'email-alerts/me'], [/pop-ups on this device/i, 'push-alerts/me']] as const) {
-      const shown = await page.getByRole('heading', { name: heading }).count();
-      const answer = await page.request.get(`/api/pilot/${route}`);
-      walk.note(`${route}: answered ${answer.status()} ${(await answer.text()).slice(0, 100)}; panel ${shown ? 'shown' : 'not shown'}`);
-    }
+    const panel = page.getByRole('region', { name: /email alerts/i });
+    await aMoment(page);
+    await panel.getByRole('button', { name: /^on$/i }).click();
+    await expect(panel.getByRole('button', { name: /^on$/i })).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(async () => (await sql('select switched_on from pilot.email_alert_switches where account_id = $1', [parent.accountId]))[0])
+      .toEqual({ switched_on: true });
+    await page.reload();
+    await expect(panel.getByRole('button', { name: /^on$/i })).toHaveAttribute('aria-pressed', 'true');
+    const popUps = await page.request.get('/api/pilot/push/subscription');
+    walk.note(`phone pop-ups in the offline copy: answered ${popUps.status()} ${(await popUps.text()).slice(0, 100)}`);
     await walk.shot(page, 'profile alerts');
   });
 
   walk.cannotTestHere(
-    'Tasks and the barrier report work. The offline copy sends no email and no phone pop-up, so no alert arrives.',
+    'Tasks, the barrier report and the email alert switch work. The offline copy sends no email and no phone pop-up, so no alert arrives.',
     'that a parent can switch email alerts or phone pop-ups on at Your Profile on the live site, and that an alert then arrives.',
   );
 });

@@ -1,7 +1,7 @@
-import { aMoment, expect, job, leavesSignIn, step, TABLET } from './walk';
+import { aMoment, DESK, expect, job, leavesSignIn, step, TABLET } from './walk';
 import { sql } from './offlineCopy';
-import { emailedSignInLink, makeAthlete, makeCoach, makeParent, registerForClass } from './people';
-import { classRunningNow, makeDrill, placesHold, recordsInjury, reportsPain } from './people.coach';
+import { emailedSignInLink, gymDay, makeAdmin, makeAthlete, makeClassToday, makeCoach, makeParent, ORG, registerForClass } from './people';
+import { makeClearanceType, makeDrill, makeWorkoutTemplate, placesHold, recordsInjury, reportsPain } from './people.coach';
 
 /* CO: a coach, on a tablet. */
 
@@ -27,12 +27,9 @@ job('CO1', async (walk) => {
   await step('the home still names them after a reload', async () => {
     await page.reload();
     await expect(page.getByText(hurt.name).first()).toBeVisible();
-    walk.note(`coach home address: ${new URL(page.url()).pathname}`);
   });
 
   await step('the pain report is saved against this athlete', async () => {
-    const rows = await sql('select source_type, status from pilot.safety_escalations where athlete_id = $1', [hurt.athleteId]);
-    walk.note(`escalations for the athlete: ${JSON.stringify(rows)}`);
     const misses = await sql('select count(*)::int as n from pilot.shadow_near_misses where athlete_id = $1', [hurt.athleteId]);
     expect(misses[0].n, 'one pain report on record').toBe(1);
   });
@@ -42,7 +39,7 @@ job('CO1', async (walk) => {
 
 job('CO2', async (walk) => {
   const coach = await makeCoach();
-  const gymClass = await classRunningNow(coach);
+  const gymClass = await makeClassToday({ coach });
   const athletes = [await makeAthlete({ coach, first: 'Adult Avery' }), await makeAthlete({ coach, first: 'Adult Blair' })];
   for (const athlete of athletes) await registerForClass({ gymClass, athlete });
   const page = await walk.signIn(coach);
@@ -107,7 +104,7 @@ job('CO3', async (walk) => {
   const injured = await makeAthlete({ coach, first: 'Knee Noel' });
   const clear = await makeAthlete({ coach, first: 'Clear Cleo' });
   const explanation = `No training for ${held.name} until the doctor says so.`;
-  const gymClass = await classRunningNow(coach);
+  const gymClass = await makeClassToday({ coach });
   for (const athlete of [held, injured, clear]) await registerForClass({ gymClass, athlete });
 
   await step('another coach places a hold and records an injury', async () => {
@@ -153,7 +150,7 @@ job('CO3', async (walk) => {
     await page.getByRole('textbox', { name: /find an athlete/i }).fill(injured.name);
     const hurt = page.getByRole('list', { name: /athletes of this gym/i }).getByRole('listitem').filter({ hasText: injured.name });
     await expect(hurt.getByRole('button')).toBeVisible();
-    walk.note(`class screen row for the injured athlete reads: ${(await hurt.innerText()).replace(/\s+/g, ' ')}`);
+    if (!/injur|hurt|knee/i.test(await hurt.innerText())) walk.note('on the class screen an athlete with a recorded injury and no hold carries no mark');
   });
 
   await step('the saved records', async () => {
@@ -350,13 +347,131 @@ job('CO6', async (walk) => {
 
   await step('the athlete reads the message', async () => {
     const phone = await walk.signIn(athlete);
-    await expect(phone.getByText(note).first()).toBeVisible();
+    await phone.goto('/athlete/dashboard?tab=my-dashboard');
+    await expect(phone.getByRole('region', { name: /from your coach/i }).getByText(note)).toBeVisible();
     await expect(phone.getByText(answer)).toHaveCount(0);
     await walk.shot(phone, 'athlete reads message');
   });
 
-  await step('both are saved', async () => {
-    const replies = await sql(`select column_name from information_schema.columns where table_schema = 'pilot' and table_name = 'family_message_replies'`);
-    walk.note(`reply columns: ${replies.map((r) => r.column_name).join(',')}`);
+  await step('the question, the answer and the message are saved', async () => {
+    expect(await sql('select author_account_id as by, post_text as text from pilot.family_thread_posts where athlete_id = $1 order by created_at', [athlete.athleteId]))
+      .toEqual([{ by: parent.accountId, text: question }, { by: coach.accountId, text: answer }]);
+    expect(await sql('select note_text as text from pilot.coach_observations where athlete_id = $1', [athlete.athleteId])).toEqual([{ text: note }]);
   });
+});
+
+job('CO7', async (walk) => {
+  const coach = await makeCoach();
+  const athlete = await makeAthlete({ coach, first: 'Plan Parker' });
+  const template = await makeWorkoutTemplate();
+  const page = await walk.signIn(coach);
+  const intent = `Made-up intent changed by ${coach.name}`;
+  const planName = `Walk plan ${coach.name}`;
+  const devTitle = `Walk block for ${athlete.name}`;
+  const openTemplate = async () => {
+    await page.goto('/coach/workout-templates');
+    await page.getByRole('textbox', { name: /find a template/i }).or(page.getByRole('searchbox', { name: /find a template/i })).fill(template.name);
+    await page.getByRole('button', { name: /open template/i }).click();
+  };
+
+  await step('change a workout template and save it', async () => {
+    await openTemplate();
+    await page.getByRole('button', { name: `Edit: ${template.name}` }).click();
+    await page.getByRole('textbox', { name: /^intent$/i }).fill(intent);
+    await aMoment(page);
+    await page.getByRole('button', { name: /^save$/i }).click();
+    await expect(page.getByRole('textbox', { name: /^intent$/i })).toHaveCount(0);
+    await openTemplate();
+    await expect(page.getByText(intent).first()).toBeVisible();
+    expect(await sql('select count(*)::int as n from pilot.workout_templates where name = $1 and intent = $2', [template.name, intent])).toEqual([{ n: 1 }]);
+  });
+
+  await step('make a session plan from the template', async () => {
+    await aMoment(page);
+    await page.getByRole('button', { name: /make a session plan/i }).click();
+    await expect(page.getByText(/made the session plan/i)).toBeVisible();
+  });
+
+  await step('rename the session plan and save it', async () => {
+    await page.goto('/coach/session-scripts');
+    await page.getByRole('article').filter({ hasText: template.name }).getByRole('button', { name: /open plan/i }).click();
+    await page.getByRole('button', { name: /edit minutes and titles/i }).click();
+    const form = page.getByRole('form', { name: /edit plan/i }).or(page.getByRole('region', { name: /edit plan/i }));
+    await form.getByRole('textbox', { name: /plan name/i }).fill(planName);
+    await aMoment(page);
+    await form.getByRole('button', { name: /save plan/i }).click();
+    await expect(form).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: planName })).toBeVisible();
+    await walk.shot(page, 'session plan');
+    expect(await sql('select count(*)::int as n from pilot.session_scripts where name = $1', [planName])).toEqual([{ n: 1 }]);
+  });
+
+  await step('write a development plan for the athlete', async () => {
+    await page.goto('/coach/development-blocks');
+    await page.getByRole('combobox', { name: /which athlete/i }).selectOption({ label: athlete.name });
+    await page.getByRole('textbox', { name: /^title$/i }).fill(devTitle);
+    await page.getByRole('textbox', { name: /training emphasis/i }).fill('Made-up emphasis: footwork.');
+    await page.getByLabel(/^starts on$/i).fill(gymDay());
+    await page.getByLabel(/^ends on$/i).fill(gymDay(28));
+    await aMoment(page);
+    await page.getByRole('button', { name: /^save plan$/i }).click();
+    await expect.poll(async () => (await sql('select title from pilot.athlete_development_blocks where athlete_id = $1', [athlete.athleteId])).length).toBe(1);
+    await page.reload();
+    await page.getByRole('combobox', { name: /which athlete/i }).selectOption({ label: athlete.name });
+    await expect(page.getByText(devTitle).first()).toBeVisible();
+    await walk.shot(page, 'development plan');
+  });
+
+  walk.note('A workout template or a session plan cannot be started from a blank screen: a template has to exist already (the walk added one to the database).');
+});
+
+job('CO8', async (walk) => {
+  const coach = await makeCoach();
+  const certificate = await makeClearanceType();
+  const page = await walk.signIn(coach);
+  const mine = () => sql('select status from pilot.person_clearances where person_account_id = $1', [coach.accountId]);
+
+  await step('the coach tries to upload a certificate', async () => {
+    await page.goto('/coach/credentials');
+    const pdf = { name: 'made-up-certificate.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n') };
+    await page.getByLabel(new RegExp('upload document', 'i')).and(page.locator(`[id$="${certificate.id}"]`)).setInputFiles(pdf);
+    await aMoment(page);
+    const answered = page.waitForResponse((r) => r.url().includes('/api/pilot/coach/credentials') && r.request().method() === 'POST');
+    await page.getByRole('listitem').or(page.getByRole('article')).filter({ hasText: certificate.name }).getByRole('button', { name: /^upload document$/i }).click();
+    const status = (await answered).status();
+    await aMoment(page);
+    await walk.shot(page, 'coach after upload');
+    if (status >= 400) {
+      await expect(page.getByText(/uploaded\. an administrator/i)).toHaveCount(0);
+      expect(await mine(), 'a refused upload leaves no record').toEqual([]);
+    }
+  });
+
+  await step('with an upload on record, the office sees it and verifies it', async () => {
+    // Background: the row a stored upload writes. The offline copy has no file storage to write it through the screen.
+    await sql(
+      `insert into pilot.person_clearances (organization_id, clearance_id, person_account_id, clearance_type_id, status, document_ref)
+       values ($1, gen_random_uuid(), $2, $3, 'submitted', $4) on conflict do nothing`,
+      [ORG, coach.accountId, certificate.id, `${ORG}/${coach.accountId}/${certificate.id}/made-up.pdf`],
+    );
+    const office = await walk.signIn(await makeAdmin(), DESK);
+    await office.goto('/admin/credentials');
+    const row = office.getByRole('listitem').or(office.getByRole('article')).filter({ hasText: certificate.name }).filter({ has: office.getByRole('button', { name: /^verify$/i }) }).last();
+    await row.getByLabel(/issued on/i).fill(gymDay(-30));
+    await row.getByLabel(/expires on/i).fill(gymDay(335));
+    await aMoment(office);
+    await row.getByRole('button', { name: /^verify$/i }).click();
+    await expect.poll(mine).toEqual([{ status: 'current' }]);
+    await walk.shot(office, 'office verified');
+  });
+
+  await step('the coach sees the certificate as current after a reload', async () => {
+    await page.reload();
+    const row = page.getByRole('listitem').or(page.getByRole('article')).filter({ hasText: certificate.name });
+    await expect(row.getByText(/current|verified/i).first()).toBeVisible();
+    await walk.shot(page, 'coach verified');
+  });
+
+  walk.cannotTestHere('The offline copy has no file storage, so no certificate file could be stored or opened.', 'upload a certificate from a coach tablet on the real site, open it from the office screen, then verify it.');
 });

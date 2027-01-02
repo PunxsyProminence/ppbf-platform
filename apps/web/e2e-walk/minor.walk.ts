@@ -1,8 +1,8 @@
 import type { Page } from '@playwright/test';
-import { expect, job, step } from './walk';
+import { aMoment, expect, job, step } from './walk';
 import { sql } from './offlineCopy';
-import { makeAthlete, makeCoach } from './people';
-import { athleteRedeemsCodeAndSignsInLater, checkInWithNote, coachSeesPain, doAssignedDrill, makeAssignedDrill, makeClassNow, makeInvitedParent, officeAddsAthlete, reportPain } from './people.athlete';
+import { makeAthlete, makeClassToday, makeCoach, makeParent } from './people';
+import { athleteRedeemsCodeAndSignsInLater, checkInWithNote, coachSeesPain, doAssignedDrill, makeAssignedDrill, officeAddsAthlete, reportPain } from './people.athlete';
 
 /* MI: an athlete under 18, on a phone. */
 
@@ -23,7 +23,7 @@ const settled = (page: Page) => page.waitForLoadState('networkidle');
 job('MI3', async (walk) => {
   const coach = await makeCoach();
   const athlete = await makeAthlete({ coach, minor: true });
-  const parent = await makeInvitedParent([athlete]);
+  const parent = await makeParent({ children: [athlete] });
   const tag = athlete.athleteId.slice(-6);
   const checkInWords = `I argued with a friend at school ${tag}`;
   const painWords = `It hurts when I raise my arm ${tag}`;
@@ -88,7 +88,7 @@ job('MI3', async (walk) => {
 job('MI4', async (walk) => {
   const coach = await makeCoach();
   const athlete = await makeAthlete({ coach, minor: true });
-  const gymClass = await makeClassNow(coach);
+  const gymClass = await makeClassToday({ coach });
   const tag = athlete.athleteId.slice(-6);
   const why = `Your wrist needs to rest ${tag}`;
   const until = `A doctor note about your wrist ${tag}`;
@@ -152,8 +152,8 @@ job('MI4', async (walk) => {
 job('MI2', async (walk) => {
   const coach = await makeCoach();
   const athlete = await makeAthlete({ coach, minor: true });
-  const parent = await makeInvitedParent([athlete]);
-  const gymClass = await makeClassNow(coach);
+  const parent = await makeParent({ children: [athlete] });
+  const gymClass = await makeClassToday({ coach });
 
   const page = await walk.signIn(athlete);
   const today = page.getByRole('region', { name: /today.s class/i }).getByRole('listitem').filter({ hasText: gymClass.title });
@@ -216,4 +216,76 @@ job('MI6', async (walk) => {
 
   await doAssignedDrill(page, first, `First one done ${athlete.athleteId.slice(-6)}`);
   await doAssignedDrill(page, second, `Second one done ${athlete.athleteId.slice(-6)}`, { saidHowIFeel: true });
+});
+
+job('MI5', async (walk) => {
+  const coach = await makeCoach();
+  const athlete = await makeAthlete({ coach, minor: true });
+  const tag = athlete.athleteId.slice(-6);
+
+  const coachPage = await walk.signIn(coach);
+  await step("the coach sets the athlete's sparring limit: light technical contact at most", async () => {
+    await coachPage.goto('/coach/sparring-exposure');
+    await coachPage.getByRole('combobox', { name: /which athlete/i }).selectOption(athlete.athleteId);
+    await coachPage.getByRole('combobox', { name: /highest contact stage/i }).selectOption('light_technical');
+    await coachPage.getByRole('button', { name: /^save cap$/i }).click();
+    await expect.poll(async () => sql('select highest_allowed_stage from pilot.athlete_contact_caps where athlete_id = $1', [athlete.athleteId]))
+      .toEqual([{ highest_allowed_stage: 'light_technical' }]);
+  });
+
+  const page = await walk.signIn(athlete);
+  const logSparring = async (contact: RegExp, notes: string) => {
+    await page.goto('/athlete/dashboard/sparring');
+    await page.getByRole('spinbutton', { name: /rounds you finished/i }).fill('3');
+    await page.getByRole('radio', { name: contact }).check();
+    await page.getByRole('spinbutton', { name: /thrown|you threw/i }).first().fill('20');
+    await page.getByRole('spinbutton', { name: /landed|you landed/i }).first().fill('8');
+    await page.getByRole('textbox', { name: /recovery|how|notes|feel/i }).last().fill(notes);
+    await page.getByRole('button', { name: /log this session/i }).click();
+  };
+
+  await step('the athlete starts training', async () => {
+    await page.getByRole('button', { name: /^start training$/i }).click();
+    await expect(page.getByRole('button', { name: /^end training$/i })).toBeVisible();
+  });
+
+  await step('the athlete logs the sparring, inside the limit', async () => {
+    await logSparring(/^light$/i, `Light rounds ${tag}`);
+    await expect(page.getByText(/^saved( to your training record)?\./i).first()).toBeVisible();
+    await walk.shot(page, 'sparring saved');
+    const rows = await sql<{ n: number }>(
+      'select count(*)::int as n from pilot.shadow_formula_observations o where strpos(to_jsonb(o)::text, $1) > 0', [athlete.athleteId],
+    );
+    expect(rows[0].n).toBeGreaterThan(0);
+  });
+
+  await step('the athlete ends training as "Sparring" and ticks how they feel', async () => {
+    await page.goto('/athlete/dashboard');
+    await page.getByRole('button', { name: /^end training$/i }).click();
+    const questions = page.getByRole('group', { name: 'End training' });
+    await questions.getByRole('button', { name: /what kind of session.* sparring$/i }).click();
+    await aMoment(page);
+    await questions.getByRole('button', { name: /end training/i }).click();
+    await page.getByRole('button', { name: /after sparring.* headache$/i }).click();
+    await page.getByRole('button', { name: /^send$/i }).click();
+    await expect(page.getByText(/you said: headache/i)).toBeVisible();
+    await expect(page.getByText(/tell your coach now/i)).toBeVisible();
+    await expect(page.getByText(/have been sent this|has been sent this/i)).toBeVisible();
+    await walk.shot(page, 'symptoms sent');
+  });
+
+  await step('the symptom report is saved, and the coach sees it', async () => {
+    const rows = await sql('select context, symptoms from pilot.sparring_symptom_reports where athlete_id = $1', [athlete.athleteId]);
+    expect(rows).toEqual([{ context: 'after_sparring', symptoms: ['headache'] }]);
+    await coachPage.goto('/coach/dashboard');
+    await expect(coachPage.getByText(new RegExp(`(${athlete.athleteId}|${athlete.name}).*headache`, 'i')).first()).toBeVisible();
+    await walk.shot(coachPage, 'coach sees symptoms');
+  });
+
+  await step("sparring logged over the coach's limit: the athlete is shown the limit or warned", async () => {
+    await logSparring(/^heavy$/i, `Heavy rounds ${tag}`);
+    await expect(page.getByText(/^saved( to your training record)?\./i).first()).toBeVisible();
+    await walk.shot(page, 'over the limit');
+    await expect(page.getByText(/above .*cap|over .*(cap|limit)|coach.?s? limit|sparring (cap|limit)/i).first()).toBeVisible({ timeout: 10_000 });
+  });
 });

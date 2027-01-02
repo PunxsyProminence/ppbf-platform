@@ -43,15 +43,15 @@ const birthday = (age: number) => `${Number(gymDay().slice(0, 4)) - age}-01-01`;
 let pinHash: Promise<string> | null = null;
 let passwordHash: Promise<string> | null = null;
 
-async function account(role: Role, label: string, over: { athleteId?: string; pin?: boolean; password?: boolean } = {}): Promise<Person> {
+async function account(role: Role, label: string, over: { athleteId?: string; pin?: boolean; password?: boolean; provider?: 'ppbf_local' | 'microsoft' } = {}): Promise<Person> {
   const accountId = `walk-${role.replace('_', '-')}-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
   const email = `${accountId}@offline.invalid`;
   pinHash ??= hashPin(PIN);
   passwordHash ??= hashPassword(PASSWORD);
   await sql(
     `insert into pilot.accounts (account_id, login_email, auth_provider, role, organization_id, is_platform_owner, athlete_id, pin_hash, password_hash, password_set_at, active_flag)
-     values ($1, $2, 'ppbf_local', $3, $4, $5, $6, $7, $8, case when $8::text is null then null else now() end, true)`,
-    [accountId, email, role, ORG, role === 'platform_owner', over.athleteId ?? null, over.pin === false ? null : await pinHash, over.password ? await passwordHash : null],
+     values ($1, $2, $9, $3, $4, $5, $6, $7, $8, case when $8::text is null then null else now() end, true)`,
+    [accountId, email, role, ORG, role === 'platform_owner', over.athleteId ?? null, over.pin === false ? null : await pinHash, over.password ? await passwordHash : null, over.provider ?? 'ppbf_local'],
   );
   await sql('insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, $3, true)', [accountId, ORG, role]);
   return { accountId, name: label, email, role };
@@ -75,10 +75,12 @@ export async function makeAthlete(input: { coach: Person; minor?: boolean; first
   return { ...person, role: 'athlete', athleteId, minor };
 }
 
-/** A parent who already has a password and is linked to these children. */
-export async function makeParent(input: { children: readonly AthletePerson[]; first?: string }): Promise<ParentPerson> {
+/** A parent linked to these children, on the kind of account the office's invite makes ('microsoft', which is also
+    what an emailed link and a password sign in to; the app ends a parent's session on any other kind). With a
+    password, unless `password` is false: then only an emailed link gets them in. */
+export async function makeParent(input: { children: readonly AthletePerson[]; first?: string; password?: boolean }): Promise<ParentPerson> {
   const name = `${input.first ?? 'Parent Pat'} ${ending()}`;
-  const person = await account('parent', name, { pin: false, password: true });
+  const person = await account('parent', name, { pin: false, password: input.password ?? true, provider: 'microsoft' });
   const parentId = `walk-${name.toLowerCase().replace(/ /g, '-')}`;
   await sql('insert into pilot.parents (organization_id, parent_id, account_id, full_name, email) values ($1, $2, $3, $4, $5)', [ORG, parentId, person.accountId, name, person.email]);
   for (const child of input.children) {
@@ -95,20 +97,23 @@ export interface GymClass {
   readonly title: string;
 }
 
-/** A class today. Registering and "I'm here" are left to the screens. */
-export async function makeClassToday(input: { coach: Person; startsInMinutes?: number; minutes?: number; title?: string }): Promise<GymClass> {
-  const start = new Date(Date.now() + (input.startsInMinutes ?? 10) * 60_000);
-  const end = new Date(start.getTime() + (input.minutes ?? 60) * 60_000);
-  const day = (at: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(at);
-  if (day(start) !== gymDay() || day(end) !== gymDay()) {
-    throw new Error('Too close to midnight in the gym (US Eastern) to make a class today. Run the walk at another hour.');
-  }
+/** A class today that is running now, so registering, "I'm here" and the coach's class page are all open. It ends
+    before the gym's midnight. Registering and "I'm here" are left to the screens. */
+export async function makeClassToday(input: { coach: Person; title?: string }): Promise<GymClass> {
+  const minute = 60_000;
+  const isToday = (at: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(at)) === gymDay();
+  const now = Date.now();
+  let startedAgo = 10;
+  while (startedAgo > 0 && !isToday(now - startedAgo * minute)) startedAgo -= 1;
+  let endsIn = 45;
+  while (endsIn > 0 && !isToday(now + endsIn * minute)) endsIn -= 1;
+  if (endsIn < 5) throw new Error('Too close to midnight in the gym (US Eastern) to make a class today. Run the walk at another hour.');
   const title = `${input.title ?? 'Walk class'} ${ending()}`;
   const classId = `walk-class-${ending()}${ending()}`;
   await sql(
     `insert into pilot.scheduler_classes (organization_id, class_id, title, start_at, end_at, location, capacity, scheduled_by_account_id, coach_account_id, status)
-     values ($1, $2, $3, $4, $5, 'Main floor', 20, $6, $6, 'scheduled')`,
-    [ORG, classId, title, start, end, input.coach.accountId],
+     values ($1, $2, $3, $4, $5, 'Main floor', 20, $6, $6, 'open')`,
+    [ORG, classId, title, new Date(now - startedAgo * minute), new Date(now + endsIn * minute), input.coach.accountId],
   );
   return { classId, title };
 }
@@ -129,4 +134,17 @@ export async function emailedSignInLink(person: Person): Promise<string> {
     [hashToken(token), person.accountId, ORG, person.email],
   );
   return `/auth/link?token=${token}`;
+}
+
+/** What a Microsoft sign-in leaves for an admin: the account's provider and one session. The office's account screens
+    (invite, codes, PIN reset, coach cover) refuse every other kind of session (requireMicrosoftAuthenticatedPrincipal,
+    http.ts), and Microsoft cannot be reached here. Returns the session's cookie value. */
+export async function microsoftSession(admin: Person): Promise<string> {
+  await sql(`update pilot.accounts set auth_provider = 'microsoft', pin_hash = null where account_id = $1`, [admin.accountId]);
+  const token = createOpaqueToken();
+  await sql(
+    `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method) values ($1, $2, $3, now() + interval '1 hour', 'microsoft')`,
+    [hashToken(token), admin.accountId, ORG],
+  );
+  return token;
 }

@@ -1,7 +1,6 @@
 import { aMoment, expect, job, step } from './walk';
 import { sql } from './offlineCopy';
-import { ending, gymDay, makeAthlete, makeCoach, registerForClass } from './people';
-import { classRunningNow } from './people.coach';
+import { ending, gymDay, makeAthlete, makeClassToday, makeCoach, registerForClass } from './people';
 
 /* T1 to T3: the gym's TV, SHADOW, and a dropped connection. */
 
@@ -12,7 +11,7 @@ job('T1', async (walk) => {
   await sql(`update pilot.scheduler_classes set start_at = start_at - interval '1 day', end_at = end_at - interval '1 day'
               where class_id like 'walk-class-%' and (start_at at time zone 'America/New_York')::date = (now() at time zone 'America/New_York')::date`);
   const coach = await makeCoach();
-  const gymClass = await classRunningNow(coach, 'Walk TV class');
+  const gymClass = await makeClassToday({ coach, title: 'Walk TV class' });
   await registerForClass({ gymClass, athlete: await makeAthlete({ coach }) });
   const page = await walk.signIn(coach);
   const tvName = `Walk wall TV ${ending()}`;
@@ -156,7 +155,7 @@ job('T3', async (walk) => {
   const coach = await makeCoach();
   const marked = await makeAthlete({ coach, first: 'Offline Ollie' });
   const checking = await makeAthlete({ coach, first: 'Offline Indi' });
-  const gymClass = await classRunningNow(coach, 'Walk offline class');
+  const gymClass = await makeClassToday({ coach, title: 'Walk offline class' });
   await registerForClass({ gymClass, athlete: marked });
   const page = await walk.signIn(coach);
   const row = page.getByRole('list', { name: /athletes of this gym/i }).getByRole('listitem').filter({ hasText: marked.name });

@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test as base, type Browser, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
 import { CANNOT, JOBS, NOTE, SHOT } from './jobs';
-import { closeDatabase, OUT_DIR, sql } from './offlineCopy';
-import { PASSWORD, PIN, type Person } from './people';
+import { appUrl, closeDatabase, OUT_DIR, sql } from './offlineCopy';
+import { makeAdmin, microsoftSession, PASSWORD, PIN, type Person } from './people';
 
 /* One walk: the browser windows of the people in a job, and what the list says about it.
 
@@ -64,6 +64,16 @@ export class Walk {
     return page;
   }
 
+  /** An admin in the office, already signed in with Microsoft. The sign-in itself cannot be done here (AD1 says so),
+      so the session it would leave is written; every screen after it is the real one. The list says so. */
+  async signInOffice(): Promise<{ admin: Person; page: Page }> {
+    const admin = await makeAdmin();
+    const page = await this.openWindow('office', DESK);
+    await page.context().addCookies([{ name: 'ppbf_pilot_session', value: await microsoftSession(admin), url: appUrl(), httpOnly: true, sameSite: 'Lax' }]);
+    this.note('the admin started signed in, because Microsoft sign-in cannot be done here');
+    return { admin, page };
+  }
+
   /** What a script cannot show here, and what a person should look at. The job is listed CANNOT TEST HERE. */
   cannotTestHere(why: string, aPersonShouldCheck: string): void {
     this.info.annotations.push({ type: CANNOT, description: `${why} A person should check: ${aPersonShouldCheck}` });
@@ -98,9 +108,14 @@ export class Walk {
 /** The Account ID and PIN form on the sign-in page. */
 export async function typePin(page: Page, accountId: string, pin: string): Promise<void> {
   const form = page.getByRole('form', { name: /pin/i });
-  await form.getByRole('textbox', { name: /account id/i }).fill(accountId);
-  await form.getByRole('textbox', { name: /pin/i }).fill(pin);
-  await form.getByRole('button', { name: /^sign in$/i }).click();
+  const signIn = form.getByRole('button', { name: /^sign in$/i });
+  // What is typed before the page is ready is lost, and the button stays off: type it again, as a person would.
+  await expect(async () => {
+    await form.getByRole('textbox', { name: /account id/i }).fill(accountId);
+    await form.getByRole('textbox', { name: /pin/i }).fill(pin);
+    await expect(signIn).toBeEnabled({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+  await signIn.click();
 }
 
 export async function leavesSignIn(page: Page): Promise<void> {

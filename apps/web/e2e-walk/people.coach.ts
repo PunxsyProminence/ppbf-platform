@@ -1,28 +1,9 @@
 import type { Page } from '@playwright/test';
 import { expect, aMoment, step, type Walk } from './walk';
 import { sql } from './offlineCopy';
-import { ending, gymDay, ORG, type AthletePerson, type GymClass, type Person } from './people';
+import { ending, gymDay, ORG, type AthletePerson } from './people';
 
 /* Makers for the coach jobs and T1 to T3. */
-
-/** A class that started a little while ago and is still today in the gym, so the walk also runs near midnight. */
-export async function classRunningNow(coach: Person, title?: string): Promise<GymClass> {
-  const [hours, minutes] = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-    .format(new Date()).split(':').map(Number);
-  const sinceMidnight = hours * 60 + minutes;
-  const startsInMinutes = -Math.max(0, Math.min(10, sinceMidnight - 1));
-  const length = Math.max(2, Math.min(60, 1438 - sinceMidnight - startsInMinutes));
-  // Not people.ts makeClassToday: it writes status 'scheduled', which the scheduler's own table refuses.
-  const start = new Date(Date.now() + startsInMinutes * 60_000);
-  const classId = `walk-class-${ending()}${ending()}`;
-  const named = `${title ?? 'Walk class'} ${ending()}`;
-  await sql(
-    `insert into pilot.scheduler_classes (organization_id, class_id, title, start_at, end_at, location, capacity, scheduled_by_account_id, coach_account_id, status)
-     values ($1, $2, $3, $4, $5, 'Main floor', 20, $6, $6, 'open')`,
-    [ORG, classId, named, start, new Date(start.getTime() + length * 60_000), coach.accountId],
-  );
-  return { classId, title: named };
-}
 
 /** The athlete reports pain on their own screen, the way AT4 does it: a coach job's background. */
 export async function reportsPain(walk: Walk, athlete: AthletePerson, location = 'Neck'): Promise<void> {
@@ -78,4 +59,40 @@ export async function makeDrill(): Promise<string> {
     [ORG, `walk-drill-${ending()}${ending()}`, name],
   );
   return name;
+}
+
+/** A gym workout template with two blocks. Templates come from the gym's content import; no screen makes one from nothing. */
+export async function makeWorkoutTemplate(): Promise<{ templateId: string; name: string }> {
+  // A gym made by the app gets its disciplines with it (auth.ts createOrganization); the offline copy's has none,
+  // and making a session plan then fails on the discipline foreign key.
+  await sql(
+    `insert into pilot.disciplines (organization_id, discipline, display_name, lane, exposure_model)
+     values ($1, 'boxing', 'Boxing', 'striking', 'head_impact') on conflict do nothing`, [ORG],
+  );
+  const templateId = `walk-tpl-${ending()}${ending()}`;
+  const name = `Walk template ${ending()}`;
+  await sql(
+    `insert into pilot.workout_templates (organization_id, template_id, lineage_id, version, name, session_type, difficulty, duration_minutes, intent, active)
+     values ($1, $2, $2, 1, $3, 'technical', 'beginner', 30, 'Made-up intent for the walk', true)`,
+    [ORG, templateId, name],
+  );
+  for (const [ordinal, block, drill] of [[1, 'warmup', 'Made-up skipping'], [2, 'technical', 'Made-up jab work']] as const) {
+    await sql(
+      `insert into pilot.workout_template_items (organization_id, item_id, template_id, ordinal, block, free_text_drill, duration_minutes, contact_level)
+       values ($1, $2, $3, $4, $5, $6, 10, 'none')`,
+      [ORG, `${templateId}-${ordinal}`, templateId, ordinal, block, drill],
+    );
+  }
+  return { templateId, name };
+}
+
+/** The offline gym has no certification types (the migration writes them for the default gym only). */
+export async function makeClearanceType(): Promise<{ id: string; name: string }> {
+  const id = `walk-ct-${ending()}`;
+  const name = `Walk SafeSport ${ending()}`;
+  await sql(
+    `insert into pilot.clearance_types (organization_id, clearance_type_id, name, issuing_authority, authority_kind) values ($1, $2, $3, 'U.S. Center for SafeSport', 'governing_body')`,
+    [ORG, id, name],
+  );
+  return { id, name };
 }

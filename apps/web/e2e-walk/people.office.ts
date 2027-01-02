@@ -1,27 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import type { Page } from '@playwright/test';
-import { createOpaqueToken, hashToken } from '../src/server/pilot/security';
-import { appUrl, sql } from './offlineCopy';
-import { ending, gymDay, makeAdmin, makeParent, ORG, type AthletePerson, type ParentPerson, type Person } from './people';
-import { DESK, type Walk } from './walk';
+import { sql } from './offlineCopy';
+import { ending, ORG, type AthletePerson, type Person } from './people';
 
 /* Makers only the office and family jobs need. */
-
-/** A parent as the office's own invite leaves the account. The invite writes auth_provider 'microsoft'
-    (staffProvisioning.ts, upsert of the account); makeParent writes 'ppbf_local', and the server ends every
-    session of a ppbf_local parent at once (auth.ts, the PIN-policy branch), so such a parent cannot sign in. */
-export async function makeFamilyParent(input: { children: readonly AthletePerson[]; first?: string }): Promise<ParentPerson> {
-  const parent = await makeParent(input);
-  await sql(`update pilot.accounts set auth_provider = 'microsoft' where account_id = $1`, [parent.accountId]);
-  return parent;
-}
-
-/** An invited parent who has never made a password. */
-export async function makeInvitedParent(input: { children: readonly AthletePerson[]; first?: string }): Promise<ParentPerson> {
-  const parent = await makeFamilyParent(input);
-  await sql('update pilot.accounts set password_hash = null, password_set_at = null where account_id = $1', [parent.accountId]);
-  return parent;
-}
 
 export interface FamilyRecords {
   readonly classTitle: string;
@@ -71,25 +52,6 @@ export async function makeChildRecords(input: { child: AthletePerson; coach: Per
   return { classTitle, note, goal };
 }
 
-/** An admin signed in with Microsoft. The office's account routes (invite, codes, PIN reset, coach cover and
-    more) refuse any other kind of session (http.ts, requireMicrosoftAuthenticatedPrincipal), and Microsoft
-    sign-in cannot be done here. So this writes what that sign-in would leave: the account's provider and one
-    session. Everything after it is the real app. AD1 shows the sign-in page itself. */
-export async function signInOfficeAdmin(walk: Walk, first?: string): Promise<{ admin: Person; page: Page }> {
-  const admin = await makeAdmin(first);
-  await sql(`update pilot.accounts set auth_provider = 'microsoft' where account_id = $1`, [admin.accountId]);
-  const token = createOpaqueToken();
-  await sql(
-    `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method)
-     values ($1, $2, $3, now() + interval '1 hour', 'microsoft')`,
-    [hashToken(token), admin.accountId, ORG],
-  );
-  const page = await walk.openWindow('office', DESK);
-  await page.context().addCookies([{ name: 'ppbf_pilot_session', value: token, url: appUrl() }]);
-  walk.note('the admin is signed in by a session written for the walk: Microsoft sign-in cannot be done here');
-  return { admin, page };
-}
-
 /** A concern already waiting in the escalation queue, as the system would have filed it. */
 export async function makeEscalation(athlete: AthletePerson): Promise<{ id: string; reason: string }> {
   const id = randomUUID();
@@ -112,23 +74,4 @@ export async function makeShadowReview(athlete: AthletePerson): Promise<{ id: st
     [id, ORG, athlete.accountId, summary],
   );
   return { id, summary };
-}
-
-/** A class today that a person can still register for. (makeClassToday in people.ts writes a status the
-    database refuses, 'scheduled'; the allowed ones are open, full and cancelled.) */
-export async function makeOpenClassToday(coach: Person): Promise<{ classId: string; title: string }> {
-  const start = new Date(Date.now() + 2 * 60_000);
-  const end = new Date(start.getTime() + 10 * 60_000);
-  const day = (at: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(at);
-  if (day(start) !== gymDay() || day(end) !== gymDay()) {
-    throw new Error('Too close to midnight in the gym (US Eastern) to make a class today. Run the walk at another hour.');
-  }
-  const classId = `walk-class-${ending()}${ending()}`;
-  const title = `Family class ${ending()}`;
-  await sql(
-    `insert into pilot.scheduler_classes (organization_id, class_id, title, start_at, end_at, location, capacity, scheduled_by_account_id, coach_account_id, status)
-     values ($1, $2, $3, $4, $5, 'Main floor', 20, $6, $6, 'open')`,
-    [ORG, classId, title, start, end, coach.accountId],
-  );
-  return { classId, title };
 }

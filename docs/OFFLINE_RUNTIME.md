@@ -54,7 +54,14 @@ node apps/web/e2e-walk/run.mjs --keep AT3    leave the copy running, or use the 
   address and record exists only in the offline copy's own database.
 - A job that a script cannot show here (an email that arrives, Microsoft sign-in,
   the real TV) is CANNOT TEST HERE, with what a person should check.
-- Near midnight US Eastern the jobs that need a class today fail and say so.
+- The office jobs start with an admin already signed in: Microsoft sign-in cannot
+  be done here, so the walk writes the session it would leave. The list says so.
+- Do not start it in the last 20 minutes before midnight US Eastern. The jobs need
+  a class that is today, and say so when there is no time left for one.
+- As root, `stop` cannot signal a copy that `--keep` left running, because the copy
+  runs under another user number. Run it the same way:
+  `unshare --user --map-user=1000 --map-group=1000 node scripts/offline-runtime.mjs stop`
+  in `apps/web`.
 
 ## Lifecycle
 
