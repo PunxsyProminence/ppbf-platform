@@ -131,6 +131,7 @@ const starters = (gym: Gym): Record<string, Body> => {
   'POST /api/pilot/shadow/recommendations': { athleteId: ATHLETE, recommendationText: TEXT, expectedOutcome: TEXT },
   'POST /api/pilot/shadow/recommendations/decide': { athleteId: ATHLETE, recommendationId: id('recommendation_id'), decision: 'accepted' },
   'POST /api/pilot/shadow/options': { athleteId: ATHLETE, target: { kind: 'energy' }, gapId: null, harderThan: null, requestKey: 'sweep-ask' },
+  // Its neighbour, options/accept, is named open in gymIsolationOpen.json: it needs a whole stored list first. Both gyms are tried in improvementOutcomeRoutes.pg.test.ts.
   'POST /api/pilot/shadow/options/close': { made_by_account_id: 'coach-both', draftId: id('row_id'), requestKey: 'sweep-close', closedAs: 'none' },
   'POST /api/pilot/shadow/decision-outcomes': { decisionId: id('decision_id'), matchState: 'match', observationIds: [], notes: TEXT },
   'POST /api/pilot/shadow/formulas/observations': {
