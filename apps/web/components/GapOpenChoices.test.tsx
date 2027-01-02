@@ -141,7 +141,7 @@ describe('the list', () => {
     expect(buttons()).toContain(`${PRESS}, chosen on Nov 4, 2026, 5:12 PM`);
     // Read again, the form goes with the list it was on.
     await tap(RELOAD);
-    await last().reply(200, open());
+    await last().reply(200, open([choice({ acceptanceId: 'acc-2' })]));
     expect(buttons()).toEqual([OPEN, RELOAD]);
   });
 
@@ -167,6 +167,12 @@ describe('the list', () => {
     expect([said(), screen.getByRole('button', { name: OPEN }).getAttribute('aria-disabled')]).toEqual(['Loading what was chosen...', 'true']);
     await last().lose();
     expect([said(), buttons()]).toEqual(['What was chosen for this athlete could not be read. This is what was read before.', [OPEN, RELOAD]]);
+    await tap(RELOAD);
+    await last().reply(200, open([], [given()]));
+    expect([said(), screen.getByText('Given out, and still to do')]).toEqual(['Nothing is waiting to be given out.', expect.anything()]);
+    await tap(RELOAD);
+    await last().lose();
+    expect([said(), screen.queryByText('Nothing is waiting to be given out.')]).toEqual(['What was chosen for this athlete could not be read. This is what was read before.', null]);
   });
 
   test.each([
@@ -296,6 +302,14 @@ describe('the press', () => {
     expect(last().body).toEqual(expect.objectContaining({
       limitRows: rowsOf(now), shownAsPassed: [STAGE], confirmations: expect.arrayContaining([{ limit: STAGE, answer: 'confirmed' }, { limit: HEAT, answer: 'fits' }, { limit: DAYS, answer: 'confirmed' }]) }));
     expect((last().body.confirmations as unknown[]).length).toBe(3);
+    // And when it is another one that was set again, heat keeps its answer.
+    const later = { ...now, [STAGE]: 'row-3' };
+    await last().reply(409, toConfirm({ limitRows: rowsOf(later), changed: [STAGE] }));
+    await last().reply(200, list(later, { athleteIsMinor: true }));
+    await tick(SEEN);
+    await tap(PRESS);
+    expect(last().body).toEqual(expect.objectContaining({
+      limitRows: rowsOf(later), shownAsPassed: [], confirmations: expect.arrayContaining([{ limit: STAGE, answer: 'confirmed' }, { limit: HEAT, answer: 'fits' }, { limit: DAYS, answer: 'confirmed' }]) }));
   });
 
   test('what was asked about a limit is not asked of the next one that is set', async () => {
@@ -325,16 +339,22 @@ describe('the press', () => {
     again().focus();
     await tap(`Read the limits again: ${TITLE}`);
     await last().lose();
-    expect(document.activeElement).toHaveTextContent('Nothing was given out. This athlete’s limits could not be read.');
+    expect(document.activeElement?.textContent).toBe('Nothing was given out. This athlete’s limits could not be read.');
     again().focus();
     await tap(`Read the limits again: ${TITLE}`);
     await last().reply(200, list());
-    expect(document.activeElement).toHaveTextContent('This athlete’s limits now');
+    expect(document.activeElement?.textContent).toBe('This athlete’s limits now');
     screen.getByRole('button', { name: PRESS }).focus();
     await tap(PRESS);
     await last().reply(409, { error: 'No.', code: 'IMPROVEMENT_LIMITS_STOP', reason: 'limits_not_set', missing: [], unreadable: [] });
     await last().reply(200, { ok: true, listed: false, read_by_account_id: 'acct-1', reason: 'limits_not_set', missing: [{ limit: HEAT, whereSet: '/coach/athlete-limits' }], unreadable: [] });
-    expect(document.activeElement).toHaveTextContent('Nothing was given out. A limit is not set for this athlete, who is under 18.');
+    expect(document.activeElement?.textContent).toBe('Nothing was given out. A limit is not set for this athlete, who is under 18.');
+    // Where the coach went on to something else meanwhile, it stays there.
+    again().focus();
+    await tap(`Read the limits again: ${TITLE}`);
+    screen.getByRole('button', { name: OPEN }).focus();
+    await last().reply(200, list());
+    expect(screen.getByRole('button', { name: OPEN })).toHaveFocus();
   });
 
   test('a limit that was set and ended again is asked about again', async () => {
@@ -344,6 +364,13 @@ describe('the press', () => {
     await last().reply(409, toConfirm({ changed: [DAYS], noSevenDayNumber: true }));
     await last().reply(200, list({}, { athleteIsMinor: true }));
     expect((screen.getByLabelText('Go on without that number') as HTMLInputElement).checked).toBe(false);
+    cleanup();
+    await giving(list(), { limitRows: rowsOf({ [STAGE]: 'row-1' }) });
+    await tick(SEEN);
+    await tap(PRESS);
+    await last().reply(409, toConfirm({ changed: [STAGE] }));
+    await last().reply(200, list());
+    expect((screen.getByLabelText(SEEN) as HTMLInputElement).checked).toBe(false);
   });
 
   test('having ticked that a limit changed is not having seen that this goes over it: that is asked with an empty box', async () => {
@@ -591,6 +618,9 @@ test('a second read that hiding the page stopped is made again too, of the list 
 });
 
 test('another athlete is another card, and none is no card', async () => {
+  render(<GapOpenChoices {...props({ athleteId: 'a/1 &' })} />);
+  expect(last().path).toBe('?athleteId=a%2F1%20%26');
+  cleanup();
   const view = await drawn();
   view.rerender(<GapOpenChoices {...props({ athleteId: 'ath-2' })} />);
   expect([sent(), said()]).toEqual([['GET ?athleteId=ath-2'], 'Loading what was chosen...']);
