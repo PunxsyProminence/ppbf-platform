@@ -180,6 +180,7 @@ describe('what only the coach can answer', () => {
     await choosing({ athleteIsMinor: true, limits: limitsOf(SETS) });
     expect(screen.getByRole('group', { name: 'Supervision the coach requires: A parent stays (set October 30, 2026). Does this option fit it?' })).toBeVisible();
     expect(screen.getAllByRole('radio').map((each) => (each as HTMLInputElement).checked)).toEqual([false, false, false, false]);
+    expect(screen.queryByText(/The app cannot check this option against it/)).toBeNull();
     await fits('Heat', 'It fits');
     await tap(SAVE);
     expect([said(), asked]).toEqual(['Answer each limit above first. Nothing was sent.', []]);
