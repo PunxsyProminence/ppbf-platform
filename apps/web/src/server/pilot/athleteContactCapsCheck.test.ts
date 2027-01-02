@@ -131,3 +131,43 @@ describe('entryCapWarnings: an empty list never means "could not check"', () => 
     expect(kinds(entryCapWarnings({ state: 'set', cap: cap() }, hard, 3))).toEqual(['hard_open_days_over_cap']);
   });
 });
+
+// The Sparring Log's entry: no ladder stage and no sparring type, only whether
+// contact happened. Its 0-3 level is never turned into a stage.
+describe('an entry with neither a stage nor a type', () => {
+  const logged = { contactStage: null, sparringType: null, contactRecorded: true, sparringDay: DAY };
+
+  test('every limit in the cap is named as not checked, in the one sentence', () => {
+    expect(checkEntryAgainstCap(cap(), logged, 0)).toEqual([{
+      kind: 'stage_not_recorded',
+      message: 'No contact stage was recorded, so this entry cannot be checked against the cap (highest stage: '
+        + 'Controlled sparring; at most 2 hard or open sparring sessions in any 7 days). Saved. The coach decides.',
+    }]);
+    expect(checkEntryAgainstCap(cap({ highest_allowed_stage: null }), logged, 0)[0].message)
+      .toContain('(at most 2 hard or open sparring sessions in any 7 days)');
+  });
+
+  test('contact against a cap of no contact is over it', () => {
+    const noContact = cap({ highest_allowed_stage: 'none', max_hard_open_sessions_per_7_days: null });
+    expect(checkEntryAgainstCap(noContact, logged, 0)).toEqual([{
+      kind: 'stage_above_cap',
+      message: "Above this athlete's cap: contact was recorded; the coach-set highest stage is No contact. Saved. The coach decides.",
+    }]);
+    // With a weekly limit too: over, and only that limit called unchecked.
+    expect(checkEntryAgainstCap(cap({ highest_allowed_stage: 'none' }), logged, 0)).toEqual([
+      expect.objectContaining({ kind: 'stage_above_cap' }),
+      {
+        kind: 'days_not_counted',
+        message: 'The 7-day limit (at most 2 hard or open sparring sessions) was not checked: this record does not say '
+          + 'what kind of sparring it was. Saved. The coach decides.',
+      },
+    ]);
+    // Contact not answered: not known, so not over.
+    expect(kinds(checkEntryAgainstCap(noContact, { ...logged, contactRecorded: false }, 0))).toEqual(['stage_not_recorded']);
+  });
+
+  test('a typed entry with no stage keeps its sentence: the day limit is not called unchecked', () => {
+    expect(checkEntryAgainstCap(cap(), { contactStage: null, sparringType: 'technical', sparringDay: DAY }, 0)[0].message)
+      .toContain('(highest stage: Controlled sparring).');
+  });
+});
