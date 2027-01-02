@@ -369,12 +369,13 @@ export interface FileShadowDisclosureParams {
  * admin-only: "my coach yells at me" followed by "he touched me" must not
  * reach the coach on the second message.
  *
- * The first message of a new chat gets no conversation id when it is stopped,
- * when it gets the emergency answer, or when no model answers. Nothing then ties
- * its alert to the chat the athlete goes on in. Such an admin-only alert keeps
- * all of this athlete's later SHADOW-chat alerts admin-only until an admin
- * resolves it (App Overwatch, 2027-01-02, issue #3013): the next message after
- * "my coach hits me" must not go to that coach either.
+ * Any other admin-only SHADOW-chat alert keeps all of this athlete's later ones
+ * admin-only until an admin resolves it, whichever chat it is from (App
+ * Overwatch, 2027-01-02, issue #3013), as for the notes on a pain report
+ * (painReportNotes.ts). The next message after "my coach hits me" must not go to
+ * that coach either, and the chat alone does not tell: the "Ask SHADOW" tab opens
+ * a new one for every message, and a first message that is stopped, gets the
+ * emergency answer or gets no answer has no conversation id.
  */
 async function conversationAlreadyNamedStaff(params: FileShadowDisclosureParams): Promise<boolean> {
   const row = await queryOne<{ found: boolean }>(
@@ -382,7 +383,7 @@ async function conversationAlreadyNamedStaff(params: FileShadowDisclosureParams)
      where organization_id = $1 and athlete_id = $2 and source_type = 'athlete_voice'
        and metadata->>'channel' = 'shadow_chat'
        and (metadata->>'conversation_id' = $3
-         or (metadata->>'conversation_id' is null and status <> 'resolved'))
+         or status <> 'resolved')
      limit 1`,
     [params.organizationId, params.athleteId, params.conversationId],
   );
@@ -474,7 +475,10 @@ export async function fileShadowDisclosureEscalation(
   params: FileShadowDisclosureParams,
 ): Promise<SafetyEscalationRow | null> {
   if (!params.athleteId || !params.disclosure.filesEscalation) return null;
-  const withAthlete = { ...params, athleteId: params.athleteId };
+  // Lower case, as the database stores it: a request may spell the same chat's id in capitals.
+  const withAthlete = {
+    ...params, athleteId: params.athleteId, conversationId: params.conversationId?.toLowerCase() ?? null,
+  };
   if (params.stopped) {
     try {
       return await fileStoppedDisclosure(withAthlete);
