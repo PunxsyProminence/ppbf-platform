@@ -64,7 +64,8 @@ export async function readMedicalStatusOnFile(
 
 /**
  * Creates a recommendation with its audit entry. Opens its own transaction, or runs on `client`, the caller's open
- * one, reading the medical status there too: several records are then written together or not at all.
+ * one, reading the medical status there too: several records are then written together or not at all, as long as the
+ * caller lets a throw leave its transaction. One that catches it and commits keeps what came before.
  */
 export async function createProvisionalRecommendation(input: {
   organizationId: string;
@@ -201,7 +202,7 @@ export async function getRecommendationAthleteId(
 // makes that authorization load-bearing rather than advisory.
 //
 // Runs on `client` when given one, as createProvisionalRecommendation does. A null answer wrote nothing and
-// does not end the caller's transaction.
+// does not end the caller's transaction: a caller whose earlier writes must not stand throws on it.
 export async function decideOnRecommendation(input: {
   organizationId: string;
   athleteId: string;

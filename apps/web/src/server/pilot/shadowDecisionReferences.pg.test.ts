@@ -581,9 +581,10 @@ describe('the three writers on one client: written together or not at all', () =
     );
   });
 
-  const create = (tx?: Tx) => recommendations.createProvisionalRecommendation({
+  const create = (tx?: Tx, sourceFormulaResultId?: string) => recommendations.createProvisionalRecommendation({
     organizationId: ORG_ID,
     athleteId: TX_ATHLETE,
+    sourceFormulaResultId,
     recommendationText: 'Work on the guard.',
     expectedOutcome: 'Better readings on the guard.',
     createdByAccountId: COACH_ID,
@@ -656,6 +657,39 @@ describe('the three writers on one client: written together or not at all', () =
       return record(otherAthleteRecommendationId, tx);
     })).rejects.toBeInstanceOf(decisions.RecommendationNotActionableError);
     expect(await stored()).toEqual(before);
+  });
+
+  test('a cited result is looked up on the same client, so one written earlier in the transaction is found', async () => {
+    const created = await db.withTransaction(async (tx) => {
+      await tx.query(
+        `insert into pilot.shadow_formula_results
+           (result_id, calculation_key, formula_id, formula_version, output_key, policy_version,
+            parameters, organization_id, athlete_id, context_id, numeric_value, unit, computed_at,
+            input_observation_ids, provenance, validation_state, hard_blocks, warnings,
+            confidence, completeness, worst_source_quality, unavailable_reason, human_review_required)
+         values ($1, $1, 'MVP-03', '1.0.0', 'accuracy', 'policy-1', '{}'::jsonb, $2, $3, 'ctx-1', 45, 'percent', now(),
+                 array['obs-1'], '[]'::jsonb, 'valid', '{}', '{}', 'MODERATE', 1, 'moderate', null, false)`,
+        ['result-in-tx', ORG_ID, TX_ATHLETE],
+      );
+      return create(tx, 'result-in-tx');
+    });
+    expect(created.source_formula_result_id).toBe('result-in-tx');
+  });
+
+  test('a second accept answers null, writes nothing and leaves the caller\'s transaction open', async () => {
+    const before = await stored();
+    const recommendationId = await db.withTransaction(async (tx) => {
+      const created = await create(tx);
+      await accept(created.recommendation_id, tx);
+      expect(await accept(created.recommendation_id, tx)).toBeNull();
+      expect(await stored()).toEqual(before);
+      await record(created.recommendation_id, tx);
+      return created.recommendation_id;
+    });
+    expect(await stored()).toEqual({
+      recommendations: before!.recommendations + 1, decisions: before!.decisions + 1, audits: before!.audits + 3,
+    });
+    expect((await auditsOf(recommendationId)).map((row) => row.action)).toEqual(['created_provisional', 'decided_accepted']);
   });
 
   test('each reads the medical status on the same client, so one written earlier in the transaction is on the record', async () => {
