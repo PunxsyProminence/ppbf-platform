@@ -22,21 +22,31 @@ const labelsOf = (row: Row) => (row.field_labels === '' ? {} : JSON.parse(row.fi
 const lane = library.filter((row) => Object.values(labelsOf(row)).some((label) => label?.draft?.startsWith(MARK)));
 
 const DRILLS = [
-  'drl_0011ad94ece33f', 'drl_005bea3042938a', 'drl_0241c0c5b4dcdc', 'drl_0ef91e6a066df9', 'drl_1508f028c4ce4e',
-  'drl_190554e0eba627', 'drl_26a97e355c0e0a', 'drl_2a8abfdd27e2d8', 'drl_408f3d03aa64d9', 'drl_40c93158cecfe6',
-  'drl_478db0c9f74694', 'drl_4cc1133e4158e8', 'drl_4f2ac372a75483', 'drl_5093325d1b6985', 'drl_5146fb0b88c856',
-  'drl_558fc9e8f7ddc3', 'drl_5a4c1a9ba01995', 'drl_6a0330c66453e7', 'drl_74a68492b7bf0a', 'drl_7c236b9eb91129',
-  'drl_83eee740e9f95d', 'drl_874a49f4131634', 'drl_8fd6aaa8793cdc', 'drl_93986f4b180e8e', 'drl_943bd2ab36b53f',
-  'drl_a0a401c1a1f9b0', 'drl_a5db6a80e4690e', 'drl_a5e4111f7751a7', 'drl_a9ff103e1c4043', 'drl_b6903e7c2c7291',
-  'drl_b7720d791b970b', 'drl_b9870b306de67f', 'drl_bca185cddd1aab', 'drl_bced4f4097a90f', 'drl_ccd7e2b04e7743',
-  'drl_e7279a0244efa5', 'drl_e8c9827199d786', 'drl_ed23bc43895ed8', 'drl_f10d64eeeef7f9', 'drl_f49dc21b0918ef',
+  'drl_0011ad94ece33f', 'drl_005bea3042938a', 'drl_0241c0c5b4dcdc', 'drl_0ef91e6a066df9', 'drl_10fa3a5f473079',
+  'drl_139d7c29037bf2', 'drl_1508f028c4ce4e', 'drl_190554e0eba627', 'drl_26a97e355c0e0a', 'drl_2a8abfdd27e2d8',
+  'drl_2b613fdea8df14', 'drl_2bb0239b1feb98', 'drl_2e44ede7bb11f3', 'drl_3946fb8c051668', 'drl_3a7d3d8b98dcf5',
+  'drl_3e6e7bb1bac937', 'drl_408f3d03aa64d9', 'drl_40c93158cecfe6', 'drl_42952c5463c94f', 'drl_478db0c9f74694',
+  'drl_4cc1133e4158e8', 'drl_4f2ac372a75483', 'drl_5093325d1b6985', 'drl_5146fb0b88c856', 'drl_526c24512787c1',
+  'drl_558fc9e8f7ddc3', 'drl_5a2cefd0da5f43', 'drl_5a4c1a9ba01995', 'drl_666501c9ea3b86', 'drl_683b8d0b43ce8f',
+  'drl_6a0330c66453e7', 'drl_74a68492b7bf0a', 'drl_75c3dd626dbaf3', 'drl_7996a83c837710', 'drl_7c236b9eb91129',
+  'drl_83eee740e9f95d', 'drl_85801e46148875', 'drl_874a49f4131634', 'drl_8a53a7fe52bfd9', 'drl_8ebc7448957cbc',
+  'drl_8fd6aaa8793cdc', 'drl_930912572f4f19', 'drl_93986f4b180e8e', 'drl_943bd2ab36b53f', 'drl_98ae21d0c51ad6',
+  'drl_a0a401c1a1f9b0', 'drl_a33d1cdfc3a115', 'drl_a5db6a80e4690e', 'drl_a5e4111f7751a7', 'drl_a9ff103e1c4043',
+  'drl_aa76f51cee40bf', 'drl_aa799e4a9d4124', 'drl_b1a9293ee9b68a', 'drl_b1b428df73e6b7', 'drl_b468505f0855bc',
+  'drl_b6903e7c2c7291', 'drl_b7720d791b970b', 'drl_b9870b306de67f', 'drl_bca185cddd1aab', 'drl_bced4f4097a90f',
+  'drl_c8914faba75ca8', 'drl_cc80fdff371d36', 'drl_ccd7e2b04e7743', 'drl_cd32f3dc72a875', 'drl_cdee27c3f1305d',
+  'drl_d0377842e9acce', 'drl_df4b0dc54e6323', 'drl_e47db65727d16a', 'drl_e5a0edb1354d0c', 'drl_e7279a0244efa5',
+  'drl_e8c9827199d786', 'drl_eb2a1577d4f5b0', 'drl_ecdd8127dc1549', 'drl_ed23bc43895ed8', 'drl_eebe09a3c7aa46',
+  'drl_ef2aac952af1af', 'drl_f10d64eeeef7f9', 'drl_f49dc21b0918ef', 'drl_fd49bfa464b097', 'drl_ff874031bf948d',
 ];
 
 /** Cards run once in a session (a talk, a log, a briefing, a check): "8 of 10 attempts" means nothing there. */
 const ONCE_A_SESSION = [
-  'drl_005bea3042938a', 'drl_0ef91e6a066df9', 'drl_26a97e355c0e0a', 'drl_478db0c9f74694', 'drl_4cc1133e4158e8',
-  'drl_5093325d1b6985', 'drl_5a4c1a9ba01995', 'drl_83eee740e9f95d', 'drl_874a49f4131634', 'drl_8fd6aaa8793cdc',
-  'drl_a5db6a80e4690e', 'drl_b6903e7c2c7291', 'drl_b7720d791b970b', 'drl_e7279a0244efa5', 'drl_f10d64eeeef7f9',
+  'drl_005bea3042938a', 'drl_0ef91e6a066df9', 'drl_26a97e355c0e0a', 'drl_3946fb8c051668', 'drl_478db0c9f74694',
+  'drl_4cc1133e4158e8', 'drl_5093325d1b6985', 'drl_5a4c1a9ba01995', 'drl_7996a83c837710', 'drl_83eee740e9f95d',
+  'drl_874a49f4131634', 'drl_8ebc7448957cbc', 'drl_8fd6aaa8793cdc', 'drl_930912572f4f19', 'drl_a5db6a80e4690e',
+  'drl_b6903e7c2c7291', 'drl_b7720d791b970b', 'drl_df4b0dc54e6323', 'drl_e7279a0244efa5', 'drl_ecdd8127dc1549',
+  'drl_f10d64eeeef7f9',
 ];
 
 const CONTACT = ['none', 'light_technical', 'conditioned', 'controlled_sparring', 'open_sparring'];
