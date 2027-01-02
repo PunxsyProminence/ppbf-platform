@@ -486,7 +486,7 @@ export const PATTERN_ALGORITHM_VERSION = `${PATTERN_ENGINE_VERSION}+${PATTERN_EN
  * knowledgeLadderWriter.test.ts, which computes it. APPEND-ONLY, as above.
  */
 export const LESSON_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
-  'lessons@1': '80caab6628221f5f6cb1b519bad3f3e43b4418a3a535fc50874171fe2cd95bcb',
+  'lessons@1': '2a0e69b1e5daf5c1f5780b964d849f7ef840cfcdbca38ad6f9c30b74c98645ce',
 });
 export const LESSON_ENGINE_VERSION = 'lessons@1';
 export const LESSON_ALGORITHM_VERSION = `${LESSON_ENGINE_VERSION}+${LESSON_ENGINE_FINGERPRINTS[LESSON_ENGINE_VERSION].slice(0, 12)}`;

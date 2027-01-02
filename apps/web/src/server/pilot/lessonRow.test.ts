@@ -159,14 +159,15 @@ describe('no answer (N1)', () => {
 
   test('a take-back found with no answer gets a row of its own; before the look or the review it holds the code and the take-back, and nothing another judging read', () => {
     const looks = looked('taken_back', 'improved_after', { takenBack: [TAKE_BACK] });
-    const over = { takeBacks: [TAKE_BACK], alsoWithheld: [looks, noLook('NO_ACTUAL_START')] };
+    // The review missing in another judging would say that there is a look, or that a session was dated on two days.
+    const over = { takeBacks: [TAKE_BACK], alsoWithheld: [looks, { ...reviewMissing, datesMoved: true } as unknown as Answer] };
     for (const [answer, code] of [[noLook('NO_LOOK_YET'), 'NO_LOOK_YET'], [reviewMissing, 'REVIEW_MISSING']] as const) {
       const row = savedRow(answer, over);
       expect(row).toEqual({
         lesson: { interventionId: 'exec-1', outcomeId: null, patternSnapshotId: null, label: null, verdicts: null }, admittedObservationIds: [],
         evaluation: {
           standing: 'not_answered', datesMoved: false, reasons: [code], about: [], steps: [], takenBack: [], watchEnded: null, relapsed: [], look: null, judgedUnder: BARS,
-          labelled: false, patternEstablishedWhenBegun: true, alsoWithheld: [expect.objectContaining({ standing: 'not_answered', reasons: ['NO_ACTUAL_START'] })], takeBacks: [TAKE_BACK],
+          labelled: false, patternEstablishedWhenBegun: true, alsoWithheld: [], takeBacks: [TAKE_BACK],
         },
       });
       // The night after it has a row, and that one is the same.
