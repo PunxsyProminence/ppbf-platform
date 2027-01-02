@@ -579,7 +579,7 @@ describe('who was in a session, and notes on a run, are reached only from staff 
     const everywhere = [...ALL_SOURCE, ...filesUnder(path.join(WEB_DIR, 'scripts'), isSource),
       ...fs.readdirSync(WEB_DIR).map((name) => path.join(WEB_DIR, name)).filter((file) => fs.statSync(file).isFile() && isSource(file))];
     for (const file of ['scripts/pilot-save-knowledge-ladder.ts', 'instrumentation.ts']) expect(everywhere.map(relative)).toContain(file);
-    expect(everywhere.filter((file) => /\blessonEvaluator(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative)).toEqual(['src/server/pilot/knowledgeLadderSweep.ts']);
+    expect(everywhere.filter((file) => /\blessonEvaluator(\.[cm]?[jt]sx?)?['"`]/.test(source(file))).map(relative)).toEqual(['src/server/pilot/knowledgeLadderSweep.ts']);
   });
 
   it.each(WRITER_ROUTES)('%s admits only coach, organization admin and the legacy admin name, on every handler', (route) => {

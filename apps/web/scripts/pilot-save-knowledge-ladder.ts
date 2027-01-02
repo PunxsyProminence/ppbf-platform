@@ -40,8 +40,10 @@ async function main(): Promise<void> {
     return;
   }
   try {
-    const summary = await runKnowledgeLadderSweep({ apply });
-    emit({ event: apply ? 'knowledge_ladder.save.applied' : 'knowledge_ladder.save.dry_run', ...summary });
+    const done = apply ? 'applied' : 'dry_run';
+    // Two lines, the patterns' before the lessons begin, so a run that ends among the lessons has still said what it saved.
+    const summary = await runKnowledgeLadderSweep({ apply, patternsDone: (patterns) => emit({ event: `knowledge_ladder.save.${done}`, ...patterns }) });
+    emit({ event: `knowledge_ladder.lessons.${done}`, ...summary.lessons });
     // Everything was tried; one failure still fails the run.
     if (summary.failed + summary.lessons.failed > 0) process.exitCode = 1;
   } catch (error) {

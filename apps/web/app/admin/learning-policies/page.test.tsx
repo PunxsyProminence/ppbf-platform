@@ -282,8 +282,8 @@ describe('the gap-outcome verdict bar', () => {
   });
 });
 
-// The lesson bar is shown as the approved v2 set (OD-2026-12-27-006), with no button: that waits for the lesson evaluator
-// (App Overwatch, #3013 comment 8125884498).
+// The lesson bar is shown as the approved v2 set (OD-2026-12-27-006), with no button: that waits for the nightly job to be live
+// (#3005 comment 8297970533).
 describe('the lesson bar', () => {
   const lessonSection = () => screen.getByRole('region', { name: 'Lesson results' });
   const stored = (parameters: unknown) => withPolicies([{
@@ -291,12 +291,12 @@ describe('the lesson bar', () => {
     ratified_at: '2026-12-28T15:00:00.000Z', parameters, citations: [],
   }]);
 
-  test('it is shown with its numbers, who approved which, every cited source, and that it waits for the evaluator', async () => {
+  test('it is shown with its numbers, who approved which, every cited source, and that it cannot be put in force yet', async () => {
     render(<LearningBarsPage />);
     const region = await waitFor(() => lessonSection());
     expect(await within(region).findByText('Not in force')).toBeInTheDocument();
     expect(within(region).getByText(
-      'Nothing in the app reads this bar until the lesson evaluator is built. It waits for the evaluator before an admin can put it in force.',
+      'No screen shows an answer from this bar yet. It cannot be put in force from here yet.',
     )).toBeInTheDocument();
     expect(within(region).getByText(/Compares 5\+ sessions before a lesson with 5\+ after/)).toBeInTheDocument();
     expect(within(region).getByText(/Check 1: 96%\+ .*at 0\.05.*\(\|tau\| above 0\.2\)/)).toBeInTheDocument();
@@ -321,14 +321,14 @@ describe('the lesson bar', () => {
     expect(within(region).queryByRole('button')).toBeNull();
   });
 
-  test('a saved v2 set reads as saved, never as in force, and still says nothing reads it', async () => {
+  test('a saved v2 set reads as saved, never as in force, and still says no screen shows an answer from it', async () => {
     // Keys in another order, as the database returns them.
     stored({ engineFields: Object.fromEntries(Object.entries(APPROVED_LESSON_POLICY_V2.engineFields).reverse()), bar: APPROVED_LESSON_POLICY_V2.bar });
     render(<LearningBarsPage />);
     const region = await waitFor(() => lessonSection());
     expect(await within(region).findByText(/^Saved: version 1, since /)).toBeInTheDocument();
     expect(within(region).queryByText(/in force/i)).toBeNull();
-    expect(within(region).getByText('Nothing in the app reads this bar until the lesson evaluator is built.')).toBeInTheDocument();
+    expect(within(region).getByText('No screen shows an answer from this bar yet.')).toBeInTheDocument();
     expect(within(region).queryByRole('button')).toBeNull();
   });
 

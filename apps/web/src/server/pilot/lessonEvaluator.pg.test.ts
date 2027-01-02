@@ -11,7 +11,7 @@
 // its time from the clock and these lessons began months ago. The app's own connections have them on. Each test has an athlete
 // and a behaviour of its own. Disposable local embedded Postgres only. Every name, id and number is invented.
 
-import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import { type ChildProcessByStdio, execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import net from 'node:net';
@@ -54,6 +54,13 @@ const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedd
 const FULL_SCHEMA_HELPER_PATH = path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs');
 const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
 const DATABASE = 'ppbf_test_lesson_evaluator';
+/** Ends every connection to the database but its own and KEEP's: run in a process of its own, while this one is busy. */
+const CUT_THE_POOL = `const { Client } = require('pg'); (async () => {
+  const client = new Client({ connectionString: process.env.AZURE_POSTGRES_CONNECTION_STRING });
+  await client.connect();
+  await client.query("select pg_terminate_backend(pid) from pg_stat_activity where backend_type = 'client backend' and pid not in (pg_backend_pid(), $1)".replace('$1', Number(process.env.KEEP)));
+  await client.end();
+})().catch(() => process.exit(1));`;
 const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (specifier: string) => Promise<Record<string, unknown>>;
 
 const ORG = 'org-le-1';
@@ -1192,9 +1199,30 @@ describe('with both holds out of the way: what is saved, and the next night from
         expect(await saveAt(of, 53, { dryRun: true })).toMatchObject({ answers: { looked: 1, NO_LOOK_YET: 1 } });
         await db.query("update pilot.intervention_outcome_reviews set status = 'superseded' where execution_id = $1", [lessonOf(of)]);
         expect(await saveAt(of, 53, { dryRun: true })).toMatchObject({ answers: { review_missing: 1, NO_LOOK_YET: 1 } });
+        // Where nothing can be judged, both are counted, the one with a row and the one without, and none that begins later.
+        await execution(of, `later-${of.athleteId}`, { actual_start: at(54), actual_end: null, status: 'in_progress', adherence: 'unknown' });
+        await db.query("update pilot.behaviour_keys set improvement_direction = 'increase' where organization_id = $1 and behaviour_key = $2", [org, of.behaviourKey]);
+        expect((await saveAt(of, 53, { dryRun: true })).answers).toEqual({ BETTER_IS_NOT_LESS_OFTEN: 2 });
         // With no lesson bar in force nothing is judged, so nothing is counted.
         await db.query("update pilot.learning_policies set status = 'superseded' where organization_id = $1 and policy_kind = 'athlete_lesson'", [org]);
         expect(await saveAt(of, 53, { dryRun: true })).toEqual(saved({ outcome: 'no_lesson_bar_in_force', rows: 0, answers: {} }));
+      });
+
+      test('a connection lost while one athlete\'s lesson is judged is an error of the next, and after it lessons are answered again', async () => {
+        const { of } = await worked();
+        let times = 0;
+        // The judging holds no connection, and node hears of the loss only after it, when the pool has handed that connection out again.
+        const cut = () => {
+          times += 1;
+          if (times === 2) execFileSync(process.execPath, ['-e', CUT_THE_POOL], { env: { ...process.env, KEEP: String((db as unknown as { processID: number }).processID) } });
+          return 0;
+        };
+        expect(await saveAt(of, 30, { now: cut })).toMatchObject({ outcome: 'nothing_to_save' });
+        expect(times).toBe(2);
+        await expect(saveAt(of, 50)).rejects.toMatchObject({ code: '57P01' });
+        // Once node has heard of it the pool lends a whole one. Without this wait the same lost connection can be lent once more.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(await saveAt(of, 50)).toEqual(saved({ answers: { looked: 1 } }));
       });
 
       test('on a second try, by what the first had used, is busy and saves no code', async () => {

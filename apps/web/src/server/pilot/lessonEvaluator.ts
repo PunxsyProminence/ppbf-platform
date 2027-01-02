@@ -5,7 +5,7 @@ import type { PoolClient } from 'pg';
 import { gymDayIso } from '../../lib/gymTime';
 import { listAthleteAttendanceDays } from './attendancePrecedence';
 import { readBehaviourReadingsWithReplaced } from './behaviourObservations';
-import { query, queryOne, readOnClient, withPoolClient, withTransaction } from './db';
+import { query, queryOne, readOnClient, withPoolClient } from './db';
 import {
   assertLessonEvaluation, hearing, isHeldLessonRow, isKnowledgeLadderWriterEnabled, isLockFailure, KnowledgeLadderRefusal, LADDER_ATTEMPTS, LADDER_LOCK_TIMEOUT_MS,
   LadderRetry, LESSON_ALGORITHM_VERSION, ladderCutoff, type LadderSnapshotRow, replaceLadderSnapshots,
@@ -82,12 +82,16 @@ interface ReadRecord extends LessonRecord {
   readonly saved: readonly SavedLesson[];
   /** Every version of the gym's bars, when a lesson here was ever given a label. */
   readonly everyPolicy: readonly LearningPolicyRow[];
+  /** The lessons on the behaviour, when the judging stops before any is read: only to count them. */
+  readonly notRead: readonly string[];
 }
+
+/** An execution begun by $4, the review point: one with no start that can be read is too, because nobody can say when it was. */
+const BEGUN = `e.status <> 'superseded' and (e.actual_start is null or not isfinite(e.actual_start) or e.actual_start <= $4::timestamptz)`;
 
 /**
  * Every current execution of the athlete's that is, or may have been, a lesson on the behaviour: undelivered ones too, and those
- * whose protocol names no behaviour (F11, #3005 comment 8149339760). One begun after the review point is not here yet; one with
- * no start that can be read is, because nobody can say when it was.
+ * whose protocol names no behaviour (F11, #3005 comment 8149339760). One begun after the review point is not here yet.
  */
 async function readExecutions({ organizationId, athleteId, behaviourKey, reviewPoint }: LessonSubject): Promise<ReadExecution[]> {
   const rows = await query<ExecutionRow>(
@@ -99,9 +103,7 @@ async function readExecutions({ organizationId, athleteId, behaviourKey, reviewP
        join pilot.intervention_protocols p on p.organization_id = e.organization_id and p.protocol_id = e.protocol_id
        left join pilot.knowledge_ladder_snapshots s on s.organization_id = e.organization_id and s.tier = 'established'
         and s.snapshot_id = pilot.knowledge_ladder_snapshot_when_begun(e.organization_id, e.execution_id)
-      where e.organization_id = $1 and e.athlete_id = $2 and e.status <> 'superseded'
-        and (p.behaviour_key = $3 or p.behaviour_key is null)
-        and (e.actual_start is null or not isfinite(e.actual_start) or e.actual_start <= $4::timestamptz)
+      where e.organization_id = $1 and e.athlete_id = $2 and (p.behaviour_key = $3 or p.behaviour_key is null) and ${BEGUN}
       order by e.actual_start, e.execution_id`,
     [organizationId, athleteId, behaviourKey, reviewPoint],
   );
@@ -195,7 +197,7 @@ export async function readLessonRecord(client: PoolClient, subject: LessonSubjec
     ];
     const bare: ReadRecord = {
       ...subject, activePolicies, improvementDirection: key?.improvement_direction ?? null,
-      gymReadings: [], executions: [], firstEstablishedCutoff: null, savedTakeBacks: new Map(), everLabelled: new Map(), visitDays: [], saved: [], everyPolicy: [],
+      gymReadings: [], executions: [], firstEstablishedCutoff: null, savedTakeBacks: new Map(), everLabelled: new Map(), visitDays: [], saved: [], everyPolicy: [], notRead: [],
     };
     const stopped = judgeLessons(bare);
     // The table takes no lesson row without a lesson bar in force, so a saved one is not read either.
@@ -208,7 +210,15 @@ export async function readLessonRecord(client: PoolClient, subject: LessonSubjec
       everyPolicy: labelled ? await listLearningPolicies(organizationId) : [],
     };
     // A bar that is refused stops no lesson that keeps an earlier one.
-    if (stopped.state === 'not_judged' && !(stopped.reason === 'LESSON_BAR_REFUSED' && labelled)) return empty;
+    if (stopped.state === 'not_judged' && !(stopped.reason === 'LESSON_BAR_REFUSED' && labelled)) {
+      const lessons = await query<{ execution_id: string }>(
+        `select e.execution_id from pilot.intervention_executions e
+           join pilot.intervention_protocols p on p.organization_id = e.organization_id and p.protocol_id = e.protocol_id
+          where e.organization_id = $1 and e.athlete_id = $2 and p.behaviour_key = $3 and ${BEGUN} order by e.execution_id`,
+        [organizationId, athleteId, behaviourKey, subject.reviewPoint],
+      );
+      return { ...empty, notRead: lessons.map((each) => each.execution_id) };
+    }
     const executions = await readExecutions(subject);
     if (!executions.some((each) => each.behaviourKey !== null)) return empty;
     // The first ever saved, a replaced one included (lessonTestedRange.ts sessionsSinceTier).
@@ -285,7 +295,8 @@ function evaluateRecord(record: ReadRecord, clock: () => () => void = () => () =
   };
   const savedOf = new Map(record.saved.map((each) => [each.executionId, each]));
   const ids = new Set([...record.executions.filter((each) => each.behaviourKey !== null).map((each) => each.executionId), ...savedOf.keys()]);
-  const [lessons, rows, outOfTime, answers]: [JudgedLesson[], RowToSave[], string[], string[]] = [[], [], [], []];
+  const unread = tonight?.state === 'not_judged' ? record.notRead.filter((id) => !savedOf.has(id)).map(() => tonight.reason) : [];
+  const [lessons, rows, outOfTime, answers]: [JudgedLesson[], RowToSave[], string[], string[]] = [[], [], [], unread];
   for (const executionId of ids) {
     const saved = savedOf.get(executionId) ?? null;
     const judgedUnder = saved?.labelled ? saved.judgedUnder : barsInForce;
@@ -316,9 +327,17 @@ function evaluateRecord(record: ReadRecord, clock: () => () => void = () => () =
   return { tonight, lessons, rows, outOfTime, answers };
 }
 
-const readAlone = (subject: LessonSubject): Promise<ReadRecord> => hearing(withTransaction, async (client) => {
-  await client.query('set transaction isolation level repeatable read, read only');
-  return readLessonRecord(client, subject);
+/** The record in a transaction of its own. Its BEGIN is asked after the connection is heard: it may be one that was lost while a lesson was judged. */
+const readAlone = (subject: LessonSubject): Promise<ReadRecord> => hearing(withPoolClient, async (client) => {
+  await client.query('begin isolation level repeatable read, read only');
+  try {
+    const record = await readLessonRecord(client, subject);
+    await client.query('commit');
+    return record;
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined);
+    throw error;
+  }
 });
 
 /** Every lesson of one athlete on one behaviour, answered from the record as it stands now, as of the review point, with the rows that makes. */
@@ -347,7 +366,10 @@ export interface LessonSave {
   readonly standingUnderReplacedBars: number;
   /** Lessons whose judging ran out of time. */
   readonly outOfTime: number;
-  /** How many lessons got each answer: `looked`, `review_missing`, or the code that left one without a look. Never a label. */
+  /**
+   * How many lessons got each answer: `looked`, `review_missing`, or the codes that left one without a look, which can be several. Never a
+   * label. One that ran out of time under bars since replaced is in `outOfTime` alone, and a `busy` may count nothing.
+   */
   readonly answers: Readonly<Record<string, number>>;
 }
 

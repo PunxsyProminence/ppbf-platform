@@ -13,25 +13,28 @@
 //
 // ONE WRITER CALL PER ATHLETE AND BEHAVIOUR. One pair's error is counted and the rest go on; a call that names several
 // behaviours would lose the others' outcomes when one is busy. A connection lost while the writer works on a pair fails that
-// pair; one lost during this module's own reads or the writer's clock read can end the run, and the script says so and fails.
+// pair; one lost during the patterns' own reads or the writer's clock read can end the run, and the script says so and fails.
 // The pairs run behaviour by behaviour, so the athletes of one gym and behaviour share one read of its reports (SharedGymRead,
 // knowledgeLadderWriter.ts).
 //
 // THE LESSONS COME AFTER THE LAST PATTERN SAVE, from a list of their own, read then, for a gym with no pattern bar too. One judging can
-// take minutes, so they have a limit of their own, and no pattern save ever waits for one. What the night does not reach is counted,
-// and it is not a failure. The labels that stand go first, because a lesson that is not judged is not watched, and the rest of the
-// order is another one each night, so the same slow lessons do not hold up the same others. While lesson rows are held
-// (knowledgeLadderWriter.ts) none is saved, and a pair with one to save answers `held`.
+// take minutes, so they have a limit of their own, and no pattern save ever waits for one: the patterns' counts are handed over before
+// the first (`patternsDone`), so nothing that ends the run later can take them. What the night does not reach is counted, and it is not a
+// failure. The labels that stand go first, because a lesson that is not judged is not watched. Among them, and among the rest, the order
+// is another one each night, so the same slow lessons do not hold up the same others. If the standing ones alone fill the time, the rest
+// wait: `not_reached` says so every night. While lesson rows are held (knowledgeLadderWriter.ts) none is saved, and a pair with one to
+// save answers `held`.
 //
 // THE SUMMARY IS COUNTS AND FIXED CODES ONLY. It is printed in a public log and the athletes are minors: no gym, athlete,
-// behaviour, account or report id, and no error text. Nor what a lesson's label is: how many were looked at, and why others were not.
+// behaviour, account or report id, and no error text. Of labels it says one thing, how many pairs with one that stands the night did not
+// reach, because those went unwatched.
 
 import { createHash } from 'node:crypto';
 
-import { query } from './db';
+import { query, withPoolClient } from './db';
 import { ConflictError } from './errors';
 import {
-  isKnowledgeLadderWriterEnabled, KnowledgeLadderRefusal, lastClosedReviewPoint, writePatternSnapshots,
+  hearing, isKnowledgeLadderWriterEnabled, KnowledgeLadderRefusal, lastClosedReviewPoint, writePatternSnapshots,
   type LadderWriteOutcome, type SharedGymRead,
 } from './knowledgeLadderWriter';
 import { saveLessons, type LessonSaveOutcome } from './lessonEvaluator';
@@ -73,7 +76,8 @@ const LESSONS_BEGIN_BY_MS = 20 * 60_000;
 const LESSONS_STOP_AT_MS = 24 * 60_000;
 class NightIsOver extends Error {}
 
-export interface KnowledgeLadderSweepSummary {
+/** What the patterns came to, before any lesson. */
+export interface PatternSweepSummary {
   readonly mode: 'dry_run' | 'applied';
   readonly review_date: string;
   readonly gyms: number;
@@ -86,22 +90,23 @@ export interface KnowledgeLadderSweepSummary {
   readonly failed: number;
   /** The same failures by machine code (failureCode). */
   readonly failures: Readonly<Record<string, number>>;
-  readonly lessons: LessonSweepSummary;
   readonly elapsed_ms: number;
 }
+export interface KnowledgeLadderSweepSummary extends PatternSweepSummary {
+  readonly lessons: LessonSweepSummary;
+}
 
-/** The lessons' own counts. None of them is in the counts above. */
+/** The lessons' own counts. None of them is in the counts above, nor is their time. */
 export interface LessonSweepSummary {
   /** Athletes with a behaviour they have a lesson on, or a current lesson row of. */
   readonly pairs: number;
   readonly outcomes: Readonly<Record<LessonSaveOutcome, number>>;
   /** Rows written, or that a dry run would write, or that are held. */
   readonly rows: number;
-  /** Lessons, not pairs, by what the judging answered (LessonSave.answers). One without a look can have several codes. */
+  /** Lessons, not pairs, by what the judging answered (LessonSave.answers): one without a look can have several codes. */
   readonly answers: Readonly<Record<string, number>>;
   /** Lessons whose judging ran out of its own ten minutes. */
   readonly out_of_time: number;
-  readonly standing_under_replaced_bars: number;
   /** Pairs the night had no time for. Those with a label that stands went unwatched until the next night. */
   readonly not_reached: { readonly with_a_standing_label: number; readonly others: number };
   readonly failed: number;
@@ -153,6 +158,8 @@ export async function runKnowledgeLadderSweep(options: {
   readonly now?: Date;
   readonly env?: Record<string, string | undefined>;
   readonly lockTimeoutMs?: number;
+  /** Gets the patterns' counts before the first lesson is asked about. */
+  readonly patternsDone?: (summary: PatternSweepSummary) => void;
   /** For tests: the time in milliseconds, for the lessons' limits. */
   readonly clock?: () => number;
 }): Promise<KnowledgeLadderSweepSummary> {
@@ -205,13 +212,28 @@ export async function runKnowledgeLadderSweep(options: {
   }
 
   const lessonsBegan = clock();
+  const patterns: PatternSweepSummary = {
+    mode: options.apply ? 'applied' : 'dry_run',
+    review_date: point.reviewDate,
+    gyms: gyms.length,
+    gyms_without_a_bar: gymsWithoutABar,
+    evaluations: total(outcomes),
+    outcomes,
+    failed: total(failures),
+    failures,
+    elapsed_ms: Math.round(lessonsBegan - started),
+  };
+  options.patternsDone?.(patterns);
+
   const pairs: { organizationId: string; athleteId: string; behaviourKey: string; stands: boolean; place: string }[] = [];
   const lessonFailures: Record<string, number> = {};
   for (const { organization_id: organizationId } of gyms) {
     try {
-      for (const found of await query<{ behaviour_key: string; athlete_id: string; stands: boolean | null }>(LESSON_PAIRS, [organizationId, point.asOf])) {
-        const pair = { organizationId, athleteId: found.athlete_id, behaviourKey: found.behaviour_key };
-        pairs.push({ ...pair, stands: found.stands === true, place: createHash('sha256').update(JSON.stringify([point.reviewDate, pair])).digest('hex') });
+      const found = await hearing(withPoolClient, (client) => (
+        client.query<{ behaviour_key: string; athlete_id: string; stands: boolean | null }>(LESSON_PAIRS, [organizationId, point.asOf])));
+      for (const { athlete_id: athleteId, behaviour_key: behaviourKey, stands } of found.rows) {
+        const pair = { organizationId, athleteId, behaviourKey };
+        pairs.push({ ...pair, stands: stands === true, place: createHash('sha256').update(JSON.stringify([point.reviewDate, pair])).digest('hex') });
       }
     } catch (error) {
       add(lessonFailures, failureCode(error));
@@ -223,7 +245,7 @@ export async function runKnowledgeLadderSweep(options: {
   };
   const answers: Record<string, number> = {};
   const notReached = { with_a_standing_label: 0, others: 0 };
-  let [rows, outOfTime, standingUnderReplacedBars] = [0, 0, 0];
+  let [rows, outOfTime] = [0, 0];
   for (const { organizationId, athleteId, behaviourKey, stands } of pairs) {
     try {
       if (clock() - started > LESSONS_BEGIN_BY_MS) throw new NightIsOver();
@@ -234,27 +256,17 @@ export async function runKnowledgeLadderSweep(options: {
       lessonOutcomes[save.outcome] += 1;
       rows += save.rows;
       outOfTime += save.outOfTime;
-      standingUnderReplacedBars += save.standingUnderReplacedBars;
       for (const [code, lessons] of Object.entries(save.answers)) add(answers, code, lessons);
     } catch (error) {
       if (error instanceof NightIsOver) notReached[stands ? 'with_a_standing_label' : 'others'] += 1;
       else add(lessonFailures, failureCode(error));
     }
   }
-  const ended = clock();
   return {
-    mode: options.apply ? 'applied' : 'dry_run',
-    review_date: point.reviewDate,
-    gyms: gyms.length,
-    gyms_without_a_bar: gymsWithoutABar,
-    evaluations: total(outcomes),
-    outcomes,
-    failed: total(failures),
-    failures,
+    ...patterns,
     lessons: {
-      pairs: pairs.length, outcomes: lessonOutcomes, rows, answers, out_of_time: outOfTime, standing_under_replaced_bars: standingUnderReplacedBars,
-      not_reached: notReached, failed: total(lessonFailures), failures: lessonFailures, elapsed_ms: Math.round(ended - lessonsBegan),
+      pairs: pairs.length, outcomes: lessonOutcomes, rows, answers, out_of_time: outOfTime, not_reached: notReached,
+      failed: total(lessonFailures), failures: lessonFailures, elapsed_ms: Math.round(clock() - lessonsBegan),
     },
-    elapsed_ms: Math.round(ended - started),
   };
 }

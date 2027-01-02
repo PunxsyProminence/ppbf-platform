@@ -31,8 +31,9 @@ import s from './SwitchPanel.module.css';
 // force here by the organization admin (D5 of OD-2026-12-20-004).
 // The lesson bar is the v2 set (OD-2026-12-27-006). A v1 lesson bar saved before
 // #3009 is not it, so it does not show as saved here. It is shown without
-// "Put in force": that waits for the lesson evaluator (OD-2026-12-27-006;
-// App Overwatch, #3013 comment 8125884498).
+// "Put in force": that waited for the lesson evaluator (OD-2026-12-27-006;
+// App Overwatch, #3013 comment 8125884498), and now for the nightly job that
+// asks it to be live (#3005 comment 8297970533).
 
 type Kind = 'pattern_formation' | 'athlete_lesson' | 'observer_calibration' | 'gap_outcome_verdict';
 
@@ -92,7 +93,7 @@ interface Bar {
 }
 
 /** Said of a bar that `waits`, saved or not. A saved one is not called in force: nothing uses it (#3013 comment 8129310674). */
-const UNREAD_BAR = 'Nothing in the app reads this bar until the lesson evaluator is built.';
+const UNREAD_BAR = 'No screen shows an answer from this bar yet.';
 
 const BARS: readonly Bar[] = [
   {
@@ -125,7 +126,7 @@ const BARS: readonly Bar[] = [
     title: 'Lesson results',
     parameters: APPROVED_LESSON_POLICY_V2,
     citations: APPROVED_LESSON_POLICY_V2_CITATIONS,
-    waits: 'It waits for the evaluator before an admin can put it in force.',
+    waits: 'It cannot be put in force from here yet.',
     lines: [
       'It misses most lessons that worked: in made-up test data it found about 1 in 3, and the same-time-of-day rule, not in that test, can only lower it. "No effect found" never means the lesson failed.',
       `Compares ${lesson.baselinePoints}+ sessions before a lesson with ${lesson.afterPoints}+ after, recorded by the same coaches `

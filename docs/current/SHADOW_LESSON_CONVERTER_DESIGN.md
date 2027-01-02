@@ -95,7 +95,7 @@ The engine counts `delivered_as_planned`, `delivered_with_deviations` and `under
 
 ## 8. The label step (`lessonLabelStep.ts`)
 
-One pure module, no database and no clock. `decideLessonLabel` says which label a lesson may carry and why (calls A to F); `watchLessonLabel` says whether it still stands, which follow-ups held and whether a re-check is due (calls C and F to Q). **`lessonJudgement.ts` asks (8d) for the lesson evaluator (8e), nothing calls that yet, no row carries a label, and the three lesson holds stand.** Item 8133202229 and its GO, 8133712546 (both on issue 3013), ask for it. It changes no approved value.
+One pure module, no database and no clock. `decideLessonLabel` says which label a lesson may carry and why (calls A to F); `watchLessonLabel` says whether it still stands, which follow-ups held and whether a re-check is due (calls C and F to Q). **`lessonJudgement.ts` asks (8d) for the lesson evaluator (8e), the nightly job calls that (8h), no row carries a label, and the three lesson holds stand.** Item 8133202229 and its GO, 8133712546 (both on issue 3013), ask for it. It changes no approved value.
 
 ### 8a. How a label is given
 
@@ -299,10 +299,10 @@ It saves nothing while the holds stand: it judges, checks, and says `held`, in a
 
 It asks `saveLessons` for every athlete with a lesson on a behaviour, or with a current lesson row of one, in every gym, behind the same switch as the patterns. Rulings: 8149626265 (CG-02), 8150056638 (L3), 8302087255.
 
-- **After the last pattern save, from a list of their own.** The list is read then, so an athlete deleted meanwhile is not on it, and a gym with no pattern bar is asked too. No pattern save waits for a lesson.
-- **A limit for the night.** No judging begins later than 20 minutes into the run, and none goes on past 24; the job itself is stopped at 30. A lesson the night has no time for keeps its row as it is. It is counted (`not_reached`), and the run stays green.
-- **Labels that stand go first,** because a lesson that is not judged is not watched. `not_reached` has two numbers, with such a label and without. Within both the order is another one each night, from a hash of the review date and the pair, so the same slow lessons do not hold up the same others.
-- **The log is public,** so it has counts and fixed codes only: how many lessons were looked at, why the others were not, and what was saved. It never says how many got a label. A lesson that fails is counted by its code, turns the run red, and stops no other.
+- **After the last pattern save, from a list of their own.** The list is read then, so an athlete deleted meanwhile is not on it, and a gym with no pattern bar is asked too. No pattern save waits for a lesson, and the log has the patterns' line before the first one is judged, so a run that ends among the lessons has still said what it saved.
+- **A limit for the night.** No judging begins later than 20 minutes into the run, and none goes on past 24; the job itself is stopped at 30. A lesson the night has no time for keeps its row as it is. Its athlete and behaviour are counted once (`not_reached`), and the run stays green.
+- **Labels that stand go first,** because a lesson that is not judged is not watched. `not_reached` has two numbers, with such a label and without. Within both the order is another one each night, from a hash of the review date and the pair, so the same slow lessons do not hold up the same others. When the judgings of the standing labels fill the night by themselves, the lessons after them wait, and `not_reached` says so every night.
+- **The log is public,** so it has counts and fixed codes only, in a line of its own: how many lessons were looked at, why the others were not, and what was saved. Of labels it has one number, the athletes and behaviours with one that stands that the night did not reach. A lesson that fails is counted by its code, turns the run red, and stops no other.
 
 ## 9. The screen where a coach sees the lesson answer (design only)
 

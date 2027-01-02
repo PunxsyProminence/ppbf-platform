@@ -117,7 +117,7 @@ async function report(input: {
 const count = async (sql: string, params: unknown[] = []) => (await db.query<{ n: number }>(sql, params)).rows[0].n;
 const snapshots = () => count('select count(*)::int as n from pilot.knowledge_ladder_snapshots');
 const supersessions = () => count('select count(*)::int as n from pilot.knowledge_ladder_supersessions');
-const run = (apply: boolean, options: { now?: Date; lockTimeoutMs?: number } = {}) => sweep.runKnowledgeLadderSweep({ apply, now: NOW, env: ON, ...options });
+const run = (apply: boolean, options: Omit<Parameters<typeof sweep.runKnowledgeLadderSweep>[0], 'apply' | 'env'> = {}) => sweep.runKnowledgeLadderSweep({ apply, now: NOW, env: ON, ...options });
 const NONE = { written: 0, would_write: 0, unchanged: 0, no_readings: 0, later_review_point_stands: 0, busy: 0 };
 
 beforeAll(async () => {
@@ -426,25 +426,28 @@ describe('scripts/pilot-save-knowledge-ladder.ts, run as the workflow runs it', 
     return { status, stderr, lines: stdout.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>) };
   };
 
-  test('on: a dry run by default, APPLY saves, one line each; off: nothing is saved with APPLY set', async () => {
+  /** What the lessons' own line says in this database, which has none yet. */
+  const noLessons = (mode: string) => ({ event: `knowledge_ladder.lessons.${mode}`, pairs: 0, failed: 0 });
+
+  test('on: a dry run by default, APPLY saves, a line for the patterns and one for the lessons; off: nothing is saved with APPLY set', async () => {
     await report({ athleteId: ATHLETE, coach: COACH_A, day: '2026-06-07' });
     const before = await snapshots();
     const apply = { PPBF_KNOWLEDGE_LADDER_SAVE_APPLY: 'true' };
     expect(await script(apply)).toEqual({ status: 0, stderr: '', lines: [{ event: 'knowledge_ladder.save.off' }] });
-    expect(await script(ON)).toMatchObject({ status: 0, stderr: '', lines: [{ event: 'knowledge_ladder.save.dry_run', mode: 'dry_run', evaluations: 4, failed: 0 }] });
+    expect(await script(ON)).toMatchObject({ status: 0, stderr: '', lines: [{ event: 'knowledge_ladder.save.dry_run', mode: 'dry_run', evaluations: 4, failed: 0 }, noLessons('dry_run')] });
     // The workflow passes the literal `false` on a dry run. Only exactly `true` saves; there is something to save each time.
     const counts = async () => [await snapshots(), await supersessions()];
     const unsaved = await counts();
     for (const value of ['false', 'FALSE', 'TRUE', 'True', ' true', '1', 'APPLY', '']) {
       const result = await script({ ...ON, PPBF_KNOWLEDGE_LADDER_SAVE_APPLY: value });
-      expect(result).toMatchObject({ status: 0, stderr: '', lines: [{ event: 'knowledge_ladder.save.dry_run', mode: 'dry_run', evaluations: 4, outcomes: { written: 0 }, failed: 0 }] });
+      expect(result).toMatchObject({ status: 0, stderr: '', lines: [{ event: 'knowledge_ladder.save.dry_run', mode: 'dry_run', evaluations: 4, outcomes: { written: 0 }, failed: 0 }, noLessons('dry_run')] });
       expect((result.lines[0].outcomes as { would_write: number }).would_write).toBeGreaterThan(0);
     }
     expect(await counts()).toEqual(unsaved);
     expect(await snapshots()).toBe(before);
     // The real clock: every tier window has moved on, so more than the one new report may have changed.
     const applied = await script({ ...ON, ...apply });
-    expect(applied).toMatchObject({ status: 0, stderr: '', lines: [{ event: 'knowledge_ladder.save.applied', mode: 'applied', evaluations: 4, failed: 0 }] });
+    expect(applied).toMatchObject({ status: 0, stderr: '', lines: [{ event: 'knowledge_ladder.save.applied', mode: 'applied', evaluations: 4, failed: 0 }, noLessons('applied')] });
     const { written } = applied.lines[0].outcomes as { written: number };
     expect(written).toBeGreaterThan(0);
     expect(await snapshots()).toBe(before + written);
@@ -454,8 +457,10 @@ describe('scripts/pilot-save-knowledge-ladder.ts, run as the workflow runs it', 
     await db.query('alter table pilot.intervention_executions rename to executions_away');
     try {
       const result = await script(ON);
-      expect(result).toMatchObject({ status: 1, stderr: '', lines: [{ event: 'knowledge_ladder.save.dry_run', evaluations: 4, failed: 0 }] });
-      expect(result.lines[0].lessons).toMatchObject({ pairs: 0, failed: result.lines[0].gyms, failures: { '42P01': result.lines[0].gyms } });
+      const { gyms } = result.lines[0];
+      expect(result).toMatchObject({ status: 1, stderr: '', lines: [
+        { event: 'knowledge_ladder.save.dry_run', evaluations: 4, failed: 0 }, { ...noLessons('dry_run'), failed: gyms, failures: { '42P01': gyms } },
+      ] });
     } finally {
       await db.query('alter table pilot.executions_away rename to intervention_executions');
     }
@@ -473,7 +478,7 @@ describe('scripts/pilot-save-knowledge-ladder.ts, run as the workflow runs it', 
   });
 
   /** Runs the script while `held` is locked, and cuts the script's connection once it waits in a statement like `waiting`. */
-  async function cutWhileWaiting(held: string, params: unknown[], waiting: string, env: Record<string, string>, cut: (pid: number) => Promise<unknown> | unknown) {
+  async function cutWhileWaiting(held: string, params: unknown[], waiting: string, env: Record<string, string>, cut: (pid: number, holder: Client) => Promise<unknown> | unknown) {
     const holder = await connect();
     try {
       await holder.query('begin');
@@ -487,7 +492,7 @@ describe('scripts/pilot-save-knowledge-ladder.ts, run as the workflow runs it', 
         )).rows[0]?.pid;
       }
       expect(pid).toEqual(expect.any(Number));
-      await cut(pid!);
+      await cut(pid!, holder);
       return await running;
     } finally {
       await holder.query('rollback');
@@ -498,11 +503,11 @@ describe('scripts/pilot-save-knowledge-ladder.ts, run as the workflow runs it', 
   test('a connection lost while a pair is worked on: that pair is counted, the rest are answered, and the run is red', async () => {
     const result = await cutWhileWaiting('select pilot.knowledge_ladder_lock($1, $2, $3)', [ORG, ATHLETE, KEY], '%knowledge_ladder_lock%', {},
       (pid) => db.query('select pg_terminate_backend($1)', [pid]));
-    expect(result).toMatchObject({ status: 1, stderr: '', lines: [{ event: 'knowledge_ladder.save.dry_run', evaluations: 3, failed: 1, failures: { '57P01': 1 } }] });
+    expect(result).toMatchObject({ status: 1, stderr: '', lines: [{ event: 'knowledge_ladder.save.dry_run', evaluations: 3, failed: 1, failures: { '57P01': 1 } }, noLessons('dry_run')] });
   });
 
-  test('a connection that drops during the list of gyms: red, one line, a code and no error text', async () => {
-    // Through a proxy, so the socket can drop with no word from the server first: the case only the script's own handler sees.
+  /** The same, through a proxy, so the socket can drop with no word from the server first. */
+  async function dropWhileWaiting(held: string, waiting: string, env: Record<string, string> = {}, then: (holder: Client) => Promise<unknown> = async () => {}) {
     const sockets: net.Socket[] = [];
     const proxy = net.createServer((near) => {
       const far = net.connect(PG_PORT, 'localhost');
@@ -514,14 +519,28 @@ describe('scripts/pilot-save-knowledge-ladder.ts, run as the workflow runs it', 
     await new Promise<void>((resolve) => { proxy.listen(0, 'localhost', resolve); });
     try {
       const through = connectionStringFor(TEST_DB_NAME).replace(`:${PG_PORT}/`, `:${(proxy.address() as net.AddressInfo).port}/`);
-      expect(await cutWhileWaiting('lock table pilot.organizations in access exclusive mode', [], '%from pilot.organizations order by%',
-        { AZURE_POSTGRES_CONNECTION_STRING: through }, () => { for (const socket of sockets) socket.destroy(); })).toEqual({
-        status: 1, lines: [], stderr: `${JSON.stringify({ event: 'knowledge_ladder.save.failed', reason: 'CONNECTION_LOST_OR_UNCAUGHT' })}\n`,
+      return await cutWhileWaiting(held, [], waiting, { AZURE_POSTGRES_CONNECTION_STRING: through, ...env }, (_pid, holder) => {
+        for (const socket of sockets) socket.destroy();
+        return then(holder);
       });
     } finally {
       for (const socket of sockets) socket.destroy();
       proxy.close();
     }
+  }
+
+  test('a connection that drops during the list of gyms: red, one line, a code and no error text', async () => {
+    // The case only the script's own handler sees.
+    expect(await dropWhileWaiting('lock table pilot.organizations in access exclusive mode', '%from pilot.organizations order by%')).toEqual({
+      status: 1, lines: [], stderr: `${JSON.stringify({ event: 'knowledge_ladder.save.failed', reason: 'CONNECTION_LOST_OR_UNCAUGHT' })}\n`,
+    });
+  });
+
+  test('one that drops during a gym\'s list of lessons: the patterns were answered before, that gym is counted, the rest are asked, and the run is red', async () => {
+    const result = await dropWhileWaiting('lock table pilot.intervention_executions in access exclusive mode', 'select l.behaviour_key%', {}, (holder) => holder.query('rollback'));
+    expect(result).toMatchObject({ status: 1, stderr: '', lines: [
+      { event: 'knowledge_ladder.save.dry_run', evaluations: 4, failed: 0 }, { ...noLessons('dry_run'), failed: 1, failures: { UNKNOWN: 1 } },
+    ] });
   });
 });
 
@@ -602,14 +621,15 @@ describe('the lessons, after the last pattern save', () => {
         emergency_contact: 'Made-up', active_flag: true, coach_id: COACH_A, deleted_at: deleted ?? null, created_at: AS_OF, updated_at: AS_OF,
       });
     }
-    await lesson('lesson', KEY);
+    // Nobody can say when it was.
+    await lesson('lesson', KEY, { actual_start: 'infinity', actual_end: null, status: 'in_progress', adherence: 'unknown' });
     await lesson('no-start', KEY, { actual_start: null, actual_end: null, status: 'in_progress', adherence: 'unknown' });
     await lessonRow('only-a-row', await lesson('only-a-row', KEY, { status: 'superseded' }), 'no_label');
     await lessonRow('stands', await lesson('stands', KEY), 'standing');
     await lesson('two-lessons', KEY);
     await lesson('two-lessons', KEY);
-    await lesson('two-lessons', OTHER_KEY);
     // In the last millisecond it is that day's, and after it the next night's.
+    await lesson('two-lessons', OTHER_KEY, { actual_start: AS_OF, actual_end: null, status: 'in_progress', adherence: 'unknown' });
     await lesson('begun-later', KEY, { actual_start: '2026-07-02T04:00:00.000Z', actual_end: null, status: 'in_progress', adherence: 'unknown' });
     const replaced = await lessonRow('replaced', await lesson('replaced', KEY, { status: 'superseded' }), 'standing');
     await insert('knowledge_ladder_supersessions', { organization_id: LESSONS, superseded_snapshot_id: replaced, superseding_snapshot_id: randomUUID() });
@@ -622,8 +642,12 @@ describe('the lessons, after the last pattern save', () => {
   test('every athlete with a lesson on a behaviour, or with a current lesson row of it, is asked about once, with the run\'s own day and mode', async () => {
     save.mockImplementation(async ({ athleteId }): Promise<LessonSave> => (athleteId === 'stands' ? { outcome: 'held', rows: 2, standingUnderReplacedBars: 1, outOfTime: 1, answers: { looked: 2, NO_LOOK_YET: 1 } }
       : { ...SAID, answers: { NO_LOOK_YET: 1, TOO_MANY_POSSIBLE_LOOKS: 1 } }));
-    const summary = await run(true, { lockTimeoutMs: 321 });
+    const before: unknown[] = [];
+    const patternsDone = (patterns: object) => { before.push(patterns); expect(save).not.toHaveBeenCalled(); };
+    const summary = await run(true, { lockTimeoutMs: 321, patternsDone });
     expect(asked().sort()).toEqual(LIST);
+    // The patterns' counts were handed over before the first was asked about, and they are the run's.
+    expect(before.map((patterns) => ({ ...(patterns as object), lessons: summary.lessons }))).toEqual([summary]);
     for (const [subject, options] of save.mock.calls) {
       expect(subject).toMatchObject({ organizationId: LESSONS, reviewPoint: AS_OF });
       expect(options).toMatchObject({ env: ON, dryRun: false, lockTimeoutMs: 321 });
@@ -631,7 +655,7 @@ describe('the lessons, after the last pattern save', () => {
     expect(summary.lessons).toEqual({
       pairs: 6,
       outcomes: { written: 0, would_write: 0, held: 1, unchanged: 0, later_review_point_stands: 0, nothing_to_save: 5, no_lesson_bar_in_force: 0, busy: 0 },
-      rows: 2, answers: { looked: 2, NO_LOOK_YET: 6, TOO_MANY_POSSIBLE_LOOKS: 5 }, out_of_time: 1, standing_under_replaced_bars: 1,
+      rows: 2, answers: { looked: 2, NO_LOOK_YET: 6, TOO_MANY_POSSIBLE_LOOKS: 5 }, out_of_time: 1,
       not_reached: { with_a_standing_label: 0, others: 0 }, failed: 0, failures: {}, elapsed_ms: expect.any(Number),
     });
     for (const id of [LESSONS, KEY, ...LIST.map((pair) => pair.split(' ')[0])].filter((text) => text !== 'lesson' && text !== 'stands')) expect(JSON.stringify(summary)).not.toContain(id);
@@ -660,14 +684,16 @@ describe('the lessons, after the last pattern save', () => {
 
   test('none begins after twenty minutes, one under way is stopped after twenty-four, and both are counted and no failure', async () => {
     let time = 0;
-    const night = (at: number[]) => {
-      time = 5 * MINUTE;
+    /** Each judging ends at its time into the run, whose patterns took `patterns`. */
+    const night = (at: number[], patterns = 0) => {
+      const clock = jest.fn(() => time).mockReturnValueOnce(5 * MINUTE);
+      time = 5 * MINUTE + patterns;
       save.mockReset().mockImplementation(async (_subject, options) => {
         time = 5 * MINUTE + at[save.mock.calls.length - 1];
         options!.mayGoOn!();
         return SAID;
       });
-      return sweep.runKnowledgeLadderSweep({ apply: true, now: NOW, env: ON, clock: () => time });
+      return sweep.runKnowledgeLadderSweep({ apply: true, now: NOW, env: ON, clock });
     };
     // At twenty minutes one still begins, and at twenty-four it still goes on.
     expect((await night([20 * MINUTE, 24 * MINUTE])).lessons).toMatchObject({ pairs: 6, outcomes: { nothing_to_save: 2 }, not_reached: { with_a_standing_label: 0, others: 4 }, failed: 0 });
@@ -675,6 +701,20 @@ describe('the lessons, after the last pattern save', () => {
     expect(await night([20 * MINUTE + 1])).toMatchObject({ failed: 0, lessons: { outcomes: { nothing_to_save: 1 }, not_reached: { others: 5 }, failed: 0, elapsed_ms: 20 * MINUTE + 1 } });
     expect((await night([24 * MINUTE + 1])).lessons).toMatchObject({ outcomes: { nothing_to_save: 0 }, not_reached: { with_a_standing_label: 1, others: 5 }, failed: 0 });
     expect(save).toHaveBeenCalledTimes(1);
+    // Both are of the whole run: the longer the patterns took, the less is left.
+    expect((await night([20 * MINUTE, 24 * MINUTE], 15 * MINUTE)).lessons).toMatchObject({ outcomes: { nothing_to_save: 2 }, not_reached: { others: 4 }, elapsed_ms: 9 * MINUTE });
+    expect((await night([24 * MINUTE + 1], 15 * MINUTE)).lessons).toMatchObject({ outcomes: { nothing_to_save: 0 }, not_reached: { with_a_standing_label: 1, others: 5 } });
+    expect((await night([], 20 * MINUTE + 1)).lessons).toMatchObject({ outcomes: { nothing_to_save: 0 }, not_reached: { with_a_standing_label: 1, others: 5 }, elapsed_ms: 0 });
+    expect(save).not.toHaveBeenCalled();
+    // With two standing labels and time for one judging, one of them went unwatched.
+    await db.query("set session_replication_role = 'replica'");
+    const second = await lessonRow('two-lessons', randomUUID(), 'standing');
+    try {
+      expect((await night([20 * MINUTE + 1])).lessons).toMatchObject({ pairs: 6, outcomes: { nothing_to_save: 1 }, not_reached: { with_a_standing_label: 1, others: 4 } });
+    } finally {
+      await db.query('delete from pilot.knowledge_ladder_snapshots where snapshot_id = $1', [second]);
+      await db.query("set session_replication_role = 'origin'");
+    }
   });
 
   test('one that fails is counted by its code and stops nothing else, and nor does a gym whose list cannot be read', async () => {
