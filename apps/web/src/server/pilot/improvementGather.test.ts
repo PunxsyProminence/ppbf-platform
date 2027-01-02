@@ -6,8 +6,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { GATHER_WORDS, type GatherInput, gatherImprovementOptions, gatherOptionKey, limitsGate } from './improvementGather';
+import {
+  GATHER_WORDS, type GatherDrill, type GatherInput, gatherImprovementOptions, gatherOptionKey, limitsGate,
+} from './improvementGather';
 import { checkImprovementLimits } from './improvementLimits';
+import { PARKED_DRILL_LINEAGES } from './parkedDrills';
 import type { ShadowAthleteLimits } from './shadowContextBuilder';
 
 const NO_LIMITS = { heat_exposure_minutes_per_session: null, weight_cut_max_percent_body_weight: null, supervision: null };
@@ -84,13 +87,75 @@ describe('words', () => {
   });
 });
 
+// A parked drill (parkedDrills.ts) is hidden: nothing here may offer it. Only the athlete's own earlier work on one,
+// while the gym itself still runs that drill, does.
+describe('a parked drill', () => {
+  const PARKED = Object.keys(PARKED_DRILL_LINEAGES)[0];
+  const drill = (lineage: string, skill_id = 'SK-FAKE-02'): GatherDrill => ({
+    drill_id: `lib-${lineage}`, lineage_id: lineage, version: 1, superseded_at: null, name: `Drill ${lineage}`, discipline: 'boxing',
+    skill_id, contact_level: 'none', requires_coach_authorization: false, active: true,
+    scale_levels: (['A', 'B'] as const).map((scale_level) => ({ scale_level, contact_level: 'none', authoring_state: 'authored' })),
+    stop_rules: [], universal_stop_rules: [], cues: [{ cue_text: 'made-up cue' }], secondary_skills: [],
+  });
+  const HIDDEN = drill(PARKED, 'SK-FAKE-01');
+  const SHOWN = drill('shown', 'SK-FAKE-01');
+  const link = (drill_lineage_id: string, easier_lineage_id: string) => ({ drill_lineage_id, easier_lineage_id, removed_at: null });
+  const workout: GatherInput['templates'][number] = {
+    lineage_id: 't-parked', version: 1, name: 'Workout with a parked step', active: true, superseded_at: null, requires_coach_authorization: false,
+    items: [{ ordinal: 1, drill_id: HIDDEN.drill_id, drill_lineage_id: PARKED, free_text_drill: null, scale_level: 'B', contact_level: 'none' }],
+  };
+  const done = { state: 'read' as const, executions: [{ option: { kind: 'drill' as const, lineage: PARKED, version: 1, demandLevel: 'A' as const }, delivery: 'delivered' as const }] };
+  const list = (over: Partial<GatherInput>) => {
+    const result = gatherImprovementOptions({
+      target: { kind: 'behaviour', behaviourKey: 'bk_fake', skillId: 'SK-FAKE-01' }, harderThan: null, limits: { reading: adult, hardOpenDaysIn7: 0 },
+      drills: [HIDDEN, SHOWN], gymDrills: [], easierLinks: [], templates: [], earlierWork: { state: 'read', executions: [] }, uncodedDrills: 0, ...over,
+    });
+    if (result.kind !== 'listed') throw new Error(result.kind);
+    const options = [...result.options, ...result.pastALimit];
+    return { lineages: [...new Set(options.map((option) => option.identity.lineage))].sort(), notes: result.notes.map((note) => note.note) };
+  };
+
+  it('is not brought in by its skill code', () => {
+    expect(list({}).lineages).toEqual(['shown']);
+  });
+
+  it('is not brought in by a recorded easier link, and no note says it has no current version', () => {
+    const got = list({ easierLinks: [link('shown', PARKED)] });
+    expect(got.lineages).toEqual(['shown']);
+    expect(got.notes).not.toContain('linked_drill_has_no_current_version');
+  });
+
+  it('is not a harder option, by a link or by its own next demand level', () => {
+    const harderThan = { lineage: 'shown', version: 1, demandLevel: 'A' as const };
+    const byLink = list({ harderThan, easierLinks: [link(PARKED, 'shown')] });
+    expect(byLink.lineages).toEqual(['shown']);
+    expect(byLink.notes).not.toContain('linked_drill_has_no_current_version');
+    expect(list({ harderThan: { ...harderThan, lineage: PARKED }, templates: [workout] }).lineages).toEqual([]);
+  });
+
+  it('brings in no workout through a step on it', () => {
+    expect(list({ drills: [HIDDEN], templates: [workout] }).lineages).toEqual([]);
+  });
+
+  it('is not offered from earlier work once the gym runs none of it', () => {
+    expect(list({ earlierWork: done }).lineages).toEqual(['shown']);
+  });
+
+  it('is offered from earlier work while the gym still runs it', () => {
+    const gymDrills = [{ drill_id: 'gym-parked', reference_lineage_id: PARKED, reference_version: 1, active: true, cues: ['made-up cue'] }];
+    expect(list({ earlierWork: done, gymDrills }).lineages).toEqual([PARKED, 'shown'].sort());
+  });
+});
+
 // Slice 11 is unwired: nothing in the app may call it until the slice that shows it. A text scan of every non-test
 // source under apps/web, as improvementLimits.test.ts does; a caller added later turns this red on purpose.
 describe('nothing in the app calls it yet', () => {
   const WEB_ROOT = path.resolve(__dirname, '../../..');
   const SOURCE = /\.[cm]?[jt]sx?$/;
   const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
-  const NAMED = /improvementGather(Loader)?(\.[cm]?[jt]sx?)?['"`]/;
+  // The module, its loader, and the draft writer that calls the loader (slice 12), as a path: the purge's "improvementDrafts"
+  // flag is not one.
+  const NAMED = /\/improvement(Gather(Loader)?|Drafts)(\.[cm]?[jt]sx?)?['"`]/;
   const walk = (folder: string, scan: { visited: Set<string>; found: string[] }, withTests = false) => {
     for (const entry of fs.readdirSync(path.join(WEB_ROOT, folder), { withFileTypes: true })) {
       const relative = folder ? `${folder}/${entry.name}` : entry.name;
@@ -107,8 +172,9 @@ describe('nothing in the app calls it yet', () => {
 
   it('the scan sees each way of naming the files, and not the golden suite', () => {
     for (const text of ["from './improvementGather'", 'from "../pilot/improvementGatherLoader"', "require('./improvementGather.js')",
-      'import(`./improvementGatherLoader.ts`)']) expect([text, NAMED.test(text)]).toEqual([text, true]);
+      'import(`./improvementGatherLoader.ts`)', "from './improvementDrafts'"]) expect([text, NAMED.test(text)]).toEqual([text, true]);
     expect(NAMED.test("from './improvementGatherGolden'")).toBe(false);
+    expect(NAMED.test('is not null as "improvementDrafts",')).toBe(false);
   });
 
   it('the scan searched the root files and each of app, components, lib and scripts, and skipped the tests', () => {
@@ -122,7 +188,9 @@ describe('nothing in the app calls it yet', () => {
     expect(withTests.found).toEqual(expect.arrayContaining(['src/server/pilot/improvementGather.test.ts', 'src/server/pilot/improvementGatherGolden.test.ts']));
   });
 
-  it('no non-test source under apps/web imports the module or its loader', () => {
-    expect(scan.found).toEqual([]);
+  // A chain with nothing at its end: the loader (PR 2a), which reads the module's rows, and the draft writer (slice 12),
+  // which runs the loader. A caller of the loader or of the writer is found here.
+  it('no non-test source under apps/web imports the module, its loader or the writer, but the loader and the writer', () => {
+    expect(scan.found).toEqual(['src/server/pilot/improvementDrafts.ts', 'src/server/pilot/improvementGatherLoader.ts']);
   });
 });

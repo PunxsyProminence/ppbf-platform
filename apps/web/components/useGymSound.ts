@@ -9,18 +9,20 @@
  *
  * IT ENFORCES THE ENGINE'S FIVE RULES RATHER THAN RESTATING THEM:
  *
- * 1. OFF BY DEFAULT. Nothing here constructs an AudioContext until somebody
- *    clicks the toggle. A first-time visitor makes no noise and is asked
- *    nothing.
+ * 1. OFF ON ANYONE'S OWN DEVICE. Nothing here constructs an AudioContext until
+ *    somebody clicks the toggle. A first-time visitor makes no noise and is
+ *    asked nothing. The gym's own screens start with sound on: a marked gym
+ *    tablet and a paired TV (Jason 2026-12-26: sound on for the gym TV and the
+ *    coach tablet, phones quiet unless switched on). "Sound off" pressed on one
+ *    of those is kept, as on any device.
  * 2. NEVER THE ONLY CHANNEL. Enforced at the call sites, not here — every
  *    play() in this app sits beside a visible change that already carries the
  *    whole message. play() returning false is therefore never a loss of
  *    information, which is why it is safe to call unconditionally.
  * 3. STATE CHANGES ONLY. This hook arms audio on the first gesture but never
  *    SOUNDS on one: arming is silent. Nothing here is bound to hover or focus.
- * 4. THE FLOOR IS LOUD. The preference is per-browser, so a floor kiosk simply
- *    never has it turned on, and the visual channel carries the whole message
- *    there as it always did.
+ * 4. THE FLOOR IS LOUD. The visual channel carries the whole message there, as
+ *    it always did.
  * 5. ONE AT A TIME. The engine drops an overlapping call itself.
  *
  * ONE ENGINE, NOT ONE PER COMPONENT. Three components ask for sound (the
@@ -46,15 +48,18 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
    server render pass too. */
 import '@/../../design-system/ppbf-sound.js';
 
-/** The six voices the design system synthesizes. */
-export type GymVoice = 'bell' | 'stamp' | 'latch' | 'accept' | 'refuse' | 'knock';
+import { isGymTabletMarked, subscribeGymTabletMark } from '@/src/lib/gymTabletMark';
+
+/** The eight voices the design system synthesizes. */
+export type GymVoice = 'bell' | 'stamp' | 'latch' | 'accept' | 'refuse' | 'knock' | 'chalk' | 'card';
 
 /** The engine's surface, as this app uses it. */
 interface SoundEngine {
   readonly enabled: boolean;
   readonly running: boolean;
-  enable(): Promise<boolean>;
-  setEnabled(on: boolean): Promise<boolean>;
+  enable(options?: { remember?: boolean }): Promise<boolean>;
+  enableUnpressed(): Promise<boolean>;
+  setEnabled(on: boolean, options?: { remember?: boolean }): Promise<boolean>;
   play(name: GymVoice): boolean;
   /** A recording to ring in place of a synthesized voice, or null for the synthesized one. */
   setRecording?(name: GymVoice, url: string | null): void;
@@ -70,7 +75,8 @@ declare global {
  * Four states, because "the listener asked for sound" and "sound works" are
  * different facts and a control that conflates them lies.
  *
- *   off          nobody asked. The default, and the only state a first visit has.
+ *   off          nobody asked. The default, and the only state a first visit has
+ *                on anything but one of the gym's own screens.
  *   arming       asked for, on a page that has not been touched yet. No browser
  *                will start audio outside a user gesture, so this is the honest
  *                state after a reload — not "on".
@@ -81,7 +87,7 @@ declare global {
 export type GymSoundStatus = 'off' | 'arming' | 'on' | 'unavailable';
 
 export interface GymSoundSnapshot {
-  /** What the listener asked for. Persisted across visits. */
+  /** What the listener asked for (kept across visits), or what one of the gym's own screens starts with. */
   readonly enabled: boolean;
   /** Whether audio is live right now. Never persisted — it cannot be. */
   readonly ready: boolean;
@@ -89,10 +95,13 @@ export interface GymSoundSnapshot {
 }
 
 const OFF: GymSoundSnapshot = { enabled: false, ready: false, status: 'off' };
+const LIVE: GymSoundSnapshot = { enabled: true, ready: true, status: 'on' };
+const WAITING: GymSoundSnapshot = { enabled: true, ready: false, status: 'arming' };
 
 /* The engine's own key (ppbf-sound.js, STORAGE_KEY). Read here so the first
    paint can label the control without constructing anything, and written here
-   only for "off" — the engine writes "on" itself, and only on success. */
+   alone: "off" at once, "on" only once audio is live and nobody has pressed
+   "off" since. The engine is told to store nothing. */
 const PREFERENCE_KEY = 'ppbf.sound.enabled';
 
 let engine: SoundEngine | null = null;
@@ -110,19 +119,40 @@ function publish(next: GymSoundSnapshot): void {
   }
 }
 
-function readPreference(): boolean {
+/** What somebody chose on this device; null while nobody has. */
+function readPreference(): boolean | null {
   try {
-    return globalThis.localStorage?.getItem(PREFERENCE_KEY) === '1';
+    const kept = globalThis.localStorage?.getItem(PREFERENCE_KEY) ?? null;
+    return kept === null ? null : kept === '1';
   } catch {
     // Blocked in private mode and in some embedded webviews. A sound
     // preference is never worth breaking a page over.
-    return false;
+    return null;
   }
 }
 
-function forgetPreference(): void {
+/** A paired gym TV is on the screen (WallDisplay). Whether a device is a gym tablet is its own mark. */
+let gymTvShown = false;
+
+/** Somebody's choice first; without one, the gym's own screens have sound and nothing else does. */
+function wanted(): boolean {
+  return readPreference() ?? (gymTvShown || isGymTabletMarked());
+}
+
+/** This device became one of the gym's own screens, or stopped being one. A choice made here stands. */
+function reconsider(): void {
+  if (!hydrated || wanted() === snapshot.enabled) return;
+  if (!snapshot.enabled) {
+    publish(WAITING);
+    return;
+  }
+  publish(OFF);
+  void engine?.setEnabled(false, { remember: false }).catch(() => {});
+}
+
+function keepPreference(on: boolean): void {
   try {
-    globalThis.localStorage?.setItem(PREFERENCE_KEY, '0');
+    globalThis.localStorage?.setItem(PREFERENCE_KEY, on ? '1' : '0');
   } catch {
     /* same */
   }
@@ -153,11 +183,11 @@ function subscribe(listener: () => void): () => void {
 function getSnapshot(): GymSoundSnapshot {
   if (!hydrated) {
     hydrated = true;
-    if (readPreference()) {
-      // Opted in on an earlier visit. Audio is NOT live yet: the stored
-      // preference is consent, not a gesture, and only a gesture starts a
+    if (wanted()) {
+      // Opted in on an earlier visit, or one of the gym's own screens. Audio is
+      // NOT live yet: neither is a gesture, and only a gesture starts a
       // browser's audio.
-      snapshot = { enabled: true, ready: false, status: 'arming' };
+      snapshot = WAITING;
     }
   }
   return snapshot;
@@ -174,7 +204,8 @@ function getServerSnapshot(): GymSoundSnapshot {
  *
  * De-duplicated: several components hold this hook and each arms on the first
  * gesture, which without the guard would be four enable() calls racing for one
- * context.
+ * context. Stores nothing: a first tap on a gym tablet starts its sound, and
+ * is nobody's choice to keep.
  */
 function arm(): Promise<boolean> {
   if (snapshot.ready) {
@@ -189,7 +220,7 @@ function arm(): Promise<boolean> {
     let live = false;
     if (snd) {
       try {
-        live = await snd.enable();
+        live = await snd.enable({ remember: false });
       } catch {
         live = false;
       }
@@ -199,7 +230,7 @@ function arm(): Promise<boolean> {
       // wins: do not publish over their "off", and mute what just came up.
       if (live) {
         try {
-          await snd?.setEnabled(false);
+          await snd?.setEnabled(false, { remember: false });
         } catch {
           /* best effort */
         }
@@ -207,9 +238,7 @@ function arm(): Promise<boolean> {
       return false;
     }
 
-    publish(live
-      ? { enabled: true, ready: true, status: 'on' }
-      : { enabled: true, ready: false, status: 'unavailable' });
+    publish(live ? LIVE : { enabled: true, ready: false, status: 'unavailable' });
     return live;
   })();
 
@@ -222,6 +251,17 @@ function arm(): Promise<boolean> {
 }
 
 /**
+ * A TV has nobody to press it after a reload. Where its browser lets audio
+ * start with no press, it starts; elsewhere the screen goes on waiting for one.
+ */
+async function startUnpressed(): Promise<void> {
+  const live = (await getEngine()?.enableUnpressed()) ?? false;
+  if (!live) return;
+  if (snapshot.enabled) publish(LIVE);
+  else await engine?.setEnabled(false, { remember: false });
+}
+
+/**
  * Turn sound on or off. MUST be called from inside a click/keydown handler
  * when turning it ON, for the same reason arm() must.
  */
@@ -231,7 +271,7 @@ export async function setGymSoundEnabled(on: boolean): Promise<boolean> {
     // Written directly as well as through the engine: the engine may never
     // have been constructed on this visit, and a preference left saying "on"
     // after somebody switched it off is the one storage failure that matters.
-    forgetPreference();
+    keepPreference(false);
     try {
       await engine?.setEnabled(false);
     } catch {
@@ -240,8 +280,11 @@ export async function setGymSoundEnabled(on: boolean): Promise<boolean> {
     return false;
   }
 
-  publish({ enabled: true, ready: false, status: 'arming' });
-  return arm();
+  publish(WAITING);
+  // arm() answers no when somebody pressed "off" while it was starting, so that "off" stands.
+  const live = await arm();
+  if (live) keepPreference(true);
+  return live;
 }
 
 /**
@@ -250,6 +293,9 @@ export async function setGymSoundEnabled(on: boolean): Promise<boolean> {
  */
 export function playGymSound(name: GymVoice): boolean {
   try {
+    // A tablet that was locked, or a TV that slept, can come back with its audio stopped: this sound
+    // is lost, the switch says "waiting", and the next tap starts it again.
+    if (snapshot.ready && engine && !engine.running) publish(WAITING);
     return engine?.play(name) ?? false;
   } catch {
     return false;
@@ -277,6 +323,7 @@ export function resetGymSoundForTests(): void {
   snapshot = OFF;
   hydrated = false;
   armInFlight = null;
+  gymTvShown = false;
   listeners.clear();
   recordings.clear();
 }
@@ -293,8 +340,20 @@ export interface GymSound {
   setEnabled: (on: boolean) => Promise<boolean>;
 }
 
-export default function useGymSound(): GymSound {
+/** gymTv: this is the paired gym TV, which starts with sound on and tries to start it with no press. */
+export default function useGymSound({ gymTv = false }: { readonly gymTv?: boolean } = {}): GymSound {
   const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+
+  useEffect(() => subscribeGymTabletMark(reconsider), []);
+  useEffect(() => {
+    if (!gymTv) return undefined;
+    gymTvShown = true;
+    reconsider();
+    return () => {
+      gymTvShown = false;
+      reconsider();
+    };
+  }, [gymTv]);
 
   /* Somebody who opted in on an earlier visit still needs a gesture before a
      browser will start audio. So the first interaction anywhere on the page
@@ -309,13 +368,18 @@ export default function useGymSound(): GymSound {
       return;
     }
 
+    if (gymTv) void startUnpressed().catch(() => {});
+
     let cancelled = false;
-    const onGesture = () => {
+    const onGesture = (event: Event) => {
+      // A press on a sound switch is that switch's to answer, at its click. Started here first, the
+      // click that follows (a space bar's comes on key up) would read "on" and turn it off.
+      if (event.target instanceof Element && event.target.closest('[data-sound-switch]')) return;
       if (!cancelled) {
         void arm();
       }
     };
-    const options = { once: true, capture: true, passive: true } as const;
+    const options = { capture: true, passive: true } as const;
     window.addEventListener('pointerdown', onGesture, options);
     window.addEventListener('keydown', onGesture, options);
 
@@ -324,7 +388,7 @@ export default function useGymSound(): GymSound {
       window.removeEventListener('pointerdown', onGesture, options);
       window.removeEventListener('keydown', onGesture, options);
     };
-  }, [shouldArm]);
+  }, [shouldArm, gymTv]);
 
   const play = useCallback((name: GymVoice) => playGymSound(name), []);
   const setEnabled = useCallback((on: boolean) => setGymSoundEnabled(on), []);

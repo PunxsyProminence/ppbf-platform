@@ -358,14 +358,18 @@ describe('the committed amateur + pro rows', () => {
   const trackIds = new Set(tracks.map((row) => row.track_id));
   const items = rows(ITEMS).filter((row) => templateIds.has(row.template_id));
 
-  it('are 99 templates, 559 items, 14 tracks, 16 blocks and 800 block sessions, with blocks 8, 3, 3 and 2 per track', () => {
+  it('are 99 templates, 734 items, 14 tracks, 16 blocks and 800 block sessions, with blocks 8, 3, 3 and 2 per track', () => {
     // 81 templates since P1CONTENT-1 PR d and its batch 4 and 5 follow-up (15 new Phase 1 pages, 9 one-line pages rewritten);
     // 162 items as exported, 170 after PR a rewrote the Scenario B Friday (1 -> 9 steps), 320 with PR d's pages.
     // 407 after lane BT-1 replaced the 14 Block Templates pages' 20 typed steps with 107 linked steps (2026-12-17; App Overwatch's answer A on BT-1).
     // 99 templates and 559 items after lane CAMP-1 added 18 eight-week camp pages (152 steps) and rewrote the bout-day page's 9 steps in place;
     // 800 block sessions after it replaced trk_a5e16184502c0f's one plan row with 56 (2026-12-17; App Overwatch's answer A on CAMP-1).
+    // 583 items after lane WORKOUTS-1 (2026-12-28) replaced the 7 First 90 Days pages' 17 typed steps with 41 linked steps,
+    // and 625 after WORKOUTS-2 replaced the 7 Phase 1 Scenario A pages' 7 typed steps with 49.
+    // 681 items after lane WORKOUTS-3 (2026-12-29) replaced the 7 Phase 3 camp-week pages' 19 typed steps with 75.
+    // 734 items after lane WORKOUTS-4 (2026-12-29) replaced the 7 Phase 4 mid-camp pages' 14 typed steps with 67.
     // 498 block sessions as exported, 745 after PR b rebuilt blocks 2 and 3 of trk_eaa2ecb5091bff from the day map (455 rows -> 702).
-    expect([templates.length, items.length, tracks.length]).toEqual([99, 559, 14]);
+    expect([templates.length, items.length, tracks.length]).toEqual([99, 734, 14]);
     const blocks = rows(BLOCKS).filter((row) => trackIds.has(row.track_id));
     expect([blocks.length, rows(SESSIONS).filter((row) => trackIds.has(row.track_id)).length]).toEqual([16, 800]);
     const perTrack: Record<string, number> = {};
@@ -397,7 +401,9 @@ describe('the committed amateur + pro rows', () => {
   // Its drafts carry the lane's own mark, so they are left out here and pinned apart below.
   const CAMP = 'AI draft, lane CAMP';
   const CAMP_PAGE_MARK = 'AI draft, lane CAMP, 2026-12-16 (OD-2026-12-11-004; OD-2026-12-11-005; OD-2026-11-15-011)';
-  const drafted = allDrafted.filter(({ label }) => !label.draft?.startsWith(P1CONTENT) && !label.draft?.startsWith(N72) && !label.draft?.startsWith(BT) && !label.draft?.startsWith(CAMP));
+  // Lane WORKOUTS (2026-12-28) rewrote the one-line pages in place; their intents carry its own mark and are pinned apart below.
+  const WORKOUTS = 'AI draft, lane WORKOUTS';
+  const drafted = allDrafted.filter(({ label }) => !label.draft?.startsWith(P1CONTENT) && !label.draft?.startsWith(N72) && !label.draft?.startsWith(BT) && !label.draft?.startsWith(CAMP) && !label.draft?.startsWith(WORKOUTS));
 
   it('hold lane CAMP-1 drafts on all four fields of its 18 new pages and the bout-day page\'s intent, each INFERRED with the full mark', () => {
     const campDrafted = allDrafted.filter(({ label }) => label.draft?.startsWith(CAMP));
@@ -417,6 +423,21 @@ describe('the committed amateur + pro rows', () => {
       expect(label.draft).toBe(CAMP_PAGE_MARK);
       expect(label.status).toBe('INFERRED');
     }
+  });
+
+  it('hold lane WORKOUTS drafts on exactly these 28 intents, each INFERRED', () => {
+    const own = allDrafted.filter(({ label }) => label.draft?.startsWith(WORKOUTS));
+    expect(own.map(({ row, field }) => `${row.template_id} ${field}`).sort()).toEqual([
+      'wtp_010bb6fbf7c731', 'wtp_08e72f7394aefe', 'wtp_1745f8a78ac098', 'wtp_5df3589b9085d2',
+      'wtp_aa6e79d35d0ec7', 'wtp_c90799996823b7', 'wtp_e33a4f20bca215',
+      'wtp_08589f20aec776', 'wtp_1e77dabdfa54f8', 'wtp_305c9d8653ae3c', 'wtp_58f38298573058',
+      'wtp_650f015252583e', 'wtp_66bc4949709320', 'wtp_84cb2cf887a94a',
+      'wtp_10c6082f9d5089', 'wtp_1881d8b08576e5', 'wtp_2759a2e4865091', 'wtp_70dc2415bd2c93',
+      'wtp_7e4b1fcacf2a9b', 'wtp_cfa42f86002f98', 'wtp_f448464103ec0a',
+      'wtp_060d401d23d474', 'wtp_06679961df65bb', 'wtp_15fd46693aae7e', 'wtp_23849b29f8592f',
+      'wtp_588adc80b308df', 'wtp_6bd117a9ae1263', 'wtp_b52e6a56afea4b',
+    ].sort().map((id) => `${id} intent`));
+    expect(own.every(({ label }) => label.status === 'INFERRED')).toBe(true);
   });
 
   it('hold lane BT-1 drafts on exactly these 14 intents and 14 durations, each INFERRED with the full mark', () => {

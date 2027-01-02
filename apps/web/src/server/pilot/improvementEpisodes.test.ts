@@ -1,7 +1,8 @@
 /**
  * The episode (improvementEpisodes.ts): what its golden file cannot say by itself. The golden suite holds every rule to
  * a written reason; this holds the phases a rule picks, that the answer does not depend on the order executions come in,
- * and that nothing in the app calls the module yet (slice 2 of item 21 is not wired to anything).
+ * that a session on two days leaves an episode it does not refuse as it would be wherever the session fell, and that
+ * only its named readers import the module (slice 8's read of the readings around each piece of work is the first).
  */
 
 import fs from 'node:fs';
@@ -32,6 +33,8 @@ const input = (days: readonly number[], values: readonly number[], executions: E
   target: { kind: 'energy', better: 'increase', chosenDay: D(9), askDays, trigger: null },
   readings: days.map((day, i) => ({ day: D(day), value: values[i] ?? 3, observers: null })),
   executions,
+  splitSessions: [],
+  allDisputedSessions: [],
 });
 const daysOf = (indexes: readonly number[], days: readonly number[]) => indexes.map((i) => days[i]);
 
@@ -53,8 +56,10 @@ describe('the phases', () => {
     expect([up.startingLevel, up.change]).toEqual([3, 2]);
     const behaviour: EpisodeInput = {
       target: { kind: 'behaviour', better: 'decrease', chosenDay: D(9), askDays: [D(9)], trigger: null },
-      readings: days.map((day, i) => ({ day: D(day), value: [0.5, 0.5, 0.5, 0.5, 0.5, 0.25, 0.25, 0.25, 0.25, 0.25][i], observers: ['c1'], time: '17:30:00' })),
+      readings: days.map((day, i) => ({ day: D(day), value: [0.5, 0.5, 0.5, 0.5, 0.5, 0.25, 0.25, 0.25, 0.25, 0.25][i], observers: ['c1'], times: ['17:30:00'] })),
       executions: [work()],
+      splitSessions: [],
+      allDisputedSessions: [],
     };
     const down = buildEpisodes(behaviour, STRICT).episodes[0];
     expect([down.startingLevel, down.change]).toEqual([0.5, 0.25]);
@@ -115,8 +120,10 @@ describe('the order executions come in changes nothing', () => {
 describe('the order of readings within one day', () => {
   const behaviour = (values: readonly number[], days: readonly number[]): EpisodeInput => ({
     target: { kind: 'behaviour', better: 'increase', chosenDay: D(9), askDays: [D(9)], trigger: null },
-    readings: days.map((day, i) => ({ day: D(day), value: values[i], observers: ['c1'], time: '17:30:00' })),
+    readings: days.map((day, i) => ({ day: D(day), value: values[i], observers: ['c1'], times: ['17:30:00'] })),
     executions: [work()],
+    splitSessions: [],
+    allDisputedSessions: [],
   });
   const read = (built: ReturnType<typeof buildEpisodes>) => built.episodes.map((e) => [e.usable, e.reasons, e.change]);
 
@@ -173,14 +180,145 @@ describe('inputs and rules', () => {
       expect(() => assertEpisodeRules(bad as unknown as EpisodeRules)).toThrow(/^EPISODE_RULES_INVALID/);
     }
   });
+
+  it('a list with a hole is unreadable, never a thrown error (App Overwatch 8245827750; JSON has no holes, so no golden case)', () => {
+    /** The items, then one hole at the end. */
+    const holed = <T,>(items: readonly T[]): T[] => Object.assign(new Array<T>(items.length + 1), items);
+    const ok = input([...range(11, 15), ...range(23, 27)], [], [work()]);
+    const session = { sessionId: 'd1', day: D(12), times: ['09:00:00'], observers: ['c1'] };
+    for (const [bad, reason] of [
+      [{ ...ok, splitSessions: new Array(1) }, 'UNREADABLE_SESSIONS'],
+      [{ ...ok, allDisputedSessions: new Array(1) }, 'UNREADABLE_SESSIONS'],
+      [{ ...ok, splitSessions: [{ sessionId: 's1', days: holed([D(12), D(13)]) }] }, 'UNREADABLE_SESSIONS'],
+      [{ ...ok, allDisputedSessions: [{ ...session, times: holed(session.times) }] }, 'UNREADABLE_SESSIONS'],
+      [{ ...ok, allDisputedSessions: [{ ...session, observers: holed(session.observers) }] }, 'UNREADABLE_SESSIONS'],
+      [{ ...ok, readings: ok.readings.map((r, i) => (i === 0 ? { ...r, times: holed(['09:00:00']) } : r)) }, 'UNREADABLE_READING'],
+    ] as const) {
+      expect(buildEpisodes(bad as EpisodeInput, STRICT)).toMatchObject({ state: 'unreadable', reasons: [reason] });
+    }
+    expect(buildEpisodes(ok, STRICT)).toMatchObject({ state: 'read' });
+  });
 });
 
-describe('nothing in the app calls it (slice 2 is not wired)', () => {
+describe('a session on two days is never placed (8227183934 item 3; App Overwatch 8244387324)', () => {
+  /** A small seeded generator, so a failure can be run again (as improvementComparison.test.ts). */
+  function random(seed: number) {
+    let state = seed >>> 0;
+    return () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const OPTIONS: RecordedOption[] = [A, { ...A, lineage: 'drill-b' }, { ...A, lineage: 'drill-c' }];
+  const pick = <T,>(next: () => number, list: readonly T[]): T => list[Math.floor(next() * list.length)];
+  const whole = (next: () => number, below: number): number => Math.floor(next() * below);
+  const coaches = (next: () => number): string[] => (next() < 0.9 ? ['c1'] : pick(next, [['c1', 'c2'], ['c2'], []]));
+  const clocks = (next: () => number): string[] | null => (next() < 0.04 ? null
+    : Array.from({ length: 1 + whole(next, 2) }, () => (next() < 0.85 ? '17:30:00' : pick(next, ['09:00:00', '11:50:00', '12:10:00', '18:00:00']))));
+
+  /** Behaviour readings on most days, one to three pieces of work, and one or two sessions on two days. */
+  function record(next: () => number): { input: EpisodeInput; rules: EpisodeRules } {
+    const readings = range(1, 80).filter(() => next() < 0.85).flatMap((day) => (next() < 0.08 ? [day, day] : [day]))
+      .map((day) => ({ day: D(day), value: whole(next, 5) / 4, observers: coaches(next), times: clocks(next) }));
+    const executions = Array.from({ length: 1 + whole(next, 3) }, (_, w): EpisodeExecution => {
+      const first = 14 + w * 22 + whole(next, 6);
+      const sessionDays = Array.from({ length: 1 + whole(next, 3) }, (_, s) => D(first + s * (1 + whole(next, 2))));
+      const accepted = first - 1 - whole(next, 10);
+      const option = OPTIONS[w];
+      return {
+        id: `w${w}`, adherence: 'delivered_as_planned', startDay: next() < 0.5 ? D(first) : null, option, recordedDay: D(accepted),
+        acceptance: next() < 0.8 ? { option, day: D(accepted - whole(next, 2)) } : null, sessionDays, confounded: next() < 0.03,
+      };
+    });
+    const chosenDay = next() < 0.8 ? D(1 + whole(next, 6)) : null;
+    const splitSessions = Array.from({ length: 1 + whole(next, 2) }, (_, k) => {
+      const day = 1 + whole(next, 85);
+      return { sessionId: `split-${k}`, days: [D(day), D(day + 1 + whole(next, 2))] };
+    });
+    const allDisputedSessions = Array.from({ length: whole(next, 3) }, (_, k) => (
+      { sessionId: `disputed-${k}`, day: D(1 + whole(next, 85)), times: clocks(next), observers: coaches(next) }
+    ));
+    return {
+      input: {
+        target: {
+          kind: 'behaviour', better: 'increase', chosenDay, askDays: chosenDay === null ? [] : [chosenDay],
+          trigger: next() < 0.2 ? { evaluationDay: D(5 + whole(next, 60)), firingSideDays: 1 + whole(next, 4) } : null,
+        },
+        readings, executions, splitSessions, allDisputedSessions,
+      },
+      rules: {
+        rule2: next() < 0.5 ? { version: 'strict' } : { version: 'lighter', lastN: whole(next, 6) },
+        afterWithinDays: next() < 0.5 ? null : 4 + whole(next, 15),
+      },
+    };
+  }
+
+  /** Each episode as it stood before rule 3, which runs after, unchanged (8243843244, answer B). */
+  const beforeRule3 = (input: EpisodeInput, rules: EpisodeRules) => buildEpisodes(input, rules).episodes.map((e) => {
+    const shared = e.reasons.length === 1 && e.reasons[0] === 'READING_SHARED';
+    return {
+      usable: e.usable || shared, reasons: shared ? [] : e.reasons,
+      beforeValues: e.beforeValues, afterValues: e.afterValues, spanStart: e.spanStart, spanEnd: e.spanEnd,
+    };
+  });
+
+  it('an episode it does not refuse is the same wherever, and however, the session is placed on one of its days', () => {
+    const next = random(2026);
+    let placings = 0;
+    let usableKept = 0;
+    let withheld = 0;
+    for (let n = 0; n < 1200; n += 1) {
+      const { input, rules } = record(next);
+      const listed = beforeRule3(input, rules);
+      input.splitSessions.forEach((session, k) => {
+        for (const day of session.days) {
+          const rest = input.splitSessions.filter((_, j) => j !== k);
+          // As a reading, anywhere among that day's readings, with any value, clocks and coaches; or with every report
+          // disputed, as a session with only its clocks and coaches.
+          const low = input.readings.filter((r) => r.day < day).length;
+          const at = low + whole(next, input.readings.filter((r) => r.day === day).length + 1);
+          const reading = { day, value: whole(next, 5) / 4, observers: coaches(next), times: clocks(next) };
+          const placedAsReading = { ...input, splitSessions: rest, readings: [...input.readings.slice(0, at), reading, ...input.readings.slice(at)] };
+          const placedAsDisputed = {
+            ...input, splitSessions: rest, allDisputedSessions: [...input.allDisputedSessions, { sessionId: session.sessionId, day, times: clocks(next), observers: coaches(next) }],
+          };
+          for (const placed of [placedAsReading, placedAsDisputed]) {
+            const got = beforeRule3(placed, rules);
+            listed.forEach((episode, i) => {
+              if (episode.reasons.includes('SESSION_ON_TWO_DAYS')) {
+                if (got[i].usable) withheld += 1;
+                return;
+              }
+              placings += 1;
+              if (episode.usable) usableKept += 1;
+              expect([n, day, got[i]]).toEqual([n, day, episode]);
+            });
+          }
+        }
+      });
+    }
+    // The check is not empty: usable episodes were placed against, and some refused ones would have been usable.
+    expect(placings).toBeGreaterThan(6000);
+    expect(usableKept).toBeGreaterThan(300);
+    expect(withheld).toBeGreaterThan(0);
+  });
+});
+
+describe('only its named readers import it', () => {
   const APP = path.resolve(__dirname, '../../..');
   // The comparison (slice 2b) is the one module that reads episodes, and it is not wired either.
   const ALLOWED = new Set([
     'improvementEpisodes.test.ts', 'improvementEpisodesGolden.test.ts',
     'improvementComparison.ts', 'improvementComparison.test.ts', 'improvementComparisonGolden.test.ts',
+    // A test, not a caller: it reads The Work's own saved requests as episodes (slice 10 PR 1, GO 8248499934).
+    'interventionExecutionOptionSessions.pg.test.ts',
+    // Slice 8: the readings around each piece of work run it once for each piece (8281330162, 8281437526).
+    'improvementWorkReadings.ts',
+    // Slice 8's card takes only the reason type, to word every reason; its test reads the reason list (8281330162).
+    'GapWorkReadings.tsx', 'GapWorkReadings.test.tsx',
   ]);
 
   function sources(dir: string): string[] {
@@ -192,7 +330,7 @@ describe('nothing in the app calls it (slice 2 is not wired)', () => {
     });
   }
 
-  it('no file under apps/web imports improvementEpisodes but its own tests', () => {
+  it('no file under apps/web imports improvementEpisodes but its own tests and its named readers', () => {
     const importers = sources(APP)
       .filter((file) => !file.endsWith(`${path.sep}improvementEpisodes.ts`))
       .filter((file) => /improvementEpisodes['"]/.test(fs.readFileSync(file, 'utf8')))

@@ -149,14 +149,20 @@ function sentOf(form: typeof EMPTY_RECORD): SentRecord {
   };
 }
 
+/** An incident id typed in capitals is stored in lower case (gymReferences.ts), so its case is not a difference. */
 function sameRecord(a: SentRecord, b: SentRecord): boolean {
   return a.source === b.source && a.loss_of_consciousness === b.loss_of_consciousness
     && a.start_date === b.start_date && a.minimum_end_date === b.minimum_end_date
-    && (a.linked_incident_id || null) === (b.linked_incident_id || null) && (a.note || '') === (b.note || '');
+    && (a.linked_incident_id || '').toLowerCase() === (b.linked_incident_id || '').toLowerCase() && (a.note || '') === (b.note || '');
+}
+
+/** The row is what was sent, less the incident id: the server leaves out one that is not this gym's. */
+function leftOut(sent: SentRecord, row: SentRecord): boolean {
+  return Boolean(sent.linked_incident_id) && !row.linked_incident_id && sameRecord({ ...sent, linked_incident_id: null }, row);
 }
 
 /** An earlier Save of this entry is what saved, and the form was changed after it (OVERWATCH 7399446355). */
-const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the restriction record saved as an earlier Save sent it. The change made after that was not saved.';
+const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: an earlier Save recorded the restriction. The change made after that was not saved.';
 
 /** What each write is called in its own recheck line, so two lines never name the same thing. */
 const WRITE_WORDS: Record<string, string> = {
@@ -165,8 +171,12 @@ const WRITE_WORDS: Record<string, string> = {
   lbc_informed: 'the LBC date',
   void: 'the entered-in-error mark',
 };
+/** Only when the server's own answer says so: it kept the restriction and left out an incident id that is not this gym's. */
+const SAVED_WITHOUT_INCIDENT = 'The restriction saved without the incident id: no incident in this gym has that id.';
+/** What the list read again shows, and no more: not why the id is missing, nor which id. */
+const LISTED_WITHOUT_INCIDENT = 'The list shows this new restriction, without an incident id.';
 /** Lines that say a write saved: the "Not saved" stamp does not head a status line made only of these. */
-const SAVED_LINES: ReadonlySet<string> = new Set(Object.values(WRITE_WORDS).map((words) => recheckLine(words, 'saved')));
+const SAVED_LINES: ReadonlySet<string> = new Set([...Object.values(WRITE_WORDS).map((words) => recheckLine(words, 'saved')), SAVED_WITHOUT_INCIDENT, LISTED_WITHOUT_INCIDENT]);
 
 export default function MedicalRestrictionsPanel({
   athletes = [],
@@ -356,6 +366,7 @@ export default function MedicalRestrictionsPanel({
     const forAthlete = athleteId;
     const before = rows;
     let dropped = false;
+    let unread = false;
     let ok = false;
     let reused = false;
     try {
@@ -382,6 +393,13 @@ export default function MedicalRestrictionsPanel({
         return false;
       }
       ok = true;
+      if (body.linked_incident_id) {
+        const answer = (await response.json().catch(() => null)) as { dropped?: unknown } | null;
+        const left = Array.isArray(answer?.dropped) && answer.dropped.includes('linked_incident_id');
+        if (left && shownFor.current === forAthlete) setRefusal(SAVED_WITHOUT_INCIDENT);
+        // Saved, but the answer's words were lost: the list read below says whether the id was kept.
+        unread = !answer;
+      }
     } catch {
       // Not known either way: the re-read below decides what is said.
       dropped = true;
@@ -408,15 +426,23 @@ export default function MedicalRestrictionsPanel({
         const kept = recordKey.current;
         const settled = body.action === 'record' && ((ok && !dropped) || reused);
         const known = kept?.before ?? (body.action === 'record' && before ? new Set(before.map((r) => r.restriction_id)) : null);
-        if (!settled && after && known && kept?.athleteId === forAthlete && shownFor.current === forAthlete) {
-          const saved = after.find((r) => !known.has(r.restriction_id) && kept.sent.some((s) => sameRecord(s, r)));
-          if (saved) {
+        if (after && known && kept?.athleteId === forAthlete && shownFor.current === forAthlete) {
+          const added = after.filter((r) => !known.has(r.restriction_id));
+          const form = sentOf(record);
+          // A row that holds all of what was sent comes first; one without the incident id is the entry only when there is none.
+          const exact = added.find((r) => kept.sent.some((s) => sameRecord(s, r)));
+          const saved = exact ?? added.find((r) => kept.sent.some((s) => leftOut(s, r)));
+          if (!settled && saved) {
             recordKey.current = null;
             setRecordOpen(false);
             setRecord(EMPTY_RECORD);
-            const line = sameRecord(saved, sentOf(record)) ? recheckLine('the restriction record', 'saved') : SAVED_NOT_CHANGE;
+            const line = sameRecord(saved, form) ? recheckLine('the restriction record', 'saved')
+              : exact ? SAVED_NOT_CHANGE
+                : leftOut(form, saved) ? LISTED_WITHOUT_INCIDENT : `${SAVED_NOT_CHANGE} ${LISTED_WITHOUT_INCIDENT}`;
             setRefusal((shown) => (shown && shown !== line && body.action !== 'record' ? `${shown} ${line}` : line));
           }
+          if (unread && !added.some((r) => sameRecord(form, r)) && added.some((r) => leftOut(form, r))) setRefusal(LISTED_WITHOUT_INCIDENT);
+          if (reused && !exact && saved) setRefusal((shown) => `${shown} ${LISTED_WITHOUT_INCIDENT}`);
         }
       }
       setBusy(false);
@@ -511,7 +537,7 @@ export default function MedicalRestrictionsPanel({
   };
 
   return (
-    <section className="mat-paper rounded-[var(--r-lg)] p-[var(--s5)]" aria-label="Medical restrictions">
+    <section className="mat-paper rounded-[var(--r-lg)] p-[var(--s5)]" data-kept="" aria-label="Medical restrictions">
       <p className="t-body">
         A restriction applies from its start date until its minimum end date has passed and the date the
         physician&apos;s release was signed is on file. Record that date here once it is signed; nothing else ends
@@ -719,7 +745,7 @@ export default function MedicalRestrictionsPanel({
 
           {refusal ? (
             <div className="mt-[var(--s3)]" role="alert">
-              {refusal.split(/ (?=The connection dropped)/).every((part) => SAVED_LINES.has(part)) ? null : (
+              {refusal.split(/ (?=The connection dropped|The list shows)/).every((part) => SAVED_LINES.has(part)) ? null : (
                 <span className="stamp stamp--brass stamp--flat stamp--kiosk">
                   <i aria-hidden="true">▲</i> Not saved
                 </span>

@@ -192,8 +192,11 @@ describe('SKILL-01 expands to exactly the approved six', () => {
   // Fifteen until slice 5 of SHADOW_IMPROVE_DESIGN section 10 coded seven head_movement drills into
   // SKILL-01 (six SK-STANCE-02, one SK-GUARD-02; lane ALGO-IMPROVE-S5-SKILLCODES), then eleven footwork drills
   // (seven SK-STANCE-01, four SK-STANCE-02; lane ALGO-IMPROVE-S5B-FOOTWORK), then four technical drills
-  // (one SK-STANCE-01, three SK-STANCE-02; lane ALGO-IMPROVE-S5C-TECHNICAL).
-  it('covers thirty-seven drills in the shipped library', () => {
+  // (one SK-STANCE-01, three SK-STANCE-02; lane ALGO-IMPROVE-S5C-TECHNICAL), then one tactical drill
+  // (SK-STANCE-02; lane ALGO-IMPROVE-S5D-TACTICAL), then fourteen defense drills (six SK-GUARD-01, five
+  // SK-STANCE-02, three SK-WT-01; lane ALGO-IMPROVE-S5E-DEFENSE), then five padwork and punch_integration
+  // drills (SK-STANCE-02; lane ALGO-IMPROVE-S5F-REST).
+  it('covers fifty-seven drills in the shipped library', () => {
     const rows = parseCsv(fs.readFileSync(SEED_CSV, 'utf8'));
     const header = rows[0];
     const skillIdColumn = header.indexOf('skill_id');
@@ -205,7 +208,7 @@ describe('SKILL-01 expands to exactly the approved six', () => {
       .filter((r) => r.length >= header.length && r[drillIdColumn] !== '')
       .filter((r) => members.has(r[skillIdColumn].trim()));
 
-    expect(drills).toHaveLength(37);
+    expect(drills).toHaveLength(57);
   });
 });
 
@@ -218,7 +221,7 @@ describe('SKILL-01 expands to exactly the approved six', () => {
   edit of the code cannot keep a label written for another one; and which drill has which code is
   written out, for the drafts and for the 91 codes that were there before.
 */
-describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5B-FOOTWORK, -S5C-TECHNICAL)', () => {
+describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5B-FOOTWORK, -S5C-TECHNICAL, -S5D-TACTICAL, -S5E-DEFENSE, -S5F-REST)', () => {
   // By the slice's lane names (S5-, S5B-, ...), not the whole marker: a later PR of the slice, in a lane or on a date of
   // its own, is checked too.
   const isS5Draft = (draft: unknown) => typeof draft === 'string' && /^AI draft, lane ALGO-IMPROVE-S5[A-Z]?-[A-Z]+, /.test(draft);
@@ -315,10 +318,17 @@ describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5
     head_movement: 'AI draft, lane ALGO-IMPROVE-S5-SKILLCODES, 2026-12-29 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
     footwork: 'AI draft, lane ALGO-IMPROVE-S5B-FOOTWORK, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
     technical: 'AI draft, lane ALGO-IMPROVE-S5C-TECHNICAL, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+    tactical: 'AI draft, lane ALGO-IMPROVE-S5D-TACTICAL, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+    defense: 'AI draft, lane ALGO-IMPROVE-S5E-DEFENSE, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+    sparring: 'AI draft, lane ALGO-IMPROVE-S5F-REST, 2026-12-31 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+    shadow: 'AI draft, lane ALGO-IMPROVE-S5F-REST, 2026-12-31 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+    film: 'AI draft, lane ALGO-IMPROVE-S5F-REST, 2026-12-31 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+    craft: 'AI draft, lane ALGO-IMPROVE-S5F-REST, 2026-12-31 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+    padwork: 'AI draft, lane ALGO-IMPROVE-S5F-REST, 2026-12-31 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+    punch_integration: 'AI draft, lane ALGO-IMPROVE-S5F-REST, 2026-12-31 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
   };
   const DRAFTED: Record<string, Record<string, string[]>> = {
     head_movement: {
-      'SK-CTR-02': ['drl_fd8ab0a761b558'],
       'SK-DEF-03': ['drl_18ad51de202998', 'drl_1a52ed01c90646', 'drl_2970403ca76ea3', 'drl_989a9ccf4d20d5',
         'drl_b7fefd1d00bf64', 'drl_bae413a2338d17', 'drl_d21b7f5ad30817', 'drl_d4fcaf8feca2db', 'drl_f2ac7bda9131cb',
         'drl_fb2e0145f160f4'],
@@ -359,6 +369,63 @@ describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5
       'SK-STANCE-01': ['drl_47f8b78c42171a'],
       'SK-STANCE-02': ['drl_4803fcc892043a', 'drl_97a8551d02514a', 'drl_f842afc719f2c6'],
     },
+    tactical: {
+      'SK-COMBO-03': ['drl_7b3072bdcc91f6', 'drl_930b1bf20b997a', 'drl_d3d85f78276536'],
+      'SK-DIST-01': ['drl_04a676403515ae'],
+      'SK-FEINT-01': [
+        'drl_3dc78e96160ee8', 'drl_5c41d88c641246', 'drl_5e8d1e08db9348', 'drl_659a3e3609094a', 'drl_94ddb11b6696e2',
+        'drl_9e2321080691bd'],
+      'SK-FW-04': ['drl_81950b7109357f', 'drl_c4b5ebd78d7c93'],
+      'SK-RHY-01': ['drl_21a751e31b9c94'],
+      'SK-STANCE-02': ['drl_7474ad3b744c34'],
+      'SK-TAC-04': ['drl_2e8fe39dcf7746'],
+    },
+    defense: {
+      'SK-BAG-01': ['drl_0b1820269d1cab'],
+      'SK-CTR-02': [
+        'drl_1e5bca7ee0270c', 'drl_88c64045e530a3', 'drl_b97ad47142a90d', 'drl_c3b5b4d2fd7983',
+        'drl_d45a13b4456944',
+      ],
+      'SK-DEF-03': ['drl_c35acff94e6251'],
+      'SK-DEF-04': ['drl_98b7d553578b2f'],
+      'SK-DEF-05': ['drl_5483e1e36c7bf1'],
+      'SK-DEF-06': ['drl_d3bad3855a66cd'],
+      'SK-DEF-07': ['drl_49141fcde606c6'],
+      'SK-FW-03': ['drl_75f1fbf4b9b6e7'],
+      'SK-FW-05': ['drl_11c347a25d9617'],
+      'SK-GUARD-01': [
+        'drl_2ae484acae2fb7', 'drl_6bb81739aa4d60', 'drl_89000197ac8ac9', 'drl_a092995ff57bef',
+        'drl_bae5f9fe620c2e', 'drl_f06b8bfcc4e803',
+      ],
+      'SK-STANCE-02': [
+        'drl_2e88d61ccab1ed', 'drl_4f85b148d496cc', 'drl_5be76200976f7b', 'drl_7c4bb31c9915ba',
+        'drl_8a98f90d1aae77'],
+      'SK-WT-01': ['drl_61f70e344129a1', 'drl_6a6ba18e74cd8c', 'drl_c08aba5603edbb'],
+    },
+    sparring: {
+      'SK-COMBO-03': ['drl_e61aed2ffe38b6'],
+      'SK-DEF-07': ['drl_96dbaf61d33325'],
+      'SK-FW-05': ['drl_51897d282e13dd'],
+      'SK-JAB-01': ['drl_d9284ee48844bf'],
+    },
+    shadow: {
+      'SK-HOOK-01': ['drl_47c74661807ae5'],
+      'SK-UPPER-01': ['drl_f9bd51a246ea63'],
+    },
+    film: {
+      'SK-FILM-02': ['drl_169e4fb4d3d47c'],
+      'SK-SPAR-04': ['drl_d50b21c5fba8cb'],
+    },
+    craft: {
+      'SK-SPAR-04': ['drl_a5db6a80e4690e'],
+    },
+    padwork: {
+      'SK-FEINT-01': ['drl_cdf4a0da01fbe6', 'drl_ea6069c6667eeb', 'drl_f1d3d0341858b9'],
+      'SK-STANCE-02': ['drl_2bb0239b1feb98', 'drl_85801e46148875', 'drl_8a53a7fe52bfd9'],
+    },
+    punch_integration: {
+      'SK-STANCE-02': ['drl_3e601393f0859c', 'drl_6a469dc081920c'],
+    },
   };
 
   it('the 91 established drills keep their codes, and no other drill in the library has a code without the slice-5 label', () => {
@@ -391,6 +458,9 @@ describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5
       const code = r[at('skill_id')];
       const label = labelOf(r)!;
       if (!MAPPED_CODES.includes(code)) problems.push(`${id}: ${code || '(blank)'} is in no family`);
+      // Exactly these three keys (D-01 on #3215): nothing else, such as a confirmed_by, sits in a draft label.
+      const keys = Object.keys(label).sort().join(' ');
+      if (keys !== 'draft sources status') problems.push(`${id}: label keys ${keys}`);
       if (label.status !== 'INFERRED') problems.push(`${id}: status ${JSON.stringify(label.status)}`);
       if (label.draft !== MARKERS[r[at('category')]]) problems.push(`${id}: ${r[at('category')]} drill marked ${JSON.stringify(label.draft)}`);
       // The whole list (R3215-06): the drill's own text, then every established drill that carries the code, by its name in

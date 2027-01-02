@@ -7,8 +7,9 @@
 
 .filming.filming { max-width: 56rem; gap: 30px; padding: var(--s6) var(--s5); }
 
-/* A phone on its side: the app's bar goes with the page there, and the one at its foot stays. */
-@media (max-height: 560px) { .filming.filming :is(a, button, input, select, textarea, summary, [tabindex], [role='alert'], [role='status'], .held) { scroll-margin-block: 12px 72px; } }
+/* A phone on its side: the app's bar goes with the page there (--bar is 0 then: useUnderTheBar), but not with a safety flag
+   on it or on a gym tablet. The one at its foot stays. */
+@media (max-height: 560px) { .filming.filming :is(a, button, input, select, textarea, summary, [tabindex], [role='alert'], [role='status'], .held) { scroll-margin-block: calc(var(--bar, 0px) + 12px) 72px; } }
 
 @media screen {
   @media (min-width: 1024px) { .filming.filming { padding-inline: var(--s6); } }

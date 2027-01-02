@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { useRoomLook } from '@/components/look/roomLook';
+import { playGymSound } from '@/components/useGymSound';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric, formatGymTimeOfDay, gymDayIso } from '@/src/lib/gymTime';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
@@ -556,6 +557,7 @@ function TestDayForm({ table, who, notice, askSignedIn, onOtherOwner }: {
           namesNoOne: also.length === 0,
         });
         setCells({});
+        playGymSound('stamp');
         return;
       }
       if (response.status === 409 && payload?.code === 'TEST_DAY_SIGN_IN_CHANGED') {

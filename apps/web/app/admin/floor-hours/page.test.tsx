@@ -193,6 +193,7 @@ describe('recorded and corrected are shown apart, never netted', () => {
     await openSessions();
 
     const line = await screen.findByText(/90 min recorded/);
+    expect(document.body.textContent).toContain('First recorded Jul 1, 2026.'); // the day that was stored, not the day before
     expect(line.textContent).toContain('-30 corrected');
     expect(line.textContent).toContain('60 min counted');
   });

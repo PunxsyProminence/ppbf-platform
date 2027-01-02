@@ -188,7 +188,7 @@ export default function DrillCabinet({
               <div className={styles.news}>{news}</div>
               {openId && (
                 <p className={styles.note}>
-                  Promoting a drill adopts this exact version: coaches can assign it, and athletes can read it in Learn. It does
+                  Promote is under Full details and review. Promoting a drill adopts this exact version: coaches can assign it, and athletes can read it in Learn. It does
                   not assign it to anybody.
                 </p>
               )}
@@ -200,7 +200,7 @@ export default function DrillCabinet({
                   {!laying ? (
                     <div className={styles.blank}>
                       <h2>Nothing on the table</h2>
-                      <p>Open a card to read all of it.</p>
+                      <p>Open a card to run it. Full details and review shows the rest.</p>
                     </div>
                   ) : (
                     <>

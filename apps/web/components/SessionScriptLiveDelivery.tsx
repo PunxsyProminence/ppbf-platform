@@ -13,6 +13,7 @@ import {
   stepMinutesWords,
 } from '@/src/lib/sessionScriptWords';
 import { useRoomLook } from '@/components/look/roomLook';
+import { playGymSound } from '@/components/useGymSound';
 import ClassFloor, { ClassSlate } from '@/components/ClassFloor';
 import CoachLiveTiles, { type PainTileRead } from '@/components/CoachLiveTiles';
 import RoundTimerControls from '@/components/RoundTimerControls';
@@ -26,6 +27,7 @@ import SessionRunClass, { goneWords, unknownOffPage, unknownOutcomeWords } from 
 import SessionNoShows from '@/components/SessionNoShows';
 import InterventionStartFields, { gymDateTimeBox, startAfter, type InterventionStart } from '@/components/InterventionStartFields';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
+import { useConsoleDelivery, type ConsoleRecord } from '@/components/ConsoleDelivery';
 import SessionContactLevels, {
   NO_CHOICES,
   PRESENT_NOT_SHOWN,
@@ -165,6 +167,8 @@ interface LoggedIntervention {
   athlete_name: string;
   protocol_title: string;
   created_at: string;
+  /** What "Drill and day" needs (slice 10), from the run's list only: never shown. */
+  record?: ConsoleRecord;
 }
 
 // "On the floor" was here, and it was not presence.
@@ -613,12 +617,23 @@ export default function SessionScriptLiveDelivery({
     reachedNow.current = { runId, ids: order ? order.filter((id) => union.includes(id)) : union };
     setReachedFor(reachedNow.current);
   }, []);
+  // While this console is on the page; a save that resolves after it has gone gives its words to
+  // the page's list instead, so they are said somewhere.
+  const onPage = useRef(true);
+  useEffect(() => {
+    onPage.current = true;
+    return () => {
+      onPage.current = false;
+    };
+  }, []);
   /** A move this screen made was saved: the block moved to counts as reached from now, before the run
    *  the answer brings is applied, so its tick never drops in between. */
   const movedHere = useCallback((runId: string, blockId: string) => {
     if (reachedNow.current.runId !== runId) return;
     landedHere.current.add(`${runId}:${blockId}`);
     addReached(runId, [blockId]);
+    // Not the wooden knock: on the gym TV that one means ten seconds left in the round.
+    if (onPage.current) playGymSound('card');
   }, [addReached]);
   /** A kept finish's ticked blocks that only a kept move ahead of it reached (see keptRunAction). */
   const keptOnlyBlocks = useRef(new WeakMap<object, readonly string[]>());
@@ -736,15 +751,6 @@ export default function SessionScriptLiveDelivery({
       : null,
   ].filter((words): words is string => words !== null);
   const askedLineId = `asked-not-saved-${run.run_id}`;
-  // While this console is on the page; a save that resolves after it has gone gives its words to
-  // the page's list instead, so they are said somewhere.
-  const onPage = useRef(true);
-  useEffect(() => {
-    onPage.current = true;
-    return () => {
-      onPage.current = false;
-    };
-  }, []);
   // SP-14 (lane SP14): the names of the members marked here when the finish was sent, so the page
   // can name them in what the finish answered, and the save queue's drop count then. One finish is
   // in hand at a time.
@@ -776,6 +782,7 @@ export default function SessionScriptLiveDelivery({
     // page keeps it; OVERWATCH 7419556953 on #2432, reviewer A).
     const current = settled.run_id === runIdNow.current;
     if (current) settledHere.current = true;
+    if (current && onPage.current && settled.run_state === 'completed') playGymSound('bell');
     // A drop of the kept saves since the finish was sent (a sign-out, another account, a 401): the
     // members' names and P22's words never reach the screen, even when its answer is read after the
     // drop (lane SP14; reviewer on e3a0183d). The run's settle is handed over all the same.
@@ -910,7 +917,7 @@ export default function SessionScriptLiveDelivery({
       );
       const payload = response.ok ? ((await response.json()) as { items?: unknown }) : null;
       if (payload && Array.isArray(payload.items)) {
-        items = (payload.items as (RunExecution & {
+        items = (payload.items as (RunExecution & ConsoleRecord & {
           session_run_id: string | null;
           lineage_id: string;
           athlete_name: string | null;
@@ -924,6 +931,10 @@ export default function SessionScriptLiveDelivery({
             athlete_name: item.athlete_name ?? 'Name not available',
             protocol_title: item.protocol_title ?? 'Intervention',
             created_at: item.created_at,
+            record: {
+              execution_id: item.execution_id, athlete_id: item.athlete_id, row_version: item.row_version, status: item.status,
+              adherence: item.adherence, option: item.option ?? null, delivered_session_days: item.delivered_session_days ?? null,
+            },
           }));
       }
     } catch {
@@ -939,7 +950,13 @@ export default function SessionScriptLiveDelivery({
       ? { runId, failed: false, items: read }
       : { runId, failed: true, items: current.runId === runId ? current.items : [] });
   }, [run.run_id, logAccount]);
-  useRereadOnReturn(readRunLogs);
+  const rereadRunLogs = useRereadOnReturn(readRunLogs);
+  // "Drill and day" under each piece of work logged here (slice 10): tonight's plan, once read, and this class's day.
+  const delivery = useConsoleDelivery({
+    account: logAccount, plan: isPlain ? 'none' : detailState === 'loaded' ? blocks : null, currentId: run.current_block_id, classDay: run.delivered_on,
+    reread: rereadRunLogs, away: notLiveFor === run.run_id, offPanel: () => finishKeptNow.current || !logOpenNow.current,
+  });
+  const deliveryHolds = delivery.holds;
   // Shown: this tablet's own logs of this run that the read has not returned yet, then the server's.
   // One record once: matched by its id, and by its lineage (a corrected log keeps the first id there).
   const serverLogs = runLogs.runId === run.run_id ? runLogs.items : [];
@@ -1053,6 +1070,8 @@ export default function SessionScriptLiveDelivery({
           { execution_id: item.execution_id, run_id: run.run_id, athlete_name: athleteName, protocol_title: protocolTitle, created_at: item.created_at },
           ...items,
         ]));
+        // The list's own read of it, so "Drill and day" comes under it while the screen stays on (slice 10).
+        rereadRunLogs();
       };
       return {
         // No athlete name: the line can outlive the log panel on a shared floor screen.
@@ -1157,7 +1176,10 @@ export default function SessionScriptLiveDelivery({
             const item = response
               ? ((await response.json().catch(() => ({}))) as { item?: { execution_id: string; created_at: string } }).item
               : landedItem;
-            if (item) showLogged(item);
+            if (item) {
+              showLogged(item);
+              if (onPage.current) playGymSound('stamp');
+            }
           })();
           const words = (name: string | null) => (answersDropped ? alreadyLogged(protocolTitle, name) : SAVED_WITHOUT_START);
           if (!answersDropped && !savedWithoutStart) return undefined;
@@ -1181,7 +1203,7 @@ export default function SessionScriptLiveDelivery({
         },
       };
     },
-    [readRunExecutions, run.run_id],
+    [readRunExecutions, rereadRunLogs, run.run_id],
   );
 
   const logIntervention = useCallback(async () => {
@@ -1270,7 +1292,9 @@ export default function SessionScriptLiveDelivery({
       // While "no longer live" shows over typed words, only "Close this screen" closes the console: a
       // kept tap answered meanwhile (resyncAfterNotLive) does not take the words away (OVERWATCH on #2783).
       // Another run live counts the same: taking it over here would move the words off the form.
-      if ((!live || live.run_id !== runIdNow.current) && !closePressed && notLiveNow.current === runIdNow.current && holdsTypingNow.current) return;
+      // A Drill and day save on its way, or its note not yet checked, keeps the console the same way (slice 10, 8285764570).
+      const keeps = holdsTypingNow.current || deliveryHolds();
+      if ((!live || live.run_id !== runIdNow.current) && !closePressed && notLiveNow.current === runIdNow.current && keeps) return;
       if (live) {
         applyServerRun(live);
         setActionError(RUN_OUT_OF_DATE);
@@ -1278,16 +1302,16 @@ export default function SessionScriptLiveDelivery({
       }
       // No run live and words typed here: they were never saved, so the console keeps them, with the
       // form open, until "Close this screen" (OVERWATCH comment 7701544713 on #2783).
-      if (!closePressed && holdsTypingNow.current) {
+      if (!closePressed && keeps) {
         // A finish still kept here answers for itself (landed or refused); no line over it.
         if (finishKeptNow.current) return;
-        setSettleOpen(true);
+        if (holdsTypingNow.current) setSettleOpen(true);
         setNotLiveFor(runIdNow.current);
         return;
       }
       onRunGone(RUN_GONE);
     },
-    [applyServerRun, onRunGone, setNotLiveFor],
+    [applyServerRun, deliveryHolds, onRunGone, setNotLiveFor],
   );
 
   const resyncAfterNotLive = useCallback(async () => {
@@ -1928,7 +1952,7 @@ export default function SessionScriptLiveDelivery({
       applyServerRun(live);
       return;
     }
-    if (wakeState.current.formHoldsTyping || !queueIdle()) {
+    if (wakeState.current.formHoldsTyping || !queueIdle() || deliveryHolds()) {
       // Words kept behind a closed End session form are shown: the line says to copy them, and
       // "End session..." sits in the locked group (OVERWATCH comment 7701250290 on #2783).
       if (wakeState.current.formHoldsTyping) setSettleOpen(true);
@@ -1936,7 +1960,7 @@ export default function SessionScriptLiveDelivery({
       return;
     }
     wakeState.current.showOtherLiveRun(live);
-  }, [applyServerRun, clockNow, readLiveRun, setNotLiveFor]);
+  }, [applyServerRun, clockNow, deliveryHolds, readLiveRun, setNotLiveFor]);
   useRereadOnReturn(readRunOnReturn);
 
   // While not live: every control below the header that would send something for this run does
@@ -2415,6 +2439,7 @@ export default function SessionScriptLiveDelivery({
                 : `${logsWaitingCount === 1 ? 'One intervention is' : `${logsWaitingCount} interventions are`} not saved yet. This page keeps sending ${logsWaitingCount === 1 ? 'it' : 'them'} while it stays open.`}
             </p>
 
+            {delivery.notListed(loggedHere.map((item) => item.execution_id))}
             {loggedHere.length > 0 && (
               <ul className="space-y-[var(--s2)]">
                 {loggedHere.map((item) => (
@@ -2422,6 +2447,7 @@ export default function SessionScriptLiveDelivery({
                     <span className="badge badge--cleared"><i aria-hidden="true">✓</i>logged</span>
                     <span className="t-body text-[color:var(--bone-200)]">{item.protocol_title}</span>
                     <span className="t-data">{item.athlete_name}</span>
+                    {delivery.controlsFor(item.record, `${item.protocol_title} · ${item.athlete_name}`, item.protocol_title)}
                   </li>
                 ))}
               </ul>
@@ -2705,6 +2731,7 @@ export default function SessionScriptLiveDelivery({
                 Close this screen
               </button>
               {closeState === 'unread' && <p role="alert" className="t-body text-[length:var(--t-md)]">{RUN_NOT_LIVE_CLOSE_UNREAD}</p>}
+              {delivery.away()}
             </div>
           ) : run.is_paused ? (
             <span className="badge badge--restricted"><i>▲</i>PAUSED</span>

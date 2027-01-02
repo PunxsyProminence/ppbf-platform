@@ -580,7 +580,7 @@ export default function TeachShadowHomePage() {
               Footage cannot be labelled until it has been released, so the
               page reads in the order a coach must work. */}
           <Laid on={newLook} className={s.work}>
-          <section {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.length, true)}>
+          <section data-kept="" {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.length, true)}>
             <p {...lay('t-eyebrow', s.eyebrow)}>Stage one</p>
             <h2 {...lay('t-command mt-[var(--s2)]', s.name)} style={sized('var(--t-lg)')}>Capture examples</h2>
             <p {...lay('t-body mt-[var(--s2)]', s.say)}>
@@ -755,7 +755,7 @@ export default function TeachShadowHomePage() {
 
           {/* 4. CORPUS COVERAGE */}
           <Laid on={newLook} className={s.counted}>
-          <section {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.carton, true)}>
+          <section data-kept="" {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.carton, true)}>
             <h2 {...lay('t-command', s.name)} style={sized('var(--t-lg)')}>Corpus coverage</h2>
             <p className="t-body mt-[var(--s2)] max-w-3xl">
               Counts of evidence that exists. No readiness score and no percentage: a single number over these

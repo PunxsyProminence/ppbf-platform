@@ -661,8 +661,9 @@ jobs:
       CI: true
       # next build's "Running TypeScript" step outgrew Node's default ~4 GB heap
       # (#2140: static died twice at Mark-Compact ~4042 MB, "JavaScript heap out
-      # of memory"). Build steps only; the Dockerfile builder stage sets the same.
-      NODE_OPTIONS: --max-old-space-size=6144
+      # of memory"), then 6 GB (main run 53189387096: ~6042 MB). Build steps
+      # only; the Dockerfile builder stage sets the same.
+      NODE_OPTIONS: --max-old-space-size=8192
 
     steps:
       # No step here reads git history.

@@ -195,6 +195,28 @@ describe('readings of one attempt are one episode', () => {
     expect(collapse.episodes).toHaveLength(5);
     expect(collapse.disputedEpisodeKeys).toEqual([]);
   });
+
+  test('attempts at one instant come out by episode key, whatever id a later report on one brings (ALGO-TIER-TIES)', () => {
+    const attempts = [reading('m', { opportunityKey: 'rep-3' }), reading('a', { opportunityKey: 'rep-2' }), reading('z', { opportunityKey: 'rep-1' })];
+    const keys = (readings: BehaviourObservation[]) => collapseToEpisodes(readings).episodes.map(episodeKeyOf);
+    const order = [attempts[2], attempts[1], attempts[0]].map(episodeKeyOf);
+    expect(keys(attempts)).toEqual(order);
+    for (const id of ['0', 'b', 'zz']) {
+      for (const of of attempts) {
+        const second = { ...of, observationId: id, observerAccountId: 'coach-b' };
+        expect(keys([...attempts, second])).toEqual(order);
+        expect(keys([second, ...attempts].reverse())).toEqual(order);
+      }
+    }
+    // Time still comes first, read as an instant however it is written; a time that cannot be read goes last.
+    const earlier = reading('zzz', { opportunityKey: 'rep-9', observedAt: '2026-06-10T09:59:59.999Z' });
+    const sameInstant = reading('y', { opportunityKey: 'rep-0', observedAt: '2026-06-10T10:00:00Z' });
+    const unreadable = reading('0', { opportunityKey: 'rep-00', observedAt: 'not a time' });
+    expect(keys([unreadable, ...attempts, sameInstant, earlier])).toEqual([earlier, sameInstant, attempts[2], attempts[1], attempts[0], unreadable].map(episodeKeyOf));
+    // Within one attempt the reading with the lowest id stands for it, by UTF-16 unit as in the Python twin, in any locale.
+    expect(collapseToEpisodes([reading('q', { opportunityKey: 'rep-1' }), reading('p', { opportunityKey: 'rep-1', observerAccountId: 'coach-b' })]).episodes[0].observationId).toBe('p');
+    expect(collapseToEpisodes([reading('a', { opportunityKey: 'rep-1' }), reading('B', { opportunityKey: 'rep-1', observerAccountId: 'coach-b' })]).episodes[0].observationId).toBe('B');
+  });
 });
 
 describe('strata count attempts; the observer stratum counts readers', () => {

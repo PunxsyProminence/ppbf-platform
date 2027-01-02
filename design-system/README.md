@@ -127,7 +127,8 @@ retired, because the defect it catches is not a Leather & Brass rule.
 - `prefers-reduced-motion` kills all motion, including discoverables; discoverables are
   keyboard-reachable via `:focus-within`.
 - Pending state is `aria-busy="true"` driven, so the accessibility tree and pixels agree.
-- Sound is off by default, opt-in, never the only channel, state changes only
+- Sound is off on anyone's own device until they ask, and on for the gym's own screens (a
+  paired TV, a marked gym tablet); never the only channel, state changes only
   (`apps/web/components/useGymSound.ts` is the single seam).
 - No horizontal overflow at 412px; `npm run sweep` (from `apps/web`, dev server running)
   reports low-contrast text — diff against a baseline before acting.

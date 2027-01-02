@@ -316,18 +316,29 @@ describe('behaviour readings: every report\'s gym clock, for TIMING-4 (App Overw
     expect(result.splitSessions).toEqual([]);
   });
 
-  test('such a session with an unknown clock has null times, and one report naming no coach empties its observers', () => {
+  test('such a session with an unknown clock has null times and keeps its named coaches (R2-01)', () => {
     const rep = { opportunityKey: 'rep-1' };
     const result = read([
       report('z', '2026-05-05T04:00:00.000Z', rep),
-      report('z', '2026-05-05T21:00:00.000Z', { ...rep, observerAccountId: null, polarity: 'counterexample' }),
+      report('z', '2026-05-05T21:00:00.000Z', { ...rep, observerAccountId: 'coach-b', polarity: 'counterexample' }),
       report('y', '2026-05-07T21:00:00.000Z', rep),
       report('y', '2026-05-07T21:00:00.000Z', { ...rep, polarity: 'counterexample' }),
     ]);
     // Listed by session id, not by day: y (May 7) before z (May 5).
     expect(result.state === 'read' && result.allDisputedSessions).toEqual([
       { sessionId: 'y', day: '2026-05-07', times: ['17:00:00', '17:00:00'], observers: ['coach-a'] },
-      { sessionId: 'z', day: '2026-05-05', times: null, observers: [] },
+      { sessionId: 'z', day: '2026-05-05', times: null, observers: ['coach-a', 'coach-b'] },
+    ]);
+  });
+
+  test('such a session with a report naming no coach has no observers and keeps its known clocks (R2-01)', () => {
+    const rep = { opportunityKey: 'rep-1' };
+    const result = read([
+      report('z', '2026-05-05T13:00:00.000Z', rep),
+      report('z', '2026-05-05T21:00:00.000Z', { ...rep, observerAccountId: null, polarity: 'counterexample' }),
+    ]);
+    expect(result.state === 'read' && result.allDisputedSessions).toEqual([
+      { sessionId: 'z', day: '2026-05-05', times: ['09:00:00', '17:00:00'], observers: [] },
     ]);
   });
 
@@ -775,8 +786,8 @@ describe('asOf is the caller\'s clock: one that is missing or not an instant wit
   });
 });
 
-describe('nothing in the app calls it yet', () => {
-  test('no file under apps/web but its two tests imports the module', () => {
+describe('only its named callers import it', () => {
+  test('no file under apps/web but its tests and its named callers imports the module', () => {
     const webRoot = path.resolve(__dirname, '../../..');
     const found: string[] = [];
     const walk = (folder: string) => {
@@ -790,6 +801,13 @@ describe('nothing in the app calls it yet', () => {
       }
     };
     walk('');
-    expect(found.sort()).toEqual(['src/server/pilot/improvementRawFacts.test.ts', 'src/server/pilot/improvementRawFactsGolden.test.ts']);
+    expect(found.sort()).toEqual([
+      'src/server/pilot/improvementRawFacts.test.ts', 'src/server/pilot/improvementRawFactsGolden.test.ts',
+      // Slice 7's second part reads the load checks (App Overwatch 8252343788, call 2).
+      'src/server/pilot/improvementTestDayAndLoad.ts',
+      // Slice 8 reads the readings around each piece of work: the pure read, its loader and the read's tests (8281330162).
+      'src/server/pilot/improvementWorkReadings.test.ts', 'src/server/pilot/improvementWorkReadings.ts',
+      'src/server/pilot/improvementWorkReadingsLoader.ts',
+    ]);
   });
 });

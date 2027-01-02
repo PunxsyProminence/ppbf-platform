@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react';
 
 import {
+  checkedOnPage,
   dismissFailedSaves,
   emptySaveQueueState,
   readSaveQueue,
@@ -64,6 +65,8 @@ export default function SaveQueueNotice() {
   const unknown = state.failed.filter((item) => !item.known && !item.saved);
   const savedToCheck = state.failed.filter((item) => item.saved);
   const statusLine = state.waiting.length > 0 || state.checking > 0;
+  // A note is taken away only by its own button: OK is offered only when it clears something.
+  const okClears = state.notSent > 0 || state.maybeSaved > 0 || state.failed.some((item) => !item.note);
   return (
     <div className={statusLine || failedLine ? 'mt-[var(--s3)] grid gap-[var(--s2)]' : undefined}>
       <div role="status" className={statusLine ? LINE : 'sr-only'}>
@@ -103,6 +106,7 @@ export default function SaveQueueNotice() {
                 {unknown.map((item, index) => (
                   <li key={`${index}-${item.label}`}>
                     {item.label}: {item.words}
+                    {item.note && <div className="mt-[var(--s1)]"><button type="button" className="btn btn--kiosk btn--ghost" onClick={() => checkedOnPage(item)}>I&apos;ve checked it</button></div>}
                   </li>
                 ))}
               </ul>
@@ -122,9 +126,7 @@ export default function SaveQueueNotice() {
           ) : null}
           {/* .btn--kiosk carries the floor sizes in the sheet itself: Tailwind utilities on a .btn
               lose to the unlayered sheet (ppbf-leather-brass.css). */}
-          <button type="button" className="btn btn--kiosk mt-[var(--s2)]" onClick={dismissFailedSaves}>
-            OK
-          </button>
+          {okClears && <button type="button" className="btn btn--kiosk mt-[var(--s2)]" onClick={dismissFailedSaves}>OK</button>}
         </div>
       ) : null}
     </div>

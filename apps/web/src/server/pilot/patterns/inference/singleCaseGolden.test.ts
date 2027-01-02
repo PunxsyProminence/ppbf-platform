@@ -146,10 +146,22 @@ const CASES: readonly GoldenCase[] = [
   { id: 'cdc-immediacy-equal', fn: 'conservativeDualCriterion', covers: 'immediacy exactly equal is not an improvement, though p passes', input: { ...series([10, 10, 10, 0, 10, 10, 10], [10, 10, 10, 10, 10], 'increase'), rule: RULE } },
   { id: 'cdc-baseline-below-immediacy', fn: 'conservativeDualCriterion', covers: 'too_few_points from the immediacy requirement alone (baseline)', input: { ...series([5, 5, 5, 5], [1, 1, 1, 1, 1], 'decrease'), rule: { ...RULE, baselinePoints: 4, immediacyFirstPoints: 5 } } },
   { id: 'cdc-after-below-afterpoints', fn: 'conservativeDualCriterion', covers: 'too_few_points from afterPoints alone', input: { ...series([5, 5, 5, 5, 5], [1, 1, 1, 1, 1], 'decrease'), rule: { ...RULE, afterPoints: 6 } } },
-  // Squaring parity (ChatGPT review F1): each sits on the criterion line to the last bit, so a twin that rounds a square differently flips the count.
+  // Squaring parity (ChatGPT review F1): each sits on the criterion line to the last bit, so a twin that rounded a square differently flipped the count.
+  // Since the tie band (ALGO-ENGINE-TIE) all three are ties, and no last bit decides one.
   { id: 'cdc-square-rounding-1', fn: 'conservativeDualCriterion', covers: 'a point at the line to the last bit (reported by ChatGPT)', input: { ...series([0.04285627082733434, 0.26956198926946784, 0.5038634760523555, 0.15736640928522416, 0.956649642039193, 0.2828968236855822], [0.04268166879137819, 0.04268166879137819, 0.04268166879137819, 0.04268166879137819, 0.04268166879137819], 'decrease'), rule: { ...RULE, shiftSd: 1 } } },
   { id: 'cdc-square-rounding-2', fn: 'conservativeDualCriterion', covers: 'a point at the line to the last bit, not beyond', input: { ...series([0.07545046155388835, 0.38390668031450104, 0.5157095153189991, 0.5246645168968292, 0.7636409741880719, 0.7910226945686091], [0.24514053907893785, 0.24514053907893785, 0.24514053907893785, 0.24514053907893785, 0.24514053907893785], 'decrease'), rule: { ...RULE, shiftSd: 1 } } },
-  { id: 'cdc-square-rounding-3', fn: 'conservativeDualCriterion', covers: 'a point one bit beyond the line', input: { ...series([0.1384768290821392, 0.3275163346414802, 0.5450607207612442, 0.6254395050569149, 0.8069444101706802, 0.8631065949144672], [0.27230233652806696, 0.27230233652806696, 0.27230233652806696, 0.27230233652806696, 0.27230233652806696], 'decrease'), rule: { ...RULE, shiftSd: 1 } } },
+  { id: 'cdc-square-rounding-3', fn: 'conservativeDualCriterion', covers: 'a point one bit beyond the line: a tie, so not beyond', input: { ...series([0.1384768290821392, 0.3275163346414802, 0.5450607207612442, 0.6254395050569149, 0.8069444101706802, 0.8631065949144672], [0.27230233652806696, 0.27230233652806696, 0.27230233652806696, 0.27230233652806696, 0.27230233652806696], 'decrease'), rule: { ...RULE, shiftSd: 1 } } },
+  // The size of the tie band: 1e-9, times the line's size where that is above 1, whatever its sign (tieBand in recurrence.ts).
+  { id: 'cdc-flat-mean-rounded-up', fn: 'conservativeDualCriterion', covers: 'ten times 4/6 has a mean one bit above 4/6: only the better class counts', input: { ...series(Array(10).fill(4 / 6), [3 / 6, 4 / 6, 4 / 6, 4 / 6, 4 / 6], 'decrease'), rule: RULE } },
+  { id: 'cdc-inside-the-band', fn: 'conservativeDualCriterion', covers: 'half the band past both lines: not beyond', input: { ...series(Array(5).fill(0.25), Array(5).fill(0.25 - 5e-10), 'decrease'), rule: RULE } },
+  { id: 'cdc-outside-the-band', fn: 'conservativeDualCriterion', covers: 'twice the band past both lines: beyond', input: { ...series(Array(5).fill(0.25), Array(5).fill(0.25 - 2e-9), 'decrease'), rule: RULE } },
+  { id: 'cdc-inside-the-band-of-a-large-line', fn: 'conservativeDualCriterion', covers: 'the band grows with a line above 1: not beyond', input: { ...series(Array(5).fill(8), Array(5).fill(8 + 5e-9), 'increase'), rule: RULE } },
+  { id: 'cdc-outside-the-band-of-a-large-line', fn: 'conservativeDualCriterion', covers: 'past the band of a line above 1: beyond', input: { ...series(Array(5).fill(8), Array(5).fill(8 + 1.6e-8), 'increase'), rule: RULE } },
+  // Average 5 and slope -1: with no shift the trend line goes on at 2, 1, 0, -1, -2.
+  { id: 'cdc-inside-the-band-of-the-trend-line', fn: 'conservativeDualCriterion', covers: 'far past the average, but inside the band of the trend line: not beyond', input: { ...series([8, 4, 6, 4, 3], [2, 1, 0, -1, -2].map((line) => line - 5e-10), 'decrease'), rule: { ...RULE, shiftSd: 0 } } },
+  { id: 'cdc-immediacy-rounded', fn: 'conservativeDualCriterion', covers: 'two equal averages of three that differ in the last bit: no immediacy', input: { ...series([0.5, 0.5, 0.5, 0.5, 0.5, 0, 1 / 6, 1], [0, 3 / 6, 4 / 6, 0, 0], 'decrease'), rule: RULE } },
+  { id: 'cdc-immediacy-inside-the-band', fn: 'conservativeDualCriterion', covers: 'immediacy by half the band is none, though p passes', input: { ...series([10, 10, 10, 0, 10, 10, 10], Array(5).fill(10 + 5e-9), 'increase'), rule: RULE } },
+  { id: 'cdc-immediacy-outside-the-band', fn: 'conservativeDualCriterion', covers: 'immediacy by twice the band', input: { ...series([10, 10, 10, 0, 10, 10, 10], Array(5).fill(10 + 2e-8), 'increase'), rule: RULE } },
   { id: 'cdc-increase', fn: 'conservativeDualCriterion', covers: 'increase direction effect', input: { ...series([2, 3, 2, 3, 2], [7, 8, 7, 8, 7], 'increase'), rule: RULE } },
 
   // ── ruling C (both tests must agree) ──
@@ -181,7 +193,10 @@ const INTENDED: Readonly<Record<string, string>> = {
   'scd-no-effect': 'no_effect_detected', 'scd-ties-counterexample': 'no_effect_detected', 'scd-nap-below-bar': 'no_effect_detected',
   'cdc-p-at-alpha': 'effect', 'cdc-immediacy-equal': 'no_effect', 'cdc-baseline-below-immediacy': 'too_few_points',
   'cdc-after-below-afterpoints': 'too_few_points', 'cdc-square-rounding-1': 'no_effect', 'cdc-square-rounding-2': 'no_effect',
-  'cdc-square-rounding-3': 'effect',
+  'cdc-square-rounding-3': 'no_effect', 'cdc-flat-mean-rounded-up': 'no_effect',
+  'cdc-inside-the-band': 'no_effect', 'cdc-outside-the-band': 'effect', 'cdc-inside-the-band-of-a-large-line': 'no_effect',
+  'cdc-outside-the-band-of-a-large-line': 'effect', 'cdc-inside-the-band-of-the-trend-line': 'no_effect', 'cdc-immediacy-rounded': 'no_effect', 'cdc-immediacy-inside-the-band': 'no_effect',
+  'cdc-immediacy-outside-the-band': 'effect',
   'c-scd-short-only': 'insufficient_evidence', 'c-scd-short-cdc-improving': 'insufficient_evidence',
   'c-scd-unstable-cdc-short': 'insufficient_evidence', 'c-square-rounding': 'no_effect_detected',
   'cdc-short-baseline': 'too_few_points', 'cdc-below-four': 'too_few_points', 'cdc-short-immediacy': 'too_few_points',
@@ -219,7 +234,13 @@ const PINNED: Readonly<Record<string, (e: Out) => unknown>> = {
   'cdc-sample-sd': (e) => e.pointsBeyondBothLines === 0,
   'cdc-square-rounding-1': (e) => e.pointsBeyondBothLines === 0,
   'cdc-square-rounding-2': (e) => e.pointsBeyondBothLines === 0,
-  'cdc-square-rounding-3': (e) => e.pointsBeyondBothLines === 5,
+  'cdc-square-rounding-3': (e) => e.pointsBeyondBothLines === 0,
+  'cdc-flat-mean-rounded-up': (e) => e.pointsBeyondBothLines === 1 && e.immediacy === true,
+  'cdc-inside-the-band': (e) => e.pointsBeyondBothLines === 0 && e.immediacy === false,
+  'cdc-inside-the-band-of-a-large-line': (e) => e.pointsBeyondBothLines === 0 && e.immediacy === false,
+  'cdc-inside-the-band-of-the-trend-line': (e) => e.pointsBeyondBothLines === 0 && e.immediacy === true,
+  'cdc-immediacy-rounded': (e) => e.immediacy === false,
+  'cdc-immediacy-inside-the-band': (e) => e.immediacy === false && e.pointsBeyondBothLines === 5,
 };
 /** Each refusal, with the start of the message it must give. */
 const REFUSALS: Readonly<Record<string, string>> = {

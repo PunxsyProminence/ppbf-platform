@@ -12,6 +12,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 
 import { drawerName, drawersInOrder } from './DrillCabinet';
 import CoachDrillLibraryPage from './page';
+import { LIFECYCLE_LABELS } from '@/src/lib/drillPresentation';
+import { fullForm } from '@/src/testing/fullDrillForm';
 
 jest.mock('@/components/RoleSessionGate', () => ({
   __esModule: true,
@@ -213,7 +215,7 @@ it('shuts the whole cabinet while a drill is being edited, so nothing typed can 
   await openTheRoom();
   fireEvent.click(drawer(/Footwork/));
   fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
-  fireEvent.click(within(await screen.findByRole('article', { name: 'Pivot out' })).getByRole('button', { name: /^Edit/ }));
+  fireEvent.click(within(fullForm(await screen.findByRole('article', { name: 'Pivot out' }))).getByRole('button', { name: /^Edit/ }));
   expect(search()).toBeDisabled();
   expect(drawer(/Defense/)).toBeDisabled();
   expect(document.getElementById('reference-filter-difficulty')).toBeDisabled();
@@ -224,11 +226,53 @@ it('shuts it while a typed cue would be lost, too', async () => {
   await openTheRoom();
   fireEvent.click(drawer(/Footwork/));
   fireEvent.click(screen.getByRole('button', { name: 'Circle left' }));
-  fireEvent.click(within(await screen.findByRole('article', { name: 'Circle left' })).getByRole('button', { name: /^Restore/ }));
+  fireEvent.click(within(fullForm(await screen.findByRole('article', { name: 'Circle left' }))).getByRole('button', { name: /^Restore/ }));
   const cue = await screen.findByLabelText(/cue/i, { selector: '#restore-cues-f-2' });
   expect(search()).toBeEnabled();
   fireEvent.change(cue, { target: { value: 'Lead foot first' } });
   expect(search()).toBeDisabled();
+});
+
+it('says on the short card that the gym retired the drill, and ends the review on leaving', async () => {
+  gym();
+  await openTheRoom();
+  fireEvent.click(drawer(/Footwork/));
+  fireEvent.click(screen.getByRole('button', { name: 'Circle left' }));
+  const short = await screen.findByRole('article', { name: 'Circle left' });
+  expect(within(short).getAllByText(LIFECYCLE_LABELS.retired)).toHaveLength(1);
+  const full = fullForm(short);
+  expect(within(full).getAllByText(LIFECYCLE_LABELS.retired)).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Back to the reference library' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
+  const next = await screen.findByRole('article', { name: 'Pivot out' });
+  expect(within(next).queryByRole('button', { name: /^Edit/ })).not.toBeInTheDocument();
+});
+
+it('opens the next drill short after the cabinet itself puts one back', async () => {
+  gym();
+  await openTheRoom();
+  fireEvent.click(drawer(/Footwork/));
+  fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
+  const full = fullForm(await screen.findByRole('article', { name: 'Pivot out' }));
+  expect(within(full).getByRole('button', { name: /^Back to the short card/ })).toBeVisible();
+  // No Back: the drawer is used while the drill lies open.
+  fireEvent.click(drawer(/Footwork/));
+  if (!screen.queryByRole('button', { name: 'Circle left' })) fireEvent.click(drawer(/Footwork/));
+  fireEvent.click(screen.getByRole('button', { name: 'Circle left' }));
+  const next = await screen.findByRole('article', { name: 'Circle left' });
+  expect(within(next).getByRole('button', { name: /^Full details and review/ })).toBeVisible();
+});
+
+it('keeps a refused promotion in sight when the coach goes back to the short card', async () => {
+  gym({ refuse: 'DRILL_NAME_TAKEN' });
+  await openTheRoom();
+  fireEvent.click(drawer(/Footwork/));
+  fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
+  const card = fullForm(await screen.findByRole('article', { name: 'Pivot out' }));
+  fireEvent.click(within(card).getByRole('button', { name: /^Promote/ }));
+  await within(table()).findByRole('alert');
+  fireEvent.click(screen.getByRole('button', { name: /^Back to the short card/ }));
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
 });
 
 it('brings the reader to the opened card, and says there what Promote does', async () => {
@@ -240,7 +284,7 @@ it('brings the reader to the opened card, and says there what Promote does', asy
   fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
   await screen.findByRole('article', { name: 'Pivot out' });
   expect(scrolled).toContain('On the table');
-  expect(within(table()).getByText(/^Promoting a drill adopts this exact version/)).toBeVisible();
+  expect(within(table()).getByText(/^Promote is under Full details and review\. Promoting a drill adopts this exact version/)).toBeVisible();
   delete (Element.prototype as Partial<Element>).scrollIntoView;
 });
 
@@ -252,7 +296,7 @@ it.each([
   await openTheRoom();
   fireEvent.click(drawer(/Footwork/));
   fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
-  const card = await screen.findByRole('article', { name: 'Pivot out' });
+  const card = fullForm(await screen.findByRole('article', { name: 'Pivot out' }));
   const broughtIn: Element[] = [];
   Element.prototype.scrollIntoView = function scrollIntoView() { broughtIn.push(this); };
   fireEvent.click(within(card).getByRole('button', { name: /^Promote/ }));
@@ -313,7 +357,7 @@ it('sends the server exactly what the old look sends, to browse, open and promot
     await openTheRoom(look);
     if (look === 'new') fireEvent.click(drawer(/Footwork/));
     fireEvent.click(screen.getByRole('button', { name: look === 'new' ? 'Pivot out' : 'View drill: Pivot out' }));
-    fireEvent.click(within(await screen.findByRole('article', { name: 'Pivot out' })).getByRole('button', { name: /^Promote/ }));
+    fireEvent.click(within(fullForm(await screen.findByRole('article', { name: 'Pivot out' }))).getByRole('button', { name: /^Promote/ }));
     await screen.findByRole('button', { name: /^Retire/ });
     sent.push(asked(server).sort());
     document.body.innerHTML = '';
@@ -335,7 +379,7 @@ it('puts focus on the page heading when Back has no cabinet to go to', async () 
   await openTheRoom();
   fireEvent.click(drawer(/Footwork/));
   fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
-  fireEvent.click(within(await screen.findByRole('article', { name: 'Pivot out' })).getByRole('button', { name: /^Promote/ }));
+  fireEvent.click(within(fullForm(await screen.findByRole('article', { name: 'Pivot out' }))).getByRole('button', { name: /^Promote/ }));
   await waitFor(() => expect(screen.queryByRole('group', { name: 'Drawers' })).not.toBeInTheDocument());
   await waitFor(() => expect(screen.getByRole('button', { name: 'Back to the reference library' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Back to the reference library' }));

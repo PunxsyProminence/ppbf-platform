@@ -37,6 +37,7 @@ import SessionStaffNotesPanel from './SessionStaffNotesPanel';
 import WorkAxis from './WorkAxis';
 import { CoachSummaryPanel, HelpPanel, RoleSpecificShadow } from './RoleSummaryPanels';
 import { useRoomLook } from './look/roomLook';
+import { playGymSound } from './useGymSound';
 import { cx, ui } from './uiStyles';
 import { apiBase } from '@/lib/apiBase';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
@@ -3382,6 +3383,7 @@ export default function CoachWorkspace() {
       // a decision or notes changed while the save was out stay, both of them
       // (WRONGREC-1 PR b).
       if (stillOnSubmitted()) {
+        playGymSound('stamp');
         const current = reviewFormRef.current;
         if (current.decision === sentDecision && current.notes === sentNotes) {
           setReviewDecision('approved');
@@ -3823,7 +3825,7 @@ export default function CoachWorkspace() {
             OW25-48 A: "Medical-stop mark only for a medical stop"). --locked is
             the medical stop, and no escalation source is one; each card's badge
             still names its severity. */}
-        <section id="coach-safety-escalations" aria-live="polite" className="mat-leather rounded-[var(--r-lg)] border-2 border-[color:var(--restricted)] p-[var(--s4)] space-y-[var(--s3)]">
+        <section data-kept="" id="coach-safety-escalations" aria-live="polite" className="mat-leather rounded-[var(--r-lg)] border-2 border-[color:var(--restricted)] p-[var(--s4)] space-y-[var(--s3)]">
           <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
             <h2 className="font-mono text-[length:var(--t-sm)] font-bold uppercase tracking-[0.12em] text-[var(--restricted-ink)]">
               Safety Escalations
@@ -4130,7 +4132,7 @@ export default function CoachWorkspace() {
                   7a-2): each of their pages is in Class, Plan or Safety. */}
 
               <section className="grid gap-[var(--s3)] md:grid-cols-3">
-                <article className="mat-leather--raised rounded-[var(--r-lg)] px-[var(--s4)] py-[var(--s3)]">
+                <article data-kept="" className="mat-leather--raised rounded-[var(--r-lg)] px-[var(--s4)] py-[var(--s3)]">
                   <p className="t-eyebrow">Readiness Alerts</p>
                   {readinessTrackingAvailable ? (
                     <>
@@ -4176,7 +4178,7 @@ export default function CoachWorkspace() {
                     </>
                   )}
                 </article>
-                <article className="mat-leather--raised rounded-[var(--r-lg)] px-[var(--s4)] py-[var(--s3)]">
+                <article data-kept="" className="mat-leather--raised rounded-[var(--r-lg)] px-[var(--s4)] py-[var(--s3)]">
                   <p className="t-eyebrow">Injury Flags</p>
                   {injuryTrackingAvailable ? (
                     <>
@@ -4736,7 +4738,7 @@ export default function CoachWorkspace() {
                     reported". Nothing here is ranked, coloured by value,
                     averaged or turned into a band -- the number and its
                     shared words are the whole claim. */}
-                <section
+                <section data-kept=""
                   aria-labelledby="coach-wellness-check-in-heading"
                   className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]"
                 >
@@ -5197,7 +5199,7 @@ export default function CoachWorkspace() {
                     document_ref, and /api/pilot/credentials/document is the
                     single path to the file. The band is the server's own
                     derivation, displayed, never recomputed here. */}
-                <div className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
+                <div data-kept="" className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
                   <h3 className="t-eyebrow">Current Certifications</h3>
 
                   {credentialsState === 'loading' && (
@@ -5523,7 +5525,7 @@ export default function CoachWorkspace() {
                 chatContext="Coach Workspace"
               />
 
-              <div className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
+              <div data-kept="" className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
                 <h3 className="t-eyebrow">SHADOW Coach Assistant</h3>
                 <p className="t-body text-[color:var(--bone-400)]">Ask questions about session management, athlete readiness, goals, tasks, or coaching strategy.</p>
               </div>
@@ -5669,7 +5671,7 @@ export default function CoachWorkspace() {
 
           {/* FILM STUDY */}
           {activeTab === 'film-study' && (
-            <div className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)] animate-fadeIn">
+            <div data-kept="" className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)] animate-fadeIn">
               {/* Human film study is BUILT. Per-skill machine scoring is not,
                   and is parked by owner decision.
 

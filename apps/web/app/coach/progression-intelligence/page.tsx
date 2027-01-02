@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } fr
 import Link from 'next/link';
 import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
 import { GapResults, useGapResults } from '@/components/GapResults';
+import { GapWorkReadings } from '@/components/GapWorkReadings';
 import { GapStartDayControl, useGapStartDays } from '@/components/GapStartDay';
 import RabbitHole from '@/components/RabbitHole';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
@@ -21,6 +22,7 @@ import BackHome from '@/components/BackHome';
 import StepNotes from '@/components/IssuedWorkoutStepNotes';
 import { orderAssignedWork, readIssuedWorkouts, type IssuedWorkoutView } from '@/src/lib/issuedWorkouts';
 import { useRoomLook } from '@/components/look/roomLook';
+import { playGymSound } from '@/components/useGymSound';
 import { useTabInSight } from '@/components/look/useTabInSight';
 import s from './BagBacks.module.css';
 
@@ -186,7 +188,7 @@ function HoldStatusNotice({ hold, behind }: { hold: ActiveHoldSummary | 'unreada
          rather than the safeguarding red: this is "do not read this
          screen as a clearance", not "this person may not
          participate". */
-      <section
+      <section data-kept=""
         role="status"
         {...as(`${s.hold} ${s.unlooked}`, 'mat-paper rounded-[var(--r-md)] border-2 border-[var(--restricted)] p-[var(--s4)]', true)}
       >
@@ -202,7 +204,7 @@ function HoldStatusNotice({ hold, behind }: { hold: ActiveHoldSummary | 'unreada
     );
   }
   return (
-    <section
+    <section data-kept=""
       role="status"
       {...as(s.hold, 'mat-paper rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] p-[var(--s4)]', true)}
     >
@@ -972,6 +974,7 @@ export default function CoachProgressionIntelligencePage() {
       }
       if (warned && warned !== 'unreadable') setActiveHold({ athleteId, hold: warned });
       setShowAssignForm(false);
+      playGymSound('card');
       if (instruction.openKey?.startsWith('picked:')) instruction.close({ returnFocus: false });
       setAssignForm(EMPTY_ASSIGN);
       await reloadAthleteData(athleteId);
@@ -1358,7 +1361,7 @@ export default function CoachProgressionIntelligencePage() {
         </div>
 
         {suggestions.filter((item) => !dismissedSuggestions.has(suggestionKey(item))).length > 0 && (
-          <section {...as(s.part, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]')}>
+          <section data-kept="" {...as(s.part, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]')}>
             <h2 {...as(s.name, 't-command text-[length:var(--t-lg)]')}>Suggested Gaps</h2>
             <p {...as(s.says, 't-body mt-[var(--s2)] text-[color:var(--bone-300)]', true)} style={behind ? undefined : { fontSize: 'var(--t-sm)' }}>
               Deterministic rules over records the gym already keeps — readiness scores gym staff entered, training days,
@@ -1824,6 +1827,7 @@ export default function CoachProgressionIntelligencePage() {
                         );
                       })() : null}
                       <GapResults gapId={gap.gap_id} gapName={gap.gap_description} results={gapResults} paper={behind ? s.figures : undefined} />
+                      <GapWorkReadings key={`${selectedAthlete}:${gap.gap_id}`} athleteId={dataCurrent ? selectedAthlete : ''} gapId={gap.gap_id} gapName={gap.gap_description} />
                       <GapStartDayControl gapId={gap.gap_id} gapName={gap.gap_description} startDays={startDays} />
                       <RabbitHole
                         anchor={{ anchorType: 'gap_type', anchorKey: gap.gap_type }}
