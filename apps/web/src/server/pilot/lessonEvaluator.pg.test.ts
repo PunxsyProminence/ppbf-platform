@@ -880,6 +880,8 @@ describe('with both holds out of the way: what is saved, and the next night from
       ['a revised review', true, (of, org) => db.query("update pilot.intervention_outcome_reviews set hypothesis_result = 'unresolved' where organization_id = $1 and execution_id = $2", [org, lessonOf(of)])],
       ['a corrected start', true, (of) => corrected(of, { actual_start: at(34), actual_end: at(34, '18:30:00') })],
       ['another lesson', false, (of) => execution(of, `other-${of.athleteId}`, { actual_start: at(40), actual_end: at(40, '18:30:00') })],
+      ['the behaviour is no longer better less often', false, (of, org) => (
+        db.query("update pilot.behaviour_keys set improvement_direction = 'increase' where organization_id = $1 and behaviour_key = $2", [org, of.behaviourKey]))],
       ['a visit', false, (of, org) => insert('attendance', { organization_id: org, attendance_id: randomUUID(), athlete_id: of.athleteId, attendance_date: dayOf(40), status: 'present' })],
       ['the day the pattern was first established', false, (of, org) => db.query(
         "update pilot.knowledge_ladder_snapshots set evidence_cutoff = $3 where organization_id = $1 and athlete_id = $2 and policy_kind = 'pattern_formation'", [org, of.athleteId, endOf(27)])],
@@ -998,6 +1000,15 @@ describe('with both holds out of the way: what is saved, and the next night from
       expect(await saveAt(of, 53)).toEqual(saved({}));
       expect(await saveAt(of, 53)).toEqual(saved({ outcome: 'unchanged', rows: 0 }));
       expect((await rowsOf(of)).map(({ label, current, evaluation }) => [label, current, evaluation.standing])).toEqual([['improved_after', false, 'standing'], [null, true, 'watch_ended']]);
+      // The next lesson turns out to begin later: the label stands again, and the row that said it had ended does not stay.
+      await db.query('update pilot.intervention_executions set actual_start = $2, actual_end = $3 where execution_id = $1', [`next-${of.athleteId}`, at(70), at(70, '18:30:00')]);
+      expect(await saveAt(of, 54)).toEqual(saved({}));
+      expect(await saveAt(of, 54)).toEqual(saved({ outcome: 'unchanged', rows: 0, standingUnderReplacedBars: 1 }));
+      // Two rows at once, one of which says it has ended.
+      await copied(of, { lesson_label: null, evaluation: JSON.stringify((await rowsOf(of))[1].evaluation) });
+      expect(await saveAt(of, 54)).toEqual(saved({}));
+      expect((await rowsOf(of)).map(({ label, current, evaluation }) => [label, current, evaluation.standing]).slice(2)).toEqual([
+        [null, false, 'standing'], [null, false, 'watch_ended'], [null, true, 'standing']]);
     });
 
     test('a label that no longer stands as high under a bar since replaced is not left, and no weaker one is written', async () => {
