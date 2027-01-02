@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import type { Reporter, TestCase, TestResult, TestStep } from '@playwright/test/reporter';
 import { CANNOT, IS_ONE_OF_THE_37, JOBS, NOTE, SHOT } from './jobs';
 import { OUT_DIR } from './offlineCopy';
@@ -20,8 +21,7 @@ interface Line {
   readonly shots: readonly string[];
 }
 
-// eslint-disable-next-line no-control-regex
-const plain = (text: string) => text.replace(/\u001b\[[0-9;]*m/g, '').replace(/\s+/g, ' ').trim();
+const plain = (text: string) => stripVTControlCharacters(text).replace(/\s+/g, ' ').trim();
 
 /** The deepest named step that failed, so the line says where the person was stopped. */
 function failedStep(steps: readonly TestStep[]): string | null {

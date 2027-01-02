@@ -11,7 +11,7 @@ const browser = process.env.PPBF_CHROMIUM_PATH
    own and never runs two jobs at once: the jobs share one made-up gym. */
 export default defineConfig({
   testDir: '.',
-  testMatch: '*.walk.ts',
+  testMatch: '*.walk.spec.ts',
   outputDir: '../../../.ppbf-offline/walk/work',
   workers: 1,
   fullyParallel: false,

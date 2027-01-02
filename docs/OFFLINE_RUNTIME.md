@@ -54,6 +54,8 @@ node apps/web/e2e-walk/run.mjs --keep AT3    leave the copy running, or use the 
 - It always starts from `--reset`, so it discards this checkout's offline data,
   except with `--keep` while a copy is running.
 - The screenshots and the list (`WALK_LIST.md`) are in `.ppbf-offline/walk/`.
+- Before `npm test` or `npm run lint` on this computer, delete
+  `apps/web/.next-offline`: both would read the files the copy built there.
 - The people are made up, and each job makes its own (`people.ts`). Every name,
   address and record exists only in the offline copy's own database.
 - A job that a script cannot show here (an email that arrives, Microsoft sign-in,
