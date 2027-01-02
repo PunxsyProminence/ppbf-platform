@@ -120,6 +120,8 @@ function installFetch(routes: RouteResponses = {}): jest.Mock {
         ? routes.attendanceToday()
         : jsonResponse({ ok: true, day: '2026-08-28', covered: ['ath_1', 'ath_2'], marks: [] });
     }
+    // Who is on a hold or a restriction: HEALTHY, nobody, for the same reason as the reads around it.
+    if (url.endsWith('/api/pilot/coach/safety-tags')) return jsonResponse({ held: [], restricted: [], covered: ['ath_1', 'ath_2'] });
     if (url.includes('/api/pilot/on-the-floor/classes')) {
       // The classes and rounds above the line's names (lane W4-3, FN-4b): HEALTHY, as below.
       return jsonResponse({ ok: true, read_at: '2026-08-28T16:00:00.000Z', classes: [], rounds: [] });
@@ -2886,11 +2888,13 @@ describe('the coach summary row claims only what was actually read', () => {
     return (tile?.textContent ?? '').replace(label, '').trim();
   }
 
+  const INJURIES_ELSEWHERE = 'Injuries: on Athlete Safety. This page does not count them.';
+
   test('the summary tiles say Unavailable rather than 0 when nothing answered', async () => {
     /* coachTasks is empty whenever the review queue read failed, so both
        counts derived from it were 0 -- a confident "nothing waiting for you"
        over a queue nobody could look at. And injuryFlag is null for every
-       athlete, because no injury feed exists at all. */
+       athlete: this page counts no injuries, and its tile says where they are. */
     await renderWorkspace({
       athletesList: roster,
       reviewProjection: async () => jsonResponse({}, { ok: false, status: 503 }),
@@ -2898,9 +2902,10 @@ describe('the coach summary row claims only what was actually read', () => {
     // The summary row is off the Dashboard (the floor board's gauges cover it there).
     openTab('Goals');
 
-    for (const label of ['Injuries', 'Reviews', 'Due']) {
+    for (const label of ['Reviews', 'Due']) {
       expect([label, tileValue(label)]).toEqual([label, 'Unavailable']);
     }
+    expect(tileValue('Injuries')).toBe(INJURIES_ELSEWHERE);
   });
 
   test('a real count still renders as a number, including a real zero', async () => {
@@ -2914,8 +2919,10 @@ describe('the coach summary row claims only what was actually read', () => {
 
     expect(tileValue('Reviews')).toBe('0');
     expect(tileValue('Due')).toBe('0');
-    // Injuries has no feed at all, so it is Unavailable even on a good read.
-    expect(tileValue('Injuries')).toBe('Unavailable');
+    // This page counts no injuries, so even on a good read the tile says where they are, never a number.
+    expect(tileValue('Injuries')).toBe(INJURIES_ELSEWHERE);
+    const injuries = screen.getByText('Injuries', { selector: '.t-label' }).parentElement as HTMLElement;
+    expect(within(injuries).getByRole('link', { name: 'Athlete Safety' }).getAttribute('href')).toBe('/coach/athlete-safety');
   });
 
   test('the Open Reviews tile says the queue could not be read, not "0"', async () => {
@@ -2943,12 +2950,27 @@ describe('the coach summary row claims only what was actually read', () => {
     expect(screen.queryByText(/Resolve queue items this session/i)).not.toBeNull();
   });
 
-  test('the dashboard injury tile still says the feed does not exist', async () => {
-    // The pre-existing guard on the dashboard tile, asserted here so the
-    // summary-row change above cannot be mistaken for the whole story.
+  test('the dashboard injury tile says injuries are on Athlete Safety, not that there is no feed', async () => {
+    // The tile on the Dashboard, asserted here so the summary-row change above
+    // cannot be mistaken for the whole story.
     await renderWorkspace({ athletesList: roster });
 
-    expect(screen.queryByText(/do not read this as "no injuries"/i)).not.toBeNull();
+    const tile = screen.getByText('Injury Flags').closest('article') as HTMLElement;
+    expect(tile.textContent).toContain(INJURIES_ELSEWHERE);
+    expect(tile.textContent).not.toMatch(/Not tracked|No backend injury feed/);
+    expect(within(tile).getByRole('link', { name: 'Athlete Safety' }).getAttribute('href')).toBe('/coach/athlete-safety');
+    // Pain a child reported is a different feed, and the line about it stays.
+    expect(tile.textContent).toContain('Pain an athlete reported themselves is a separate feed, higher up this page.');
+  });
+
+  test('an empty floor is not told that injuries will start counting here', async () => {
+    await renderWorkspace({ athletesList: () => jsonResponse({ items: [] }) });
+    openTab('Goals');
+
+    const floor = screen.getByText(/Nobody is assigned to you yet/i).parentElement as HTMLElement;
+    expect(floor.textContent).toContain('Reviews and assignments start counting here the moment an athlete lands on your roster.');
+    expect(floor.textContent).toContain(INJURIES_ELSEWHERE);
+    expect(floor.textContent).not.toMatch(/Injuries, reviews/);
   });
 });
 
