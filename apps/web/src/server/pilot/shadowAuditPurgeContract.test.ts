@@ -29,7 +29,7 @@ import ts from 'typescript';
 
 const WEB_ROOT = path.resolve(__dirname, '../../..');
 const SCAN_ROOTS = ['src', 'app', 'scripts'].map((dir) => path.join(WEB_ROOT, dir));
-const CHECK = 'check that deidentifyShadowAuditEntries (scripts/pilot-cleanup-deleted-data.mjs) takes out every id in it that leads to an athlete, and that docs/DATA_RETENTION.md says so; then update this list';
+const CHECK = 'check that deidentifyShadowAuditEntries (scripts/pilot-cleanup-deleted-data.mjs) takes out every id in it that leads to an athlete and what their medical status was, and that docs/DATA_RETENTION.md says so; then update this list';
 
 function parseSource(file: string, text: string): ts.SourceFile {
   const kind = /\.tsx$/.test(file) ? ts.ScriptKind.TSX : /\.mjs$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
@@ -123,7 +123,8 @@ function scan(file: string, text: string) {
 const F2 = '{draftId, generatedBy, modelUsed, requestedByAccountId, sourceFormulaResultId, sourceComputedAt, inputObservationIds, '
   + 'citations: [{chunkId, sourceTitle, documentName, contentHash}], coachSetLimitIds, limitsFingerprint, semanticSupportVerified}';
 
-// Writer by writer, in source order. The purge takes out athleteId, medicalStatusId (from `onFile`), decisionId, and
+// Writer by writer, in source order. The purge takes out athleteId, all three keys of `onFile`, a medical status entry's
+// status and expiresAt (a recommendation's own stay), decisionId, and
 // f2's draftId, sourceFormulaResultId, inputObservationIds, citations, coachSetLimitIds and limitsFingerprint; and it
 // gives a decision entry, whose entity id is the decision's, a fresh one. The actors are staff, except a near miss,
 // which can be written under an athlete's own login and role (painReportAlert.ts, contactClearanceGate.ts,
