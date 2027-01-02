@@ -203,6 +203,8 @@ beforeAll(async () => {
   await addGymRule('ust_open', 4, 'Stop without a referee.', ['open_sparring']);
   await addGymRule('ust_gone', 5, 'An old rule.', null);
   await sql(`update pilot.universal_stop_rules set active = false where universal_rule_id = 'ust_gone'`);
+  await addGymRule('ust_replaced', 6, 'A replaced rule.', null);
+  await sql(`update pilot.universal_stop_rules set superseded_at = now() where universal_rule_id = 'ust_replaced'`);
   await addGymRule('ust_theirs', 1, 'The other gym stops here.', null, OTHER_GYM);
   await addDrill('jab', { name: 'Jab on the line', stops: ['Stop when the guard drops.', 'Stop when breath goes.'] });
   await addDrill('spar', { name: 'Body sparring', contact: 'none', levels: { B: 'none', C: 'controlled_sparring' } });
