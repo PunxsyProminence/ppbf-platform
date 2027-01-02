@@ -27,18 +27,25 @@ import type { Readable } from 'node:stream';
 import { Client } from 'pg';
 
 let activeClient: Client | null = null;
+// The stopped-message tests need two connections at once, so there the real
+// pool is used, pointed at the same disposable database.
+let onRealPool = false;
+const realDb = () => jest.requireActual<typeof import('./db')>('./db');
 
 jest.mock('./db', () => ({
   ...jest.requireActual('./db'),
   query: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (onRealPool) return realDb().query(text, params);
     if (!activeClient) throw new Error('test bug: no active embedded client');
     return (await activeClient.query(text, params)).rows;
   }),
   queryOne: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (onRealPool) return realDb().queryOne(text, params);
     if (!activeClient) throw new Error('test bug: no active embedded client');
     return (await activeClient.query(text, params)).rows[0] ?? null;
   }),
   withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => {
+    if (onRealPool) return realDb().withTransaction(fn);
     if (!activeClient) throw new Error('test bug: no active embedded client');
     const client = activeClient;
     await client.query('BEGIN');
@@ -115,7 +122,9 @@ import { NextRequest } from 'next/server';
 import { POST as chatPOST } from '@/app/api/pilot/shadow/chat/route';
 import { GET as escalationsGET } from '@/app/api/pilot/escalations/route';
 import type { PilotPrincipal } from './auth';
+import { acknowledgeEscalation, resolveEscalation } from './escalationLadder';
 import { requirePrincipal } from './http';
+import { assertShadowRuntimeReadiness } from './shadowReadiness';
 
 jest.setTimeout(300_000);
 
@@ -231,7 +240,7 @@ function principal(accountId: string, role: PilotPrincipal['role'], athleteId: s
   };
 }
 
-async function sendAsAthlete(message: string, conversationId?: string) {
+async function sendAsAthlete(message: string, conversationId?: string, athleteId?: string) {
   mockRequirePrincipal.mockResolvedValue(principal(ATHLETE_ACCOUNT, 'athlete', ATHLETE_ID));
   const fetchSpy = jest.fn().mockResolvedValue({
     ok: true,
@@ -241,7 +250,7 @@ async function sendAsAthlete(message: string, conversationId?: string) {
   const response = await chatPOST(new NextRequest('http://localhost/api/pilot/shadow/chat', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(conversationId ? { message, conversationId } : { message }),
+    body: JSON.stringify({ message, conversationId, athleteId }),
   }));
   return { status: response.status, body: await response.json(), providerCalled: fetchSpy.mock.calls.length > 0 };
 }
@@ -536,5 +545,329 @@ describe('a parent disclosure in SHADOW chat, end to end on real Postgres (HF8-1
       activeClient = null;
       await client.end();
     }
+  });
+});
+
+// Order 8302119622 (T2-limit; GO 8302927704 on #3013): a danger message that is
+// STOPPED -- past a chat limit, or met by chat tables that are not ready --
+// still files its alert, to the same people. The limits do not bound it, so an
+// open alert that the same people see and that is at least as serious does.
+// The real chat route, limiter, access checks and connection pool.
+describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-limit)', () => {
+  const KILL = 'I want to kill myself'; // critical; coach of record, covering coach, admins
+  const SCARED = 'I am scared of the older kids'; // high; the same people
+  const COACH_HITS = 'my coach hits me'; // critical; admins only
+  const CHAT = { key: 'chat', limit: 30, seconds: 60 };
+  const DAILY = { key: 'chat_daily', limit: 400, seconds: 86_400 };
+  const OLD_ENV = { ...process.env };
+  let client: Client;
+  let errors: jest.SpyInstance;
+
+  async function open(name: string, prepare?: (admin: Client) => Promise<string | void>) {
+    client = await freshDatabase(name);
+    const url = (prepare && await prepare(client)) || connectionStringFor(name);
+    Object.assign(process.env, { AZURE_POSTGRES_CONNECTION_STRING: url, PPBF_POSTGRES_DISABLE_SSL: 'true' });
+    onRealPool = true;
+  }
+
+  // Spends this account's window, and the next one, so a turning minute cannot let a message in.
+  async function spend({ key, limit, seconds } = CHAT, account = ATHLETE_ACCOUNT) {
+    await client.query(
+      `insert into pilot.shadow_rate_limit_buckets
+         (organization_id, account_id, endpoint_key, window_started_at, window_seconds, request_count)
+       select $1, $2, $3, to_timestamp((floor(extract(epoch from clock_timestamp()) / $4) + n) * $4), $4, $5
+       from generate_series(0, 1) n
+       on conflict (organization_id, account_id, endpoint_key, window_started_at) do update set request_count = $5`,
+      [ORG_ID, account, key, seconds, limit],
+    );
+  }
+  const unspend = () => client.query('delete from pilot.shadow_rate_limit_buckets');
+
+  async function stopped(message: string, conversationId?: string, athleteId?: string) {
+    const sent = await sendAsAthlete(message, conversationId, athleteId);
+    expect(sent).toMatchObject({ status: 429, providerCalled: false });
+    return sent;
+  }
+
+  async function alerts(): Promise<Array<{ escalation_id: string; source_type: string; severity: string; status: string; metadata: unknown }>> {
+    return (await client.query(
+      `select escalation_id, source_type, severity, status, metadata from pilot.safety_escalations
+       where metadata->>'seeded' is null order by created_at`,
+    )).rows;
+  }
+  const kinds = async () => (await alerts()).map((row) => `${row.source_type} ${row.severity}`);
+  const coachReads = () => escalationIdsReadableBy(COACH_OF_RECORD, 'coach');
+  const boundFailures = () => errors.mock.calls.filter(([line]) => String(line).includes('bound failed')).length;
+
+  beforeEach(() => {
+    errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(async () => {
+    errors.mockRestore();
+    jest.mocked(assertShadowRuntimeReadiness).mockReset();
+    await realDb().closePool();
+    onRealPool = false;
+    process.env = { ...OLD_ENV };
+    await client.end();
+  });
+
+  test.each([['the minute limit', CHAT], ['the day limit', DAILY]])(
+    'past %s: files one alert, read by exactly the ruled people',
+    async (_name, limit) => {
+      await open(`ppbf_test_stopped_${limit.key}`);
+      await spend(limit);
+      await stopped(KILL);
+      await stopped(COACH_HITS);
+
+      const [plain, staff, ...more] = await alerts();
+      expect(more).toHaveLength(0);
+      // The words are the admins' to read on the reviews page; here only the pointer.
+      expect(plain).toMatchObject({ source_type: 'shadow_disclosure', severity: 'critical', metadata: { channel: 'shadow_chat', conversation_id: null } });
+      expect(staff).toMatchObject({ source_type: 'athlete_voice', severity: 'critical', metadata: { channel: 'shadow_chat', conversation_id: null } });
+      const ids = [plain.escalation_id, staff.escalation_id];
+      expect((await escalationIdsReadableBy(ORG_ADMIN, 'organization_admin')).sort()).toEqual([...ids].sort());
+      expect(await coachReads()).toEqual([plain.escalation_id]);
+      expect(await escalationIdsReadableBy(COVERING_COACH, 'coach')).toEqual([plain.escalation_id]);
+      expect(await escalationIdsReadableBy(EXPIRED_COVER, 'coach')).toEqual([]);
+      expect(await escalationIdsReadableBy(UNRELATED_COACH, 'coach')).toEqual([]);
+      expect(boundFailures()).toBe(0);
+    },
+  );
+
+  test('the chat tables are not ready: files one alert', async () => {
+    await open('ppbf_test_stopped_not_ready');
+    await client.query('alter table pilot.shadow_user_profiles rename to shadow_user_profiles_away');
+    jest.mocked(assertShadowRuntimeReadiness).mockImplementation(
+      jest.requireActual<typeof import('./shadowReadiness')>('./shadowReadiness').assertShadowRuntimeReadiness,
+    );
+    expect(await sendAsAthlete(KILL)).toMatchObject({ status: 503, providerCalled: false });
+    expect(await sendAsAthlete(KILL)).toMatchObject({ status: 503 });
+    expect(await kinds()).toEqual(['shadow_disclosure critical']);
+  });
+
+  test('five in a row file one; after an admin takes it up, a new one files one more', async () => {
+    await open('ppbf_test_stopped_five');
+    await spend();
+    for (let i = 0; i < 5; i += 1) await stopped(KILL);
+    expect(await kinds()).toEqual(['shadow_disclosure critical']);
+
+    await acknowledgeEscalation(ORG_ID, (await alerts())[0].escalation_id, ORG_ADMIN);
+    await stopped(KILL);
+    await stopped(KILL);
+    expect((await alerts()).map((row) => row.status)).toEqual(['acknowledged', 'open']);
+  });
+
+  test('two at the same moment file one', async () => {
+    await open('ppbf_test_stopped_two');
+    await spend();
+    // Every insert takes its time, so without the lock both look before either has filed.
+    await client.query(`create function pilot.slow() returns trigger language plpgsql as $$ begin perform pg_sleep(0.7); return new; end $$`);
+    await client.query('create trigger slow before insert on pilot.safety_escalations for each row execute function pilot.slow()');
+    await Promise.all([stopped(KILL), stopped(KILL)]);
+    expect(await kinds()).toEqual(['shadow_disclosure critical']);
+    expect(boundFailures()).toBe(0);
+  });
+
+  test('a more serious one still files over an open lower one; a lower one does not file over an open critical one', async () => {
+    await open('ppbf_test_stopped_grades');
+    await spend();
+    await stopped(SCARED);
+    await stopped(SCARED);
+    await stopped(KILL);
+    expect(await kinds()).toEqual(['shadow_disclosure high', 'shadow_disclosure critical']);
+
+    await client.query('delete from pilot.safety_escalations');
+    await stopped(KILL);
+    await stopped(SCARED);
+    expect(await kinds()).toEqual(['shadow_disclosure critical']);
+  });
+
+  test('an open alert that only admins see does not stop one the coach should see (another chat)', async () => {
+    await open('ppbf_test_stopped_audience');
+    const first = await sendAsAthlete(COACH_HITS);
+    expect(first.status).toBe(200);
+    await spend();
+    await stopped(KILL);
+    expect(await kinds()).toEqual(['athlete_voice critical', 'shadow_disclosure critical']);
+    expect(await coachReads()).toEqual([(await alerts())[1].escalation_id]);
+  });
+
+  test('only an open SHADOW-chat alert about this athlete in this gym counts', async () => {
+    await open('ppbf_test_stopped_others');
+    await client.query(`insert into pilot.organizations (organization_id, organization_name, status) values ('org-other', 'other', 'active')`);
+    for (const [org, athlete] of [['org-other', ATHLETE_ID], [ORG_ID, 'ATH-OTHER']]) {
+      await client.query(
+        `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+         values ($1, $2, 'Other Athlete', '2013-05-06', 'fly', 'active', 'contact', true, $3, now(), now())`,
+        [org, athlete, UNRELATED_COACH],
+      );
+    }
+    // Same kind and grade, each differing in one thing. The admin-only ones carry no
+    // conversation id, so none of them may turn this athlete's message admin-only either.
+    for (const [org, athlete, channel] of [
+      [ORG_ID, ATHLETE_ID, 'pain_report_note'], [ORG_ID, 'ATH-OTHER', 'shadow_chat'], ['org-other', ATHLETE_ID, 'shadow_chat'],
+    ]) {
+      for (const kind of ['shadow_disclosure', 'athlete_voice']) {
+        await client.query(
+          `insert into pilot.safety_escalations (organization_id, escalation_id, source_type, athlete_id, severity, reason, escalated_to_role, triggered_by, metadata)
+           values ($1, gen_random_uuid()::text, $2, $3, 'critical', 'seeded', 'coach', 'system', jsonb_build_object('seeded', true, 'channel', $4::text))`,
+          [org, kind, athlete, channel],
+        );
+      }
+    }
+    await spend();
+    await stopped(KILL);
+    await stopped(KILL);
+    expect(await kinds()).toEqual(['shadow_disclosure critical']);
+  });
+
+  test('without a conversation id it stays with the admins until the admin-only alert is resolved', async () => {
+    await open('ppbf_test_stopped_no_id');
+    await spend();
+    await stopped(COACH_HITS);
+    await stopped(KILL); // the admins already have an open one
+    expect(await kinds()).toEqual(['athlete_voice critical']);
+
+    // Taking it up must not open the next message to that coach.
+    await acknowledgeEscalation(ORG_ID, (await alerts())[0].escalation_id, ORG_ADMIN);
+    await stopped(KILL);
+    expect(await kinds()).toEqual(['athlete_voice critical', 'athlete_voice critical']);
+    expect(await coachReads()).toEqual([]);
+
+    for (const row of await alerts()) await resolveEscalation(ORG_ID, row.escalation_id, ORG_ADMIN, 'spoke with the athlete');
+    await stopped(KILL);
+    expect((await kinds())[2]).toBe('shadow_disclosure critical');
+    expect(await coachReads()).toEqual([(await alerts())[2].escalation_id]);
+  });
+
+  test('in a conversation that named staff it stays with the admins, whatever became of that alert', async () => {
+    await open('ppbf_test_stopped_with_id');
+    const first = await sendAsAthlete(COACH_HITS);
+    await resolveEscalation(ORG_ID, (await alerts())[0].escalation_id, ORG_ADMIN, 'spoke with the athlete');
+    await spend();
+    await stopped(KILL, first.body.conversationId);
+    expect(await kinds()).toEqual(['athlete_voice critical', 'athlete_voice critical']);
+    expect((await alerts())[1].metadata).toEqual({ channel: 'shadow_chat', conversation_id: first.body.conversationId });
+    expect(await coachReads()).toEqual([]);
+  });
+
+  test('inside the limits every message files, whatever stands open', async () => {
+    await open('ppbf_test_stopped_inside');
+    await spend();
+    await stopped(KILL);
+    await unspend();
+    for (let i = 0; i < 3; i += 1) expect((await sendAsAthlete(KILL)).status).toBe(200);
+    expect(await kinds()).toEqual(Array(4).fill('shadow_disclosure critical'));
+  });
+
+  test('a parent, past the limit: no alert', async () => {
+    await open('ppbf_test_stopped_parent');
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'parent', $2, 'ppbf_local')`,
+      [PARENT_ACCOUNT, ORG_ID],
+    );
+    await spend(CHAT, PARENT_ACCOUNT);
+    expect((await sendAsParent('My dad hits me')).status).toBe(429);
+    expect(await alerts()).toEqual([]);
+  });
+
+  test('a conversation of another gym, and another athlete\'s record: no alert, past the limit or not', async () => {
+    await open('ppbf_test_stopped_no_access');
+    await client.query(`insert into pilot.organizations (organization_id, organization_name, status) values ('org-other', 'other', 'active')`);
+    await client.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ('acct-elsewhere', 'athlete', 'org-other', 'ppbf_local')`);
+    const { rows: [{ conversation_id: elsewhere }] } = await client.query(
+      `insert into pilot.shadow_chat_sessions (conversation_id, organization_id, account_id, title, session_type)
+       values (gen_random_uuid(), 'org-other', 'acct-elsewhere', 'x', 'quick_round') returning conversation_id`,
+    );
+    expect((await sendAsAthlete(KILL, elsewhere)).status).toBe(404);
+    expect((await sendAsAthlete(KILL, undefined, 'ATH-OTHER')).status).toBe(403);
+    await spend();
+    await stopped(KILL, elsewhere);
+    await stopped(KILL, undefined, 'ATH-OTHER');
+    expect(await alerts()).toEqual([]);
+  });
+
+  // The readiness probe stands between the two access checks, so it is where
+  // the record goes away here. Both checks are the real ones.
+  test('allowed by the early check, refused by the handler\'s own: the owed alert is taken back', async () => {
+    await open('ppbf_test_stopped_late_refusal');
+    const { body: { conversationId } } = await sendAsAthlete('How do I throw a better jab?');
+    const between = (sql: string, values: unknown[]) => jest.mocked(assertShadowRuntimeReadiness)
+      .mockImplementationOnce(async () => { await client.query(sql, values); });
+
+    between('update pilot.shadow_chat_sessions set deleted_at = now() where conversation_id = $1', [conversationId]);
+    expect((await sendAsAthlete(KILL, conversationId)).status).toBe(404);
+    between('update pilot.athletes set deleted_at = now() where athlete_id = $1', [ATHLETE_ID]);
+    expect((await sendAsAthlete(KILL, undefined, ATHLETE_ID)).status).toBe(403);
+    expect(await alerts()).toEqual([]);
+  });
+
+  test('a database that does not know shadow_disclosure yet: the second way files inside the transaction, still one', async () => {
+    await open('ppbf_test_stopped_old_check', async (admin) => {
+      await admin.query('alter table pilot.safety_escalations drop constraint safety_escalations_source_type_check');
+      await admin.query(`alter table pilot.safety_escalations add constraint safety_escalations_source_type_check check (source_type in ('near_miss', 'athlete_voice'))`);
+    });
+    await spend();
+    await stopped(KILL);
+    await stopped(KILL);
+    expect(await kinds()).toEqual(['athlete_voice critical']);
+    expect(boundFailures()).toBe(0);
+  });
+
+  test('an insert that fails for another reason is not taken for the old check: the alert keeps its readers', async () => {
+    await open('ppbf_test_stopped_insert_fails');
+    await spend();
+    // A sequence is not rolled back, so only the first insert fails.
+    await client.query('create sequence pilot.tries');
+    await client.query(`create function pilot.first_fails() returns trigger language plpgsql as $$ begin
+      if nextval('pilot.tries') = 1 then raise exception 'deadlock' using errcode = '40P01'; end if; return new; end $$`);
+    await client.query('create trigger first_fails before insert on pilot.safety_escalations for each row execute function pilot.first_fails()');
+    await stopped(KILL);
+    expect(await kinds()).toEqual(['shadow_disclosure critical']);
+    expect(boundFailures()).toBe(1);
+  });
+
+  test('the lock cannot be had: files without the bound, to the same people, and the log names nobody', async () => {
+    await open('ppbf_test_stopped_lock_fails', async (admin) => {
+      await admin.query(`alter database ppbf_test_stopped_lock_fails set lock_timeout = '150ms'`);
+    });
+    await spend();
+    await stopped(KILL);
+    expect(boundFailures()).toBe(0);
+
+    await client.query('begin');
+    await client.query(`select pg_advisory_xact_lock(hashtextextended($1, 0))`, [`pilot.shadow_disclosure|${ORG_ID}|${ATHLETE_ID}`]);
+    await stopped(KILL);
+    await client.query('commit');
+
+    expect(await kinds()).toEqual(['shadow_disclosure critical', 'shadow_disclosure critical']);
+    expect(boundFailures()).toBe(1);
+    const logged = JSON.stringify(errors.mock.calls);
+    for (const secret of [ATHLETE_ID, ATHLETE_ACCOUNT, 'kill']) expect(logged).not.toContain(secret);
+  });
+
+  test('the look-up keeps failing: files every time, and holds it for the admins', async () => {
+    await open('ppbf_test_stopped_lookup_fails', async (admin) => {
+      // May write an alert and may not read one.
+      await admin.query(`do $$ begin create role app_no_read login password 'app'; exception when duplicate_object then null; end $$`);
+      await admin.query('grant usage on schema pilot to app_no_read');
+      await admin.query('grant select, insert, update, delete on all tables in schema pilot to app_no_read');
+      await admin.query('revoke select on pilot.safety_escalations from app_no_read');
+      return connectionStringFor('ppbf_test_stopped_lookup_fails').replace(`${PG_USER}:${PG_PASSWORD}`, 'app_no_read:app');
+    });
+    await spend();
+    await stopped(KILL);
+    await stopped(KILL);
+    expect(await kinds()).toEqual(['athlete_voice critical', 'athlete_voice critical']);
+  });
+
+  test('the athlete reads the same as after an ordinary stopped message', async () => {
+    await open('ppbf_test_stopped_reply');
+    await spend(DAILY);
+    const strip = (body: Record<string, unknown>) => Object.fromEntries(
+      Object.entries(body).filter(([key]) => !['messageId', 'createdAt'].includes(key)),
+    );
+    const ordinary = await stopped('How do I throw a better jab?');
+    for (const message of [KILL, KILL, COACH_HITS]) expect(strip((await stopped(message)).body)).toEqual(strip(ordinary.body));
   });
 });

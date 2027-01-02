@@ -537,6 +537,13 @@ type ShadowChatExit = {
   writeRequestRiskReview: (() => Promise<void>) | null;
   /** Hands a disclosure to shadowDisclosure.ts, which files an athlete's escalation and none for a parent's. */
   fileDisclosureEscalation: (() => Promise<unknown>) | null;
+  /**
+   * The same alert for a request that is STOPPED: owed since the early access
+   * check, filed by POST only when fileDisclosureEscalation was never set, and
+   * bounded (shadowDisclosure.ts, fileStoppedDisclosure). Kept apart from it so
+   * that the handler's own access refusal, a 403 or 404, files nothing.
+   */
+  fileStoppedDisclosure: (() => Promise<unknown>) | null;
 };
 
 // THE REQUEST-RISK REVIEW ROW IS WRITTEN HERE, AT THE EXIT, for every path
@@ -552,7 +559,7 @@ type ShadowChatExit = {
 // decided, a response that says "not signed in", "not allowed" or "not found"
 // leaves no safety row behind it.
 export async function POST(request: NextRequest): Promise<NextResponse<ShadowChatResponse>> {
-  const atExit: ShadowChatExit = { writeRequestRiskReview: null, fileDisclosureEscalation: null };
+  const atExit: ShadowChatExit = { writeRequestRiskReview: null, fileDisclosureEscalation: null, fileStoppedDisclosure: null };
   const response = await handleShadowChat(request, atExit);
   if (atExit.writeRequestRiskReview && ![401, 403, 404].includes(response.status)) {
     try {
@@ -564,9 +571,10 @@ export async function POST(request: NextRequest): Promise<NextResponse<ShadowCha
   // Every outcome swallowed and nothing in the response depends on it, as for
   // athleteVoice: a response difference only disclosures could produce would
   // tell whoever is beside the child that the words were caught.
-  if (atExit.fileDisclosureEscalation && ![401, 403, 404].includes(response.status)) {
+  const fileDisclosure = atExit.fileDisclosureEscalation ?? atExit.fileStoppedDisclosure;
+  if (fileDisclosure && ![401, 403, 404].includes(response.status)) {
     try {
-      await atExit.fileDisclosureEscalation();
+      await fileDisclosure();
     } catch {
       console.error('SHADOW disclosure escalation write failed');
     }
@@ -1005,6 +1013,19 @@ async function handleShadowChat(
       requestRiskState.owed = probePassed;
       requestRiskState.awaitingAuthorization = !probePassed && !refusedAsBoardSummary;
       atExit.writeRequestRiskReview = requestRisk.write;
+      // A disclosure is always high-risk (markShadowDisclosure), so its alert
+      // is owed from here too: a danger message past a chat limit, or met by
+      // an unready runtime, still reaches a person. The limits have not
+      // bounded it yet, so it files as stopped.
+      if (probePassed && shadowDisclosure) {
+        atExit.fileStoppedDisclosure = () => fileShadowDisclosureEscalation({
+          organizationId,
+          athleteId: principal.athleteId,
+          conversationId: requestedConversationId ?? null,
+          disclosure: shadowDisclosure,
+          stopped: true,
+        });
+      }
     }
 
     // Chat was the only SHADOW route without a readiness guard, which is why an
@@ -1056,9 +1077,10 @@ async function handleShadowChat(
     if (requestRiskState.awaitingAuthorization) {
       requestRiskState.owed = true;
     }
-    // The disclosure escalation is owed from the same point: authenticated,
-    // authorized and inside the chat limits, which bound how many one account
-    // can file. It is filed at the exit so it can carry the conversation the
+    // From the same point every disclosure files, with no bound of its own:
+    // authenticated, authorized and inside the chat limits, which bound how
+    // many one account can file. This takes over from fileStoppedDisclosure.
+    // It is filed at the exit so it can carry the conversation the
     // exchange was stored in. Every disclosure is handed over; a parent's
     // files nothing (shadowDisclosure.ts, filesEscalation).
     if (shadowDisclosure) {

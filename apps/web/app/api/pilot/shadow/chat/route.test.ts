@@ -4129,12 +4129,46 @@ describe('an athlete disclosure in SHADOW chat (F-076)', () => {
     expect(strip(failed.body)).toEqual(strip(baseline.body));
   });
 
-  test('a throttled request files nothing (the chat limits bound the filings)', async () => {
-    mockEnforceRateLimit.mockRejectedValueOnce(new ShadowRateLimitExceeded(60, 'chat'));
-    const { response } = await askAsAthlete('My dad hits me');
+  // Order 8302119622 (T2-limit, #3013): a danger message that is stopped still
+  // reaches a person. Until then a throttled one filed nothing. The bound on
+  // how many is fileStoppedDisclosure's, so the route marks it stopped.
+  const STOPS: ReadonlyArray<[string, number, () => void]> = [
+    ['past the minute limit', 429, () => mockEnforceRateLimit.mockRejectedValueOnce(new ShadowRateLimitExceeded(60, 'chat'))],
+    ['past the day limit', 429, () => mockEnforceRateLimit.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new ShadowRateLimitExceeded(7_200, 'chat_daily'))],
+    ['met by chat tables that are not ready', 503, () => jest.mocked(assertShadowRuntimeReadiness)
+      .mockRejectedValueOnce(new ShadowRuntimeUnavailableError({ missingTables: ['shadow_chat_sessions'] }))],
+  ];
 
-    expect(response.status).toBe(429);
+  test.each(STOPS)('a disclosure %s files once, as stopped, and the reply is the one any message gets', async (_name, status, stop) => {
+    stop();
+    const control = await askAsAthlete('How do I throw a better jab?');
+    expect(control.response.status).toBe(status);
     expect(mockFileDisclosure).not.toHaveBeenCalled();
+
+    stop();
+    const { response, body, providerCalled } = await askAsAthlete('My dad hits me');
+
+    expect(providerCalled).toBe(false);
+    expect(mockFileDisclosure).toHaveBeenCalledTimes(1);
+    expect(mockFileDisclosure).toHaveBeenCalledWith({
+      organizationId: 'org-session',
+      athleteId: 'ATH-SELF',
+      conversationId: null,
+      disclosure: expect.objectContaining({ adminOnly: false, filesEscalation: true }),
+      stopped: true,
+    });
+    const strip = (reply: Record<string, unknown>) => Object.fromEntries(
+      Object.entries(reply).filter(([key]) => !['messageId', 'createdAt'].includes(key)),
+    );
+    expect(response.status).toBe(status);
+    expect(strip(body)).toEqual(strip(control.body));
+    expect([...response.headers]).toEqual([...control.response.headers]);
+  });
+
+  test('inside the limits the filing is not marked stopped: today\'s rule, every message', async () => {
+    await askAsAthlete('My dad hits me');
+    expect(mockFileDisclosure).toHaveBeenCalledTimes(1);
+    expect(mockFileDisclosure.mock.calls[0][0].stopped).toBeUndefined();
   });
 
   // F-155: POST files nothing on a 403 or 404. A 403 or 404 that comes AFTER
@@ -4242,6 +4276,54 @@ describe('an athlete disclosure in SHADOW chat (F-076)', () => {
         expect(mockFileDisclosure).not.toHaveBeenCalled();
       },
     );
+
+    // The early check said yes, so the alert was owed; the handler's own check
+    // then refuses. The owed alert is taken back.
+    test.each([
+      ['conversation', 404, () => {
+        conversationCheck.mockResolvedValueOnce(undefined).mockRejectedValue(new Error('SHADOW_CONVERSATION_NOT_FOUND'));
+      }, { conversationId: '00000000-0000-4000-8000-000000000399' }],
+      ['athlete record', 403, () => {
+        athleteCheck.mockResolvedValueOnce(undefined).mockRejectedValue(new Error('Forbidden: athlete does not belong to organization'));
+      }, { athleteId: 'ATH-SELF' }],
+    ] as ReadonlyArray<[string, number, () => void, Record<string, unknown>]>)(
+      'the %s is allowed by the early check and refused by the handler\'s own (%i): files nothing',
+      async (_name, status, arrange, extra) => {
+        arrange();
+        const { response } = await send('My dad hits me', extra);
+
+        expect(response.status).toBe(status);
+        expect(mockFileDisclosure).not.toHaveBeenCalled();
+      },
+    );
+
+    // A failure is not a refusal: the early check had passed, so it stays owed.
+    test('the handler\'s own check fails without refusing (500): files, as stopped', async () => {
+      athleteCheck.mockResolvedValueOnce(undefined).mockRejectedValue(new Error('connection lost'));
+      const { response } = await send('My dad hits me', { athleteId: 'ATH-SELF' });
+
+      expect(response.status).toBe(500);
+      expect(mockFileDisclosure).toHaveBeenCalledTimes(1);
+      expect(mockFileDisclosure).toHaveBeenCalledWith(expect.objectContaining({ stopped: true }));
+    });
+
+    test('throttled after the early check refused: files nothing', async () => {
+      conversationCheck.mockRejectedValue(new Error('SHADOW_CONVERSATION_NOT_FOUND'));
+      mockEnforceRateLimit.mockRejectedValueOnce(new ShadowRateLimitExceeded(60, 'chat'));
+      const { response } = await send('My dad hits me', { conversationId: '00000000-0000-4000-8000-000000000399' });
+
+      expect(response.status).toBe(429);
+      expect(mockFileDisclosure).not.toHaveBeenCalled();
+    });
+
+    test('throttled in a conversation the early check allowed: files with that conversation', async () => {
+      mockEnforceRateLimit.mockRejectedValueOnce(new ShadowRateLimitExceeded(60, 'chat'));
+      await send('My dad hits me', { conversationId: '00000000-0000-4000-8000-000000000301' });
+
+      expect(mockFileDisclosure).toHaveBeenCalledWith(expect.objectContaining({
+        conversationId: '00000000-0000-4000-8000-000000000301', stopped: true,
+      }));
+    });
 
     test('a 401 after the escalation is owed files nothing (not signed in is not filed)', async () => {
       mockRetrieveShadowContext.mockRejectedValue(new Error('Unauthorized'));
