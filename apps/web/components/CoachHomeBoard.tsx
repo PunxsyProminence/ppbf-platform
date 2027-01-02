@@ -10,6 +10,7 @@ import { clockShows, contactLabel, W, type ClockFace } from './class-board';
 import { CLASS_HREF, HOME, SESSIONS_HREF, useHomeBoard, useStartSession, type HomeTag } from './useCoachHomeBoard';
 import { FocusBadgeMark, type CoachFloorFocusProps, type FocusAthlete, type FocusBadge } from './CoachFloorFocus';
 import type { NeedsYouCount } from './CoachNeedsYouStrip';
+import NightTape from './look/NightTape';
 import { ON_THE_FLOOR_WORDS } from './OnTheFloorStaffLine';
 import s from './CoachHome.module.css';
 
@@ -362,6 +363,9 @@ export default function CoachHomeBoard({ floor, counts }: CoachHomeBoardProps) {
           <DoorFace drawn="book" name="How they feel" words={board.readings.words} />
         </button>
       </nav>
+
+      {/* PROPOSED wording. */}
+      <div className={s.tape}><NightTape name="Good nights" about="Somebody beat their best, or a coach marked a milestone." /></div>
     </section>
   );
 }

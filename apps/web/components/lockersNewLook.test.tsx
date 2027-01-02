@@ -41,6 +41,7 @@ const PEOPLE = [{ athlete_id: 'ath-b', full_name: 'Blake Doe' }, { athlete_id: '
 type How = 'fails' | 'waiting' | 'lost' | 'odd';
 interface Server { people?: How | unknown[]; earned?: How | object; goals?: How | unknown[]; older?: number; write?: 'refused' | 'saved' }
 let asked: string[] = [];
+let taped: string[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); });
 const PAGES = { athlete: AthleteLocker, parent: ParentLocker, coach: CoachLocker };
 type Who = keyof typeof PAGES;
@@ -52,10 +53,13 @@ async function open(look: 'old' | 'new', who: Who, server: Server) {
   window.localStorage.setItem(LOOK_KEY, look === 'new' ? 'try' : 'old');
   asked = [];
   gates = [];
+  taped = [];
   global.fetch = jest.fn((input: unknown, init?: RequestInit) => {
     const url = String(input).replace(/^https?:\/\/[^/]+/, '');
-    asked.push(`${init?.method ?? 'GET'} ${url} ${String(init?.body ?? '')}`);
     const answer = (body: unknown, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
+    // The one read the new look adds, for the tape in the athlete's own Locker. The old look has neither.
+    if (url.endsWith('/good-nights')) { taped.push(look); return answer({ days: [] }); }
+    asked.push(`${init?.method ?? 'GET'} ${url} ${String(init?.body ?? '')}`);
     const by = (how: How | object, body: object) => {
       if (how === 'waiting') return new Promise(() => {});
       if (how === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
@@ -106,6 +110,7 @@ async function bothWays(who: Who, server: Server, then: () => Promise<void> | vo
     seen.push(told(box));
   }
   expect(seen[1]).toEqual(seen[0]);
+  expect(taped).toEqual(who === 'athlete' ? ['new'] : []);
   return seen[1];
 }
 const EVERYBODY: Who[] = ['athlete', 'parent', 'coach'];

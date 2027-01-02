@@ -56,6 +56,8 @@ const ANSWERS: Record<string, unknown> = {
 };
 type Look = 'old' | 'new';
 let asked: string[] = [];
+/** The one read the new look adds: the good nights on its wall. */
+const TAPE = 'GET good-nights ';
 /** What the server says now; a test may change its mind after the page is open. */
 let answers: Record<string, unknown> = {};
 
@@ -132,12 +134,14 @@ describe('which look the page wears', () => {
 });
 
 describe.each([['every read answered', false], ['every read failed', true]])('%s', (_name, failed) => {
-  it('asks the server for the same things, in the same order', async () => {
+  it('asks the server for the same things, in the same order, and for the tape on its wall', async () => {
     await open('old', { failed });
     const before = asked;
     await open('new', { failed });
     expect(before.length).toBeGreaterThan(15);
-    expect(asked).toEqual(before);
+    expect(before).not.toContain(TAPE);
+    expect(asked.filter((one) => one === TAPE)).toHaveLength(1);
+    expect(asked.filter((one) => one !== TAPE)).toEqual(before);
   });
 
   it('nothing the old page says or offers is gone, on the home and on every tab', async () => {
@@ -298,6 +302,6 @@ describe('the tab row', () => {
       expect(isNew(box)).toBe(look === 'new');
       reads[look] = [...asked].sort();
     }
-    expect(reads.new).toEqual(reads.old);
+    expect(reads.new.filter((one) => one !== TAPE)).toEqual(reads.old);
   });
 });

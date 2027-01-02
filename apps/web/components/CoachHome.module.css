@@ -12,16 +12,18 @@
   --hook: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='46'%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cpath stroke='%230b0805' stroke-opacity='.55' stroke-width='7' d='M17 9v11c0 5 8 6 8 13 0 9-15 9-15 0'/%3E%3Cpath stroke='%237d776b' stroke-width='6' d='M15 7v11c0 5 8 6 8 13 0 9-15 9-15 0'/%3E%3Cpath stroke='%23efe9da' stroke-width='2.4' d='M14 7v11c0 5 8 6 8 13 0 8-13 8-13 0'/%3E%3C/g%3E%3Ccircle cx='15' cy='7' r='6.5' fill='%237d776b'/%3E%3Ccircle cx='13.4' cy='5.4' r='3' fill='%23efe9da'/%3E%3C/svg%3E");
   --hook-iron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='46'%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cpath stroke='%230b0805' stroke-opacity='.55' stroke-width='7' d='M17 9v11c0 5 8 6 8 13 0 9-15 9-15 0'/%3E%3Cpath stroke='%2335302a' stroke-width='6' d='M15 7v11c0 5 8 6 8 13 0 9-15 9-15 0'/%3E%3Cpath stroke='%237b756a' stroke-width='2.4' d='M14 7v11c0 5 8 6 8 13 0 8-13 8-13 0'/%3E%3C/g%3E%3Ccircle cx='15' cy='7' r='6.5' fill='%2335302a'/%3E%3Ccircle cx='13.4' cy='5.4' r='3' fill='%237b756a'/%3E%3C/svg%3E");
   --stud: #ffe2a0 0 2px, #a87422 3px 6px, #1a0c04 7px, transparent 8px;
-  display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto 1fr; gap: 22px 28px; align-items: start; font: 500 var(--t-md)/1.4 var(--font-body); color: #fff4d9;
+  display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto auto 1fr; gap: 22px 28px; align-items: start; font: 500 var(--t-md)/1.4 var(--font-body); color: #fff4d9;
 }
 .room :is(h2, h3, p, ul, ol, dl, dd, blockquote) { margin: 0; }
 /* Two columns: the slate, today's other classes and the doors; the clock, its plate and the tags. */
 .room > .first { grid-column: 1 / -1; }
 .room > .go { grid-column: 2; grid-row: 2; }
 .room > .slate { grid-column: 1; grid-row: 2 / span 2; align-self: stretch; align-content: start; }
-.room > .rack { grid-column: 2; grid-row: 3 / span 3; }
+.room > .rack { grid-column: 2; grid-row: 3 / span 4; }
 .room > .more { grid-column: 1; grid-row: 4; }
 .room > .doors { grid-column: 1; grid-row: 5; }
+.room > .tape { grid-column: 1; grid-row: 6; }
+.room > .tape:empty { display: none; }
 /* The app's bar stays at the top of the window, and on a phone there is one at its foot: a control reached by keyboard stops between them. */
 .room :is(a, button), .row button { scroll-margin-block: calc(var(--bar, 150px) + 14px) 90px; }
 
@@ -154,7 +156,7 @@
 /* One column, in the order a coach needs it: who needs me, start, the plan, who is here. */
 @media (max-width: 760px) {
   .room { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
-  .room > :is(.first, .go, .slate, .rack, .more, .doors) { grid-column: 1; grid-row: auto; }
+  .room > :is(.first, .go, .slate, .rack, .more, .doors, .tape) { grid-column: 1; grid-row: auto; }
   .glass { min-height: 196px; }
   .home { gap: 20px; }
   .fold > div:not(.front) { padding: 12px 8px; }

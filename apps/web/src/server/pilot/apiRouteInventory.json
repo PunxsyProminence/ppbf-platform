@@ -3225,6 +3225,35 @@
     }
   },
   {
+    "id": "app/api/pilot/good-nights/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/good-nights",
+    "gate": "requirePrincipal + requireRole(athlete, coach); an athlete also assertActorCanAccessAthlete(principal.athleteId)",
+    "rolesAdmitted": [
+      "athlete",
+      "coach"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The days that hang as strips of tape (components/look/NightTape.tsx): dates, with nobody's name and not what was done. An athlete gets their own, by the athlete id of the sign-in; a coach gets the gym's since the running program began, which are not by athlete, so no reach rule applies. No parameter is read. Counted at each read (goodNights.ts), never stored.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete,coach"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/athlete/time-trained/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/athlete/time-trained",

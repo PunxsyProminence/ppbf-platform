@@ -317,7 +317,11 @@ describe('the plate', () => {
   };
   async function press(answers: Server, draw: (floor: CoachFloorFocusProps) => React.ReactElement) {
     const asked: string[] = [];
-    global.fetch = jest.fn(async (url: unknown, init?: RequestInit) => { asked.push(`${init?.method ?? 'GET'} ${String(url)} ${String(init?.body ?? '')}`); return answers(String(url), init); }) as unknown as typeof fetch;
+    global.fetch = jest.fn(async (url: unknown, init?: RequestInit) => {
+      if (String(url).endsWith('/good-nights')) return json({ days: [] }); // the tape on the wall, which the old board never had
+      asked.push(`${init?.method ?? 'GET'} ${String(url)} ${String(init?.body ?? '')}`);
+      return answers(String(url), init);
+    }) as unknown as typeof fetch;
     const went: string[] = [];
     const { container, unmount } = render(draw(base({ onGoToSessions: () => went.push('sessions'), onGoToClass: (restored) => went.push(`class ${restored}`) })));
     const plate = screen.getByRole('button', { name: 'Start or pick a session' });
@@ -336,4 +340,36 @@ describe('the plate', () => {
     expect(after).toEqual(before);
     expect(after.went.length + after.alert.length).toBeGreaterThan(0);
   });
+});
+
+it('hangs a strip of tape for each good night, its date alone, and no wall for them where there are none', async () => {
+  const draw = async (days: string[]) => {
+    global.fetch = jest.fn(async () => ({ ok: true, status: 200, json: async () => ({ days }) })) as unknown as typeof fetch;
+    const { unmount } = render(room(base()));
+    await act(async () => {});
+    return unmount;
+  };
+  const unmount = await draw(['2027-01-02', '2026-12-29']);
+  expect(within(screen.getByRole('region', { name: 'Good nights' })).getAllByRole('listitem').map((one) => one.textContent)).toEqual(['Jan 2', 'Dec 29']);
+  unmount();
+  await draw([]);
+  expect(screen.queryByText('Good nights')).toBeNull();
+});
+
+it.each([
+  ['fails', async () => ({ ok: false, status: 500, json: async () => ({ error: 'x' }) })],
+  ['cannot be reached', async () => { throw new Error('offline'); }],
+  ['is slow, and has not answered', () => new Promise(() => {})],
+])('is the same floor as with no good nights when that read %s: no strip, and no error', async (_name, answer) => {
+  const draw = async (fetched: () => Promise<unknown>) => {
+    global.fetch = jest.fn(fetched) as unknown as typeof fetch;
+    const { container, unmount } = render(room(base()));
+    await act(async () => { await jest.advanceTimersByTimeAsync(100); });
+    const drawn = container.innerHTML.replace(/_r_\w+_/g, '');
+    unmount();
+    return drawn;
+  };
+  const none = await draw(async () => ({ ok: true, status: 200, json: async () => ({ days: [] }) }));
+  expect(none.length).toBeGreaterThan(1000);
+  expect(await draw(answer)).toBe(none);
 });
