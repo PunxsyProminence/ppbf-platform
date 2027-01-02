@@ -28,7 +28,7 @@ export interface CardSide {
   /** The list has its answer, or had one: no other can be given. */
   onAnswered: (line: string) => void;
   /** The sign-in, the account or the access is gone, and everything read under it goes. */
-  onEnded: (line: string, accountChanged: boolean) => void;
+  onEnded: (line: string) => void;
   /** Reads the list again. False when it could not be read, and the one on the card is the old one. */
   readAgain: () => Promise<boolean>;
   onPhase: (phase: Phase) => void;
@@ -108,7 +108,7 @@ export function useOneSave({ route, carries, lookFirst, settled, words }: SaveOf
     pending.current = null;
     const otherAccount = code === 'SAVE_MADE_BY_ANOTHER_ACCOUNT';
     const end = otherAccount ? ACCOUNT_CHANGED : endOf(answer);
-    if (end) { side.onEnded(again ? `${end} ${words.endedUnknown}` : end, otherAccount); return null; }
+    if (end) { side.onEnded(again ? `${end} ${words.endedUnknown}` : end); return null; }
     if (code === settled.code) { side.onAnswered(settled.line); return null; }
     if (answer.status === 200) return { ...answer, lookedAgain: false };
     if (code !== lookFirst && code !== 'IMPROVEMENT_LIMITS_STOP') {
@@ -206,7 +206,7 @@ export function ChooseForm({ list, title, about, choosing, side }: Readonly<{ li
   function settle(answer: Awaited<ReturnType<typeof save.send>>) {
     if (answer?.status === 200) {
       const day = formatGymDay(String(answer.body.acceptedOn));
-      side.onAnswered(`${answer.body.created === false ? 'This was saved already. ' : ''}Chosen${day ? ` on ${day}` : ''}: ${title}. Nothing has been given out yet.`);
+      side.onAnswered(`${answer.body.created === false ? 'This was saved already. ' : ''}Chosen${day ? ` on ${day}` : ''}: ${title}. Nothing has been given out yet. It is under “Chosen, not given out yet”, above the gaps.`);
     } else if (answer?.lookedAgain) {
       const now = lookFirstInWords(answer.body);
       if (!now) return;

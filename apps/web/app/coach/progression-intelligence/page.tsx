@@ -4,7 +4,10 @@ import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } fr
 import Link from 'next/link';
 import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
 import { GapResults, useGapResults } from '@/components/GapResults';
+import { GapOpenChoices } from '@/components/GapOpenChoices';
+import { GapOptions } from '@/components/GapOptions';
 import { GapWorkReadings } from '@/components/GapWorkReadings';
+import { useBehaviourNames, useOptionCards } from '@/components/optionCards';
 import { GapStartDayControl, useGapStartDays } from '@/components/GapStartDay';
 import RabbitHole from '@/components/RabbitHole';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
@@ -60,6 +63,8 @@ interface DrillAssignment {
   drill_display_description: string;
   drill_difficulty: string;
   due_date: string | null;
+  /** The level one drill was given out at. Null: none was named. A workout's step keeps its own. */
+  demand_level?: string | null;
   status: string;
   completion_percentage: number;
   frequency_per_week: number | null;
@@ -370,6 +375,8 @@ export default function CoachProgressionIntelligencePage() {
   const rosterFocusRef = useRef(false);
   const [drills, setDrills] = useState<DrillLibraryItem[]>([]);
   const [selectedAthlete, setSelectedAthlete] = useState('');
+  const optionCards = useOptionCards(selectedAthlete);
+  const behaviourNames = useBehaviourNames(selectedAthlete !== '');
   // Capability #5: best-effort and independent of the gaps/assignments load
   // above. progression.ts has no readiness rule connecting a hold to
   // anything -- this is deliberately just visibility, not an enforced
@@ -1432,6 +1439,13 @@ export default function CoachProgressionIntelligencePage() {
           <>
             {shownHold && <HoldStatusNotice hold={shownHold} behind={behind} />}
 
+            {/* What a coach picked from a list of options, and a list for work no gap names (ALGO-IMPROVE 15c-3). */}
+            <section {...as(s.part, 'space-y-[var(--s4)]')}>
+              <h2 {...as(s.name, 't-command text-[length:var(--t-lg)]')}>Options for this athlete</h2>
+              <GapOpenChoices athleteId={selectedAthlete} behaviours={behaviourNames} cards={optionCards} />
+              <GapOptions athleteId={selectedAthlete} gapId={null} gapName="no gap" behaviours={behaviourNames} cards={optionCards} />
+            </section>
+
             {/* Progression Gaps Section */}
             <section {...as(s.part, 'space-y-[var(--s4)]')}>
               <div {...as(s.head, 'flex items-center justify-between gap-[var(--s3)]')}>
@@ -1828,6 +1842,10 @@ export default function CoachProgressionIntelligencePage() {
                       })() : null}
                       <GapResults gapId={gap.gap_id} gapName={gap.gap_description} results={gapResults} paper={behind ? s.figures : undefined} />
                       <GapWorkReadings key={`${selectedAthlete}:${gap.gap_id}`} athleteId={dataCurrent ? selectedAthlete : ''} gapId={gap.gap_id} gapName={gap.gap_description} />
+                      {/* No list is made from a gap that is done or deferred: the route refuses it. */}
+                      {['identified', 'assigned', 'in_progress'].includes(gap.status) ? (
+                        <GapOptions athleteId={dataCurrent ? selectedAthlete : ''} gapId={gap.gap_id} gapName={gap.gap_description} behaviours={behaviourNames} cards={optionCards} />
+                      ) : null}
                       <GapStartDayControl gapId={gap.gap_id} gapName={gap.gap_description} startDays={startDays} />
                       <RabbitHole
                         anchor={{ anchorType: 'gap_type', anchorKey: gap.gap_type }}
@@ -1916,6 +1934,7 @@ export default function CoachProgressionIntelligencePage() {
                               {assignment.drill_display_description || assignment.drill_description}
                             </p>
                             {step && <StepNotes step={step} />}
+                            {!step && assignment.demand_level && <p className="t-muted">Level: {scaleLevelName(assignment.demand_level)}</p>}
                             <div {...as(s.gauge, 'mt-[var(--s3)] h-2 rounded-[var(--r-sm)] bg-[rgba(0,0,0,.4)]')}>
                               <div
                                 {...as(s.wound, 'h-full rounded-[var(--r-sm)] bg-[var(--brass-500)]')}
@@ -1943,7 +1962,7 @@ export default function CoachProgressionIntelligencePage() {
                                   {assignmentOpen ? 'Hide instructions' : 'View instructions'}
                                 </button>
                                 {assignmentOpen && (
-                                  <CoachInstructionPanel loading={instruction.loading} failed={instruction.failed} opened={instruction.opened} chosenScale={step?.scale_level ?? null} />
+                                  <CoachInstructionPanel loading={instruction.loading} failed={instruction.failed} opened={instruction.opened} chosenScale={(step ? step.scale_level : assignment.demand_level) ?? null} />
                                 )}
                               </div>
                             )}

@@ -2,7 +2,8 @@
 
 // "Chosen, not given out yet" (docs/current/SHADOW_IMPROVE_DESIGN.md 7.2, "Issue"; slice 15c-3b): one list for the athlete
 // of what was chosen from a list of options and has not been given out, each with the press that gives it out, and of what
-// was given out, is still open, and has no work logged under its decision. Staff only, and on no page yet. gapOpenChoicesWords.ts words the answers.
+// was given out, is still open, and has no work logged under its
+// decision, with the press that writes the plan it is logged under (GapWritePlan.tsx). Staff only. gapOpenChoicesWords.ts words the answers.
 //
 // ACCEPTING GAVE NOTHING OUT. This is the press that does, once: the server keeps one piece of work for each choice, so
 // after a lost answer the same request goes again and brings back the first. Nothing is answered for the coach: a limit set
@@ -17,14 +18,14 @@ import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } fr
 import AppNotesList from '@/components/AppNotesList';
 import { type DrawnChoice, givenInWords, openChoicesInWords, type ToGive } from '@/components/gapOpenChoicesWords';
 import { ACCOUNT_CHANGED, type Answer, type CardSide, endOf, Form, ROW, type Phase, type SaveOf, SMALL, STRONG, useOneSave } from '@/components/GapOptionChoice';
-import type { BehaviourChoice } from '@/components/GapOptions';
 import { type DrawnAnswer, type Line, type Listed, type LookFirst, lookFirstInWords, optionsInWords } from '@/components/gapOptionsWords';
 import { ask } from '@/components/GapStartDay';
+import { WritePlan } from '@/components/GapWritePlan';
+import { type BehaviourChoice, type BehaviourNames, ENDED_ELSEWHERE, type OptionCards } from '@/components/optionCards';
 import type { LimitName } from '@/src/server/pilot/improvementLimits';
 
 type Row = Record<string, unknown>;
 const ROUTE = '/api/pilot/shadow/options';
-const PLANS = '/coach/intervention-protocols';
 const SEVEN_DAYS = 'max_hard_open_sessions_per_7_days';
 const A_COACH_SAYS: readonly LimitName[] = ['heat_exposure_minutes_per_session', 'supervision'];
 const HEAD = 't-body mt-[var(--s3)] font-semibold text-[color:var(--bone-100)]';
@@ -39,21 +40,21 @@ const WORDS = {
 };
 const CANCELLED = 'This was given out before, and cancelled since. Nothing was given out now. To give work out again, ask for a new list.';
 
-interface Props { athleteId: string; behaviours: readonly BehaviourChoice[] | 'reading' | 'failed' }
+interface Props { athleteId: string; behaviours: BehaviourNames; cards: OptionCards }
 
 /**
  * One read, made when it is first drawn and again on request; what was read before stays while the next is on its way.
  * RoleSessionGate hides the page with an Activity, which keeps this state: a read it stopped is made again once it is back.
  */
-function useRead<T extends { readBy: string }>(path: string, inWords: (body: Row) => T | null, isReader: (account: string) => boolean, onEnded: CardSide['onEnded']) {
+function useRead<T extends { readBy: string }>(path: string, inWords: (body: Row) => T | null, isReader: (account: string) => boolean, onEnded: (line: string) => void) {
   const [state, setState] = useState<{ phase: 'reading' | 'failed' | 'read'; value: T | null }>({ phase: 'reading', value: null });
   const flight = useRef<AbortController | null>(null);
   const settle = (answer: Awaited<ReturnType<typeof ask>>, stopped: boolean): T | null => {
     if (stopped) return null;
     const end = answer && endOf(answer);
-    if (end) { onEnded(end, false); return null; }
+    if (end) { onEnded(end); return null; }
     const value = answer?.status === 200 ? inWords(answer.body) : null;
-    if (value && !isReader(value.readBy)) { onEnded(ACCOUNT_CHANGED, true); return null; }
+    if (value && !isReader(value.readBy)) { onEnded(ACCOUNT_CHANGED); return null; }
     setState((before) => (value ? { phase: 'read', value } : { phase: 'failed', value: before.value }));
     return value;
   };
@@ -66,7 +67,8 @@ function useRead<T extends { readBy: string }>(path: string, inWords: (body: Row
   const start = useEffectEvent(() => { if (state.phase === 'reading') void send(); });
   useEffect(() => { start(); return () => flight.current?.abort(); }, []);
   const read = () => { setState(({ value }) => ({ phase: 'reading', value })); return send(); };
-  return { ...state, read };
+  /** Without a word, while what was read before stays. */
+  return { ...state, read, readQuietly: send };
 }
 
 /** A card of its own for each athlete, so nothing read for one is ever shown for another. */
@@ -74,19 +76,19 @@ export function GapOpenChoices(props: Readonly<Props>) {
   return props.athleteId === '' ? null : <OpenChoices key={props.athleteId} {...props} />;
 }
 
-function OpenChoices({ athleteId, behaviours }: Readonly<Props>) {
+function OpenChoices({ athleteId, behaviours, cards }: Readonly<Props>) {
   const [end, setEnd] = useState<string | null>(null);
+  const ended = (line: string) => { setEnd(line); cards.onEnded(); };
   return (
     <section data-surface="kiosk" data-testid="gap-open-choices">
-      {end === null ? <Choices athleteId={athleteId} behaviours={behaviours} onEnded={setEnd} /> : <p role="status" className={SMALL}>{end}</p>}
+      {end === null && !cards.ended ? <Choices athleteId={athleteId} behaviours={behaviours} cards={cards} onEnded={ended} /> : <p role={end === null ? undefined : 'status'} className={SMALL}>{end ?? ENDED_ELSEWHERE}</p>}
     </section>
   );
 }
 
-function Choices({ athleteId, behaviours, onEnded }: Readonly<Props & { onEnded: (line: string) => void }>) {
-  const reader = useRef<string | null>(null);
-  const isReader = (account: string) => { reader.current ??= account; return reader.current === account; };
-  const { phase, value: open, read } = useRead(`${ROUTE}?athleteId=${encodeURIComponent(athleteId)}`, (body) => {
+function Choices({ athleteId, behaviours, cards, onEnded }: Readonly<Props & { onEnded: (line: string) => void }>) {
+  const { isReader, chosen } = cards;
+  const { phase, value: open, read, readQuietly } = useRead(`${ROUTE}?athleteId=${encodeURIComponent(athleteId)}`, (body) => {
     const words = openChoicesInWords(body);
     return words?.athleteId === athleteId ? words : null;
   }, isReader, onEnded);
@@ -96,10 +98,22 @@ function Choices({ athleteId, behaviours, onEnded }: Readonly<Props & { onEnded:
   // While one is being given out, and while nobody knows whether it was: its form is the only way to find out.
   const [held, setHeld] = useState<Phase>('open');
   const locked = held !== 'open' || phase === 'reading';
+  // While a plan is being written: reading again would take away what was typed.
+  const [writing, setWriting] = useState(false);
 
-  const about = ({ target }: DrawnChoice) => {
-    if (target === 'energy') return 'For energy.';
-    const name = Array.isArray(behaviours) ? (behaviours as readonly BehaviourChoice[]).find((each) => each.behaviour_key === target.behaviourKey)?.label : undefined;
+  // A choice made on another card belongs on this list: read once nothing here is in the way, and again if that was stopped.
+  const readFor = useRef(chosen);
+  const readForChosen = useEffectEvent(() => {
+    if (readFor.current !== chosen) void readQuietly().then((value) => { if (value) readFor.current = chosen; });
+  });
+  const free = !locked && !writing;
+  useEffect(() => { if (free) readForChosen(); }, [chosen, free]);
+
+  const nameOf = ({ target }: DrawnChoice) => (target !== 'energy' && Array.isArray(behaviours) ? (behaviours as readonly BehaviourChoice[]).find((each) => each.behaviour_key === target.behaviourKey)?.label ?? null : null);
+  const plan = (choice: DrawnChoice) => <WritePlan athleteId={athleteId} choice={choice} about={nameOf(choice)} cards={cards} onEnded={onEnded} onWriting={setWriting} />;
+  const about = (choice: DrawnChoice) => {
+    if (choice.target === 'energy') return 'For energy.';
+    const name = nameOf(choice);
     return name ? `For ${name}.` : behaviours === 'reading' ? 'For a behaviour. The names are loading.'
       : behaviours === 'failed' ? 'For a behaviour. The names could not be loaded.' : 'For a behaviour that is not on your gym’s list of names now.';
   };
@@ -117,7 +131,7 @@ function Choices({ athleteId, behaviours, onEnded }: Readonly<Props & { onEnded:
         {phase === 'reading' ? 'Loading what was chosen...' : phase === 'failed' ? `What was chosen for this athlete could not be read. ${open ? 'This is what was read before.' : 'Do not read this as “none”.'}`
           : open?.toGive.length === 0 ? 'Nothing is waiting to be given out.' : ''}
       </p>
-      {open?.toGive.map((choice) => drawn(choice, done[choice.id] ? <GivenOut choice={choice} done={done[choice.id]!} /> : choice.not ? (
+      {open?.toGive.map((choice) => drawn(choice, done[choice.id] ? <GivenOut choice={choice} done={done[choice.id]!} plan={plan(choice)} /> : choice.not ? (
         <>
           <p className={STRONG}>{choice.not.head}</p>
           <p className={SMALL}>{choice.not.why}</p>
@@ -134,20 +148,11 @@ function Choices({ athleteId, behaviours, onEnded }: Readonly<Props & { onEnded:
         <>
           <h3 className={HEAD}>Given out, and still to do</h3>
           <p className={SMALL}>No coach has logged work under these decisions yet.</p>
-          {open.given.map((choice) => drawn(choice, <ToRecord choice={choice} />))}
+          {open.given.map((choice) => drawn(choice, <><p className={STRONG}>{choice.record}</p>{plan(choice)}</>))}
         </>
       ) : null}
-      <button type="button" className="btn btn--ghost mt-[var(--s2)]" aria-disabled={locked} onClick={() => { if (!locked) { setOpened(null); void read(); } }}>Read this list again</button>
-    </>
-  );
-}
-
-/** What a coach needs when the work is logged, said again here because a reload takes the first line away. */
-function ToRecord({ choice }: Readonly<{ choice: DrawnChoice }>) {
-  return (
-    <>
-      <p className={STRONG}>{choice.record}</p>
-      <p className={SMALL}>Work is logged under a plan. It may be written already, so look there first. <Link className="underline" href={PLANS} aria-label={`Open the plans: ${choice.title}`}>Open the plans</Link></p>
+      <button type="button" className="btn btn--ghost mt-[var(--s2)]" aria-disabled={!free} onClick={() => { if (free) { setOpened(null); void read(); } }}>Read this list again</button>
+      {writing ? <p className={SMALL}>Save the plan, or press “Write the plan” again to put it away, before you read this list again.</p> : null}
     </>
   );
 }
@@ -270,7 +275,7 @@ function Asked({ question: { limit, asks, words }, now, answer, onAnswer }: Read
 }
 
 /** In place of the form that had the keyboard, so it gets the keyboard, once. */
-function GivenOut({ choice, done }: Readonly<{ choice: ToGive; done: Done }>) {
+function GivenOut({ choice, done, plan }: Readonly<{ choice: ToGive; done: Done; plan: ReactNode }>) {
   const here = useRef<HTMLParagraphElement>(null);
   const said = useRef(false);
   useEffect(() => { if (!said.current) here.current?.focus(); said.current = true; }, []);
@@ -279,7 +284,7 @@ function GivenOut({ choice, done }: Readonly<{ choice: ToGive; done: Done }>) {
     <div className="space-y-[var(--s2)]">
       <p ref={here} tabIndex={-1} className={STRONG}>{'line' in done ? done.line : given?.head}</p>
       {given?.lines.map((words) => <p key={words} className={SMALL}>{words}</p>)}
-      {given ? <ToRecord choice={choice} /> : null}
+      {given ? <><p className={STRONG}>{choice.record}</p>{plan}</> : null}
       {given?.notes ? <AppNotesList answer={given.notes} /> : null}
     </div>
   );

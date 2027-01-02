@@ -33,7 +33,7 @@ export function OtherDrill({ gapName, list, held, onEnded, draw }: Readonly<{ ga
     void Promise.all([ask('/api/pilot/drill-library', undefined, controller.signal), ask('/api/pilot/drills', undefined, controller.signal)]).then(([library, drills]) => {
       if (controller.signal.aborted) return;
       const end = ends(library) ?? ends(drills);
-      if (end) { onEnded(end, false); return; }
+      if (end) { onEnded(end); return; }
       const now = library?.status === 200 && drills?.status === 200 ? gymDrillsInWords(library.body, drills.body) : null;
       read.current.gym = now !== null;
       setGym(now ?? 'failed');
@@ -48,7 +48,7 @@ export function OtherDrill({ gapName, list, held, onEnded, draw }: Readonly<{ ga
     void ask(`/api/pilot/drill-library?drill_id=${encodeURIComponent(picked)}`, undefined, controller.signal).then((answer) => {
       if (controller.signal.aborted) return;
       const end = ends(answer);
-      if (end) { onEnded(end, false); return; }
+      if (end) { onEnded(end); return; }
       if (answer?.status === 200) read.current.drill = picked;
       setDetail(answer?.status === 200 ? answer.body : 'failed');
     });

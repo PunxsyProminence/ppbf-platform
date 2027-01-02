@@ -1,7 +1,7 @@
 'use client';
 
 // "Show options" (docs/current/SHADOW_IMPROVE_DESIGN.md 5, 6 and 7.2; slice 15c-1): a coach picks what to work on and sees
-// every drill and workout for it, with the athlete's limits above. Staff only. On no page yet. It names no option as best
+// every drill and workout for it, with the athlete's limits above. Staff only. It names no option as best
 // and puts none before another: the list is by name. gapOptionsWords.ts words the answer; this file asks and draws.
 // Each option a coach can choose has a button for it, and the list has one to end it (GapOptionChoice.tsx, slice 15c-2a).
 //
@@ -17,6 +17,7 @@ import { COPIED_WORDS, type DrawnAnswer, type DrawnOption, type Line, type Liste
 import { ask } from '@/components/GapStartDay';
 import { ACCOUNT_CHANGED, type CardSide, ChooseForm, CloseForm, endOf, LABEL, newKey, type Phase, SMALL } from '@/components/GapOptionChoice';
 import { OtherDrill } from '@/components/GapOtherDrill';
+import { type BehaviourNames, ENDED_ELSEWHERE, type OptionCards } from '@/components/optionCards';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
 
 const ROUTE = '/api/pilot/shadow/options';
@@ -27,10 +28,8 @@ const PICK_AGAIN = 'That page does not know which athlete this is. Pick the athl
 const ENERGY = 'energy';
 const BEHAVIOUR = 'behaviour:';
 
-/** One active behaviour name of the gym: the page reads them once for every card. */
-export interface BehaviourChoice { behaviour_key: string; label: string }
-type Props = Readonly<{ athleteId: string; gapId: string | null; gapName: string; behaviours: readonly BehaviourChoice[] | 'reading' | 'failed' }>;
-type Asked = { phase: 'idle' | 'asking' } | { phase: 'said'; line: string; over?: boolean } | { phase: 'done'; answer: DrawnAnswer; about: string };
+type Props = Readonly<{ athleteId: string; gapId: string | null; gapName: string; behaviours: BehaviourNames; cards: OptionCards }>;
+type Asked = { phase: 'idle' | 'asking' } | { phase: 'said' | 'over'; line: string } | { phase: 'done'; answer: DrawnAnswer; about: string };
 
 const TAP = { minHeight: 'var(--tap)' };
 const HEAD = 't-body mt-[var(--s3)] font-semibold text-[color:var(--bone-100)]';
@@ -40,7 +39,7 @@ export function GapOptions(props: Props) {
   return props.athleteId === '' ? null : <OptionsCard key={JSON.stringify([props.athleteId, props.gapId])} {...props} />;
 }
 
-function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
+function OptionsCard({ athleteId, gapId, gapName, behaviours, cards }: Props) {
   const id = useId();
   const [target, setTarget] = useState('');
   const [harder, setHarder] = useState(false);
@@ -50,7 +49,6 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
   const [asked, setAsked] = useState<Asked>({ phase: 'idle' });
   const key = useRef<string | null>(null);
   const inFlight = useRef<AbortController | null>(null);
-  const reader = useRef<string | null>(null);
   // How the list's open form stands. While it is being sent, no other question is asked.
   const [held, setHeld] = useState<Phase>('open');
 
@@ -96,18 +94,17 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
     setAsked({ phase: 'done', answer: drawn, about: target === ENERGY ? 'energy' : names.find((each) => `${BEHAVIOUR}${each.behaviour_key}` === target)?.label ?? 'this' });
   }
 
-  /** Nothing read under a sign-in, or an access, that is gone stays on the card. After another account's, nothing more is asked. */
-  function ended(line: string, over = false) {
-    setDrills([]); setHarder(false); setHarderThan('');
-    setAsked({ phase: 'said', line, over });
+  /** Nothing read under a sign-in, or an access, that is gone stays on this card or on another, and nothing more is asked. */
+  function ended(line: string) {
+    setAsked({ phase: 'over', line });
+    cards.onEnded();
   }
   /** An answer about this athlete, in words; null for one this card cannot read. */
   function drawnFor(body: Record<string, unknown>): DrawnAnswer | null | 'another_account' {
     const drawn = optionsInWords(body, new Date());
     if (!drawn || (drawn.kind === 'listed' && drawn.athleteId !== athleteId)) return null;
-    reader.current ??= drawn.readBy;
-    if (reader.current === drawn.readBy) return drawn;
-    ended(ACCOUNT_CHANGED, true);
+    if (cards.isReader(drawn.readBy)) return drawn;
+    ended(ACCOUNT_CHANGED);
     return 'another_account';
   }
   /** The same list again, with the limits as they are now. False: the one on the card is the old one, or nothing is. */
@@ -132,7 +129,9 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
   const answer = asked.phase === 'done' ? asked.answer : null;
   // While a save is on its way, and while nobody knows what became of it: its form is the only way to find out.
   const locked = held !== 'open';
-  if (asked.phase === 'said' && asked.over) return <div data-surface="kiosk" data-testid="gap-options"><p role="status" className={SMALL}>{asked.line}</p></div>;
+  if (asked.phase === 'over' || cards.ended) {
+    return <div data-surface="kiosk" data-testid="gap-options"><p role={asked.phase === 'over' ? 'status' : undefined} className={SMALL}>{asked.phase === 'over' ? asked.line : ENDED_ELSEWHERE}</p></div>;
+  }
   return (
     <div data-surface="kiosk" data-testid="gap-options">
       <h3 className={HEAD}>Options to work on</h3>
@@ -182,7 +181,7 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
         </>
       ) : null}
       {asked.phase === 'done' && answer?.kind === 'listed' ? (
-        <OptionsList key={answer.draftId} gapName={gapName} list={answer} about={asked.about} held={held !== 'open'} onPhase={setHeld} onEnded={ended} readAgain={() => readAgain(answer, asked.about)} />
+        <OptionsList key={answer.draftId} gapName={gapName} list={answer} about={asked.about} held={held !== 'open'} onPhase={setHeld} onEnded={ended} onChosen={cards.onChosen} readAgain={() => readAgain(answer, asked.about)} />
       ) : null}
     </div>
   );
@@ -193,9 +192,9 @@ function asLine({ text, href }: Line) {
   return <p key={text} className={SMALL}>{text}{href ? <> <Link className="underline" href={href} aria-label={`${linkWords(href)}: ${text}`}>{linkWords(href)}</Link></> : null}</p>;
 }
 
-type ListProps = Readonly<{ gapName: string; list: Listed; about: string; held: boolean } & Omit<CardSide, 'onAnswered'>>;
+type ListProps = Readonly<{ gapName: string; list: Listed; about: string; held: boolean; onChosen: () => void } & Omit<CardSide, 'onAnswered'>>;
 /** The list, with one form open at a time. Once it has its answer, that is said where the form was, and no button is left. */
-function OptionsList({ gapName, list, about, held, ...card }: ListProps) {
+function OptionsList({ gapName, list, about, held, onChosen, ...card }: ListProps) {
   const [open, setOpen] = useState<string | null>(null);
   const [answered, setAnswered] = useState<string | null>(null);
   const side: CardSide = { ...card, onAnswered: setAnswered };
@@ -206,7 +205,7 @@ function OptionsList({ gapName, list, about, held, ...card }: ListProps) {
     </>
   ));
   const formOf = ({ key, title, choosing }: DrawnOption) => (typeof choosing === 'string' ? <p className={SMALL}>{choosing}</p>
-    : <ChooseForm key={key} list={list} title={title} about={about} choosing={choosing} side={side} />);
+    : <ChooseForm key={key} list={list} title={title} about={about} choosing={choosing} side={{ ...card, onAnswered: (line) => { setAnswered(line); onChosen(); } }} />);
   const asChoice = (option: DrawnOption) => asOption(option, typeof option.choosing === 'string' ? formOf(option)
     : turn(`option ${option.key}`, 'Choose this', `Choose this: ${option.title}`, formOf(option)));
   return (

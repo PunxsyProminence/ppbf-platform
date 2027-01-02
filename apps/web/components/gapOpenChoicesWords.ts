@@ -16,6 +16,8 @@ export interface DrawnChoice {
   /** What it is for: energy, or a behaviour by its key. The page has the names. */
   target: 'energy' | { behaviourKey: string };
   lines: string[];
+  /** The coach's own two texts; null once their decision is gone. */
+  texts: { work: string; expects: string } | null;
   /** What a coach picks when this work is logged. */
   record: string;
 }
@@ -46,6 +48,7 @@ function choiceInWords(from: Row): DrawnChoice {
   const level = levelOf(option.demandLevel);
   const target = row(from.target);
   const decision = from.decision === null ? null : row(from.decision);
+  const texts = decision && { work: text(decision.text), expects: text(decision.expectedOutcome) };
   const when = decision && (formatGymDateTimeShort(text(decision.decidedAt)) ?? unknown());
   const mine = yesOrNo(from.byThisAccount);
   const picks = [when && `the decision of ${when}`, name && `the ${kind.toLowerCase()} ${name}`, level && `the level ${level}`].filter(Boolean) as string[];
@@ -57,8 +60,9 @@ function choiceInWords(from: Row): DrawnChoice {
       `${kind}, version ${whole(option.version)}.`,
       // The decision goes when the account that made it is removed; the choice and its day stay.
       when ? `Chosen on ${when} by ${mine ? 'you' : 'someone else on the staff'}.` : `Chosen on ${formatGymDay(text(from.acceptedOn)) ?? unknown()}. The time and the words of that decision are not kept any more.`,
-      ...(decision ? [`What to work on: ${ended(text(decision.text))}`, `What is expected from it: ${ended(text(decision.expectedOutcome))}`] : []),
+      ...(texts ? [`What to work on: ${ended(texts.work)}`, `What is expected from it: ${ended(texts.expects)}`] : []),
     ],
+    texts,
     record: `When you log this work, pick ${picks.length > 1 ? `${picks.slice(0, -1).join(', ')} and ${picks.at(-1)}` : picks[0] ?? 'what was done'}.${when ? '' : ' Its decision is not kept any more, so the log cannot name it.'}`,
   };
 }
