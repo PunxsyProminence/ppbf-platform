@@ -1067,9 +1067,11 @@ export interface WorkoutTemplateIssueParams {
  * and for a request key already used for a different workout.
  *
  * `onClient` puts every read and write of it on the caller's transaction, which
- * commits or rolls back with the rest. A write that lost a race has then ended
- * that transaction: it throws even for a repeat, and the caller's own retry is
- * answered as the repeat it is.
+ * commits or rolls back with the rest. THE CALLER ROLLS BACK ON EVERY THROW: a
+ * step can be refused after a drill was adopted for an earlier one. A write
+ * that lost a race throws there even for a repeat, and the caller's own retry
+ * is answered as the repeat it is; when the race was for the request key, what
+ * is thrown is WorkoutIssueRequestKeyTakenError, which has no code of its own.
  */
 export async function issueWorkoutTemplate(params: WorkoutTemplateIssueParams, onClient?: PoolClient): Promise<TemplateIssueResult> {
   return issueReadingSteps(params, {}, onClient);
@@ -1323,6 +1325,7 @@ async function issueReadingSteps(
     // The same request arrived twice at the same moment and the other one
     // committed first. This transaction has rolled back -- no assignment and
     // no adoption of its own is kept -- so it is answered as the repeat it is.
+    // (On a caller's transaction the caller rolls back, so nothing is read here.)
     // The other one is met at whichever unique index this transaction reaches
     // first: the request key's, or, when the template adopts a drill, the
     // drill library's (adoption comes before the issue row). So all three are

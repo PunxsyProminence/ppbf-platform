@@ -130,7 +130,7 @@ async function inTransaction<T>(keep: boolean, work: (client: PoolClient) => Pro
 }
 
 type Handler = (request: NextRequest) => Promise<Response>;
-const routes: Record<'instruction' | 'assignments' | 'cards', Handler> = {} as never;
+const routes: Record<'instruction' | 'assignments' | 'cards' | 'workouts', Handler> = {} as never;
 type Person = 'coach' | 'athlete' | 'parent';
 async function send(route: keyof typeof routes, person: Person, query: string, body?: Row): Promise<{ status: number; body: Row }> {
   const response = await routes[route](new NextRequest(`http://localhost/api/pilot/${route}${query}`, {
@@ -207,6 +207,7 @@ beforeAll(async () => {
   routes.instruction = (await import('@/app/api/pilot/progression/drill-instruction/route')).GET;
   routes.assignments = (await import('@/app/api/pilot/progression/assignments/route')).POST;
   routes.cards = (await import('@/app/api/pilot/coach/cards/route')).POST;
+  routes.workouts = (await import('@/app/api/pilot/workout-templates/issue/route')).POST;
 });
 
 afterAll(async () => {
@@ -253,12 +254,16 @@ describe.each(WRITERS)('a single drill given out %s', (name, give) => {
     for (const [drill, level] of [['gym-jab', 'C'], ['gym-spar', 'A'], ['gym-spar', null]] as const) expect(await codeOf(give(free, { drill, level }))).toBeNull();
   });
 
-  test('on the caller\'s transaction it is kept or gone with it', async () => {
+  test('on the caller\'s transaction it is kept or gone with it, and a gap is marked as worked on, there and on its own', async () => {
+    const gapsOf = async (athlete: string) => (await sql('select status from pilot.progression_gaps where athlete_id = $1', [athlete])).map((gap) => gap.status).sort();
     const athlete = await addAthlete();
     await inTransaction(false, (client) => give(athlete, { level: 'C', client }));
     expect(await workOf(athlete)).toEqual([]);
+    const before = await gapsOf(athlete);
     await inTransaction(true, (client) => give(athlete, { level: 'C', client }));
     expect(await workOf(athlete)).toEqual([expect.objectContaining({ demand_level: 'C' })]);
+    await give(athlete, { level: 'C' });
+    expect([before, await gapsOf(athlete)]).toEqual(name === 'on a gap' ? [['identified'], ['assigned', 'assigned', 'identified']] : [[], []]);
   });
 });
 
@@ -378,7 +383,8 @@ describe('a whole workout on the caller\'s transaction', () => {
       });
       return [waited, await other];
     });
-    expect([held, error]).toEqual([true, expect.any(Error)]);
+    // The race itself, not a read on the transaction it ended.
+    expect([held, (error as Error | null)?.name]).toEqual([true, 'WorkoutIssueRequestKeyTakenError']);
     expect(await workout(athlete, 'wt-jab-B', undefined, key)).toEqual(expect.objectContaining({ outcome: 'already_issued' }));
     expect(await issuesOf(athlete)).toHaveLength(1);
   });
@@ -403,6 +409,7 @@ test('with every other connection of the pool in use, work on the caller\'s tran
       await progression.assignDrill({ organizationId: GYM, gapId: gap, athleteId: athlete, assignedByAccountId: COACH, drillId: 'gym-jab', demandLevel: 'C' }, client);
       await onCard(athlete, { level: 'C', client });
       await codeOf(onCard(athlete, { drill: 'gym-two', level: 'C', client }));
+      await codeOf(progression.assignDrill({ organizationId: GYM, gapId: gap, athleteId: athlete, assignedByAccountId: COACH, drillId: 'gym-two', demandLevel: 'C' }, client));
       await workout(athlete, 'wt-jab-C', client, randomUUID());
       return 'done';
     })();
@@ -417,10 +424,13 @@ test('with every other connection of the pool in use, work on the caller\'s tran
 
 test('no route passes a level yet: one that is sent is not stored, and not answered', async () => {
   const sent = { demand_level: 'C', demandLevel: 'C', level: 'C', scale_level: 'C', stepLevel: 'C' };
+  // Restricted, so a level C that was only looked at would be refused.
   const athlete = await addAthlete();
-  for (const [route, body] of [['assignments', { gap_id: await addGap(athlete), athlete_id: athlete }], ['cards', { athlete_id: athlete }]] as const) {
-    const answer = await send(route, 'coach', '', { ...body, drill_id: 'gym-jab', ...sent });
+  await restrict(athlete);
+  for (const [route, body] of [['assignments', { gap_id: await addGap(athlete), athlete_id: athlete, drill_id: 'gym-jab' }], ['cards', { athlete_id: athlete, drill_id: 'gym-jab' }],
+    ['workouts', { athlete_id: athlete, template_id: 'wt-jab-B' }]] as const) {
+    const answer = await send(route, 'coach', '', { ...body, ...sent });
     expect([route, answer.status, answer.body.demand_level ?? null]).toEqual([route, 201, null]);
   }
-  expect((await workOf(athlete)).map((row) => row.demand_level)).toEqual([null, null]);
+  expect((await workOf(athlete)).map((row) => row.demand_level)).toEqual([null, null, null]);
 });
