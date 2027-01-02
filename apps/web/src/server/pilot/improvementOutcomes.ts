@@ -34,7 +34,7 @@ import type { PilotRole } from './contracts';
 import { query, queryOne, readOnClient, withTransaction } from './db';
 import { ConflictError, NotFoundError, ValidationError } from './errors';
 import { assertRequestKey, hidden, keyReused, limitRowsOf, reaches, UUID } from './improvementDrafts';
-import { gatherOptionKey, type OptionIdentity } from './improvementGather';
+import { gatherOptionKey, type GymStanding, type OptionIdentity } from './improvementGather';
 import {
   checkImprovementLimits, type ConfirmedLimit, type DrillContact, type ImprovementLimitsResult, type ImprovementOption, LIMIT_NAMES, type LimitName,
   optionContactLevel, type OptionLimits, type PastLimit, SCALE_LEVELS, type ScaleLevel,
@@ -89,7 +89,9 @@ const STORED_FOR = `select ${STORED} from pilot.improvement_drafts
   where organization_id = $1 and ((draft_id = $2::uuid and row_kind = 'outcome') or request_key = $3)`;
 
 /** Refuses a field nobody reads, so a caller never believes one was kept. */
-function onlyThese(request: object, fields: readonly string[]): void {
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+function onlyThese(request: unknown, fields: readonly string[]): void {
+  if (!isRecord(request)) throw new ValidationError('This request could not be read.', 'IMPROVEMENT_OUTCOME_REQUEST_INVALID');
   if (Object.keys(request).some((field) => !fields.includes(field))) {
     throw new ValidationError('This request has a field that is not used here.', 'IMPROVEMENT_OUTCOME_UNKNOWN_FIELD');
   }
@@ -125,8 +127,9 @@ const tryAgain = () => new ConflictError('Something else was being saved at the 
 /** What the database ended or refused, in the words a person is given; anything else is a fault. */
 function asAnswer(error: unknown): unknown {
   const { code, constraint } = (error ?? {}) as { code?: unknown; constraint?: unknown };
-  // 25P02: a read failed and its loader went on, so the transaction had already ended (acceptImprovementOption).
-  if (code === '40P01' || code === '55P03' || code === '40001' || code === '25P02') return tryAgain();
+  if (code === '40P01' || code === '55P03' || code === '40001') return tryAgain();
+  // A read failed and its loader went on, so the transaction had already ended (acceptImprovementOption).
+  if (code === '25P02') return new ConflictError('Something could not be read just now. Nothing was saved. Try again.', 'IMPROVEMENT_DRAFT_TRY_AGAIN');
   // The athlete was deleted, or this person's seat ended, after access was last asked.
   if (constraint === 'pilot_improvement_drafts_live_athlete' || constraint === 'pilot_improvement_drafts_maker_of_this_gym') return hidden();
   return error;
@@ -237,7 +240,7 @@ export interface AcceptOptionRequest {
 }
 
 /** How one drill of the option stands in the gym's own drills: it can be accepted in any of these. */
-export interface DrillStanding { lineage: string; version: number; gym: 'runs_this_version' | 'runs_another_version' | 'retired_by_gym' | 'not_in_gym_drills_yet'; needsCue: boolean }
+export interface DrillStanding { lineage: string; version: number; gym: GymStanding; needsCue: boolean }
 
 export type AcceptAnswer =
   | { kind: 'stopped'; stop: Extract<ImprovementLimitsResult, { kind: 'stopped' }> }
@@ -275,9 +278,12 @@ interface OptionToday {
   contact: ImprovementOption;
   standing: DrillStanding[];
 }
-interface DrillToday { drill_id: string; lineage_id: string; version: number; contact_level: string; discipline: string; levels: Record<string, string>; cues: string[] }
+interface DrillToday { drill_id: string; lineage_id: string; version: number; current: boolean; contact_level: string; discipline: string; levels: Record<string, string>; cues: string[] }
 
 const TABLES = { drill: ['pilot.drill_library', 'drill_id'], workout: ['pilot.workout_templates', 'template_id'] } as const;
+
+/** A hidden drill is not in the library's lists, so it has no current version here (REVIEW 8299813540, point 4). */
+const isHidden = (lineage: string) => Object.hasOwn(PARKED_DRILL_LINEAGES, lineage);
 
 async function optionToday(org: string, option: OptionIdentity): Promise<OptionToday | null> {
   const [table, id] = TABLES[option.kind];
@@ -286,16 +292,14 @@ async function optionToday(org: string, option: OptionIdentity): Promise<OptionT
       where organization_id = $1 and lineage_id = $2 order by version desc`, [org, option.lineage]);
   const held = versions.find((row) => row.version === option.version);
   if (!held) return null;
-  // A hidden drill is not in the library's lists, so it has no current version here (REVIEW 8299813540, point 4).
-  const hiddenDrill = option.kind === 'drill' && Object.hasOwn(PARKED_DRILL_LINEAGES, option.lineage);
-  const currentVersion = hiddenDrill ? null : versions.find((row) => row.current)?.version ?? null;
+  const currentVersion = option.kind === 'drill' && isHidden(option.lineage) ? null : versions.find((row) => row.current)?.version ?? null;
 
   const template = option.kind === 'workout' ? await getWorkoutTemplateWithItems(org, held.id) : null;
   // The steps as an issue would name them, as the list was made (improvementGatherLoader.ts).
   const items = template ? await resolveTemplateStepsAsIssued(org, template.items) : null;
   const ids = items ? items.flatMap((item) => (item.drill_id === null ? [] : [item.drill_id])) : [held.id];
   const drills = await query<DrillToday>(
-    `select d.drill_id, d.lineage_id, d.version, d.contact_level, d.discipline,
+    `select d.drill_id, d.lineage_id, d.version, d.active and d.superseded_at is null as current, d.contact_level, d.discipline,
             coalesce((select jsonb_object_agg(s.scale_level, s.contact_level) from pilot.drill_scale_levels s
                        where s.organization_id = d.organization_id and s.drill_id = d.drill_id), '{}'::jsonb) as levels,
             array(select c.cue_text from pilot.drill_cues c where c.organization_id = d.organization_id and c.drill_id = d.drill_id) as cues
@@ -323,6 +327,7 @@ async function optionToday(org: string, option: OptionIdentity): Promise<OptionT
   };
 }
 
+/** As the list says it (improvementGather.ts drillFacts). */
 function standingOf(drill: DrillToday, gymDrills: Array<{ version: number; active: boolean; cues: string[] | null }>): DrillStanding {
   const conditioning = isConditioningLabel(drill.discipline);
   const live = gymDrills.filter((row) => row.active);
@@ -330,7 +335,8 @@ function standingOf(drill: DrillToday, gymDrills: Array<{ version: number; activ
   const own = onThis.find((row) => !breaksCueRule({ conditioning, cues: row.cues ?? [] })) ?? onThis[0];
   return {
     lineage: drill.lineage_id, version: drill.version,
-    gym: own ? 'runs_this_version' : live.length > 0 ? 'runs_another_version' : gymDrills.length > 0 ? 'retired_by_gym' : 'not_in_gym_drills_yet',
+    gym: own ? 'runs_this_version' : live.length > 0 ? 'runs_another_version' : gymDrills.length > 0 ? 'retired_by_gym'
+      : drill.current && !isHidden(drill.lineage_id) ? 'not_in_gym_drills_yet' : 'cannot_be_picked',
     needsCue: breaksCueRule({ conditioning, cues: own ? own.cues ?? [] : drill.cues }),
   };
 }
@@ -350,37 +356,37 @@ async function lockForAccept(client: PoolClient, org: string, athleteId: string,
   await client.query('select 1 from pilot.medical_restrictions where organization_id = $1 and athlete_id = $2 order by restriction_id for share', [org, athleteId]);
 }
 
+/** PostgreSQL text cannot hold it. */
+const NUL = '\u0000';
 const ANSWERS: Readonly<Record<LimitName, readonly string[]>> = {
   heat_exposure_minutes_per_session: ['fits', 'does_not_fit'], supervision: ['fits', 'does_not_fit'], weight_cut_max_percent_body_weight: [],
   highest_allowed_stage: ['confirmed'], max_hard_open_sessions_per_7_days: ['confirmed'],
 };
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-
 /** The request's own shape, before anything is read. */
 function assertAcceptRequest(request: AcceptOptionRequest): void {
   onlyThese(request, ['draftId', 'requestKey', 'option', 'limitRows', 'confirmations', 'withoutSevenDayNumber', 'recommendationText', 'expectedOutcome']);
   const { option, limitRows, confirmations } = request;
   const invalid = (message: string, code: string) => new ValidationError(message, code);
-  if (!isRecord(option) || (option.kind !== 'drill' && option.kind !== 'workout') || typeof option.lineage !== 'string' || !option.lineage
+  if (!isRecord(option) || (option.kind !== 'drill' && option.kind !== 'workout') || typeof option.lineage !== 'string' || !option.lineage || option.lineage.includes(NUL)
     || !Number.isInteger(option.version) || option.version < 1 || Object.keys(option).length !== 4
     || !(option.demandLevel === null || (option.kind === 'drill' && SCALE_LEVELS.includes(option.demandLevel)))) {
     throw invalid('Say which drill, at which version and level, or which workout version, is accepted.', 'IMPROVEMENT_OPTION_INVALID');
   }
   if (option.kind === 'drill' && option.demandLevel === null) {
-    throw invalid('This drill has no level A, B or C, so it cannot be accepted here.', 'IMPROVEMENT_OPTION_HAS_NO_LEVEL');
+    throw invalid('Say at which level, A, B or C. A drill that has none cannot be accepted here.', 'IMPROVEMENT_OPTION_HAS_NO_LEVEL');
   }
   if (!isRecord(limitRows) || Object.keys(limitRows).length !== LIMIT_NAMES.length || LIMIT_NAMES.some((name) => typeof limitRows[name] !== 'string')) {
     throw invalid('Send the limits the coach was shown.', 'IMPROVEMENT_OPTION_LIMITS_INVALID');
   }
   if (!Array.isArray(confirmations) || new Set(confirmations.map((c) => (c as { limit?: unknown } | null)?.limit)).size !== confirmations.length
-    || confirmations.some((c) => !isRecord(c) || Object.keys(c).length !== 2 || !Object.hasOwn(ANSWERS, String(c.limit)) || !ANSWERS[c.limit].includes(c.answer))) {
+    || confirmations.some((c) => !isRecord(c) || Object.keys(c).length !== 2 || typeof c.limit !== 'string' || !Object.hasOwn(ANSWERS, c.limit) || !ANSWERS[c.limit].includes(c.answer))) {
     throw invalid('An answer about a limit was not understood.', 'IMPROVEMENT_OPTION_CONFIRMATIONS_INVALID');
   }
   if (typeof request.withoutSevenDayNumber !== 'boolean') throw invalid('Say whether the coach goes on without a 7-day number.', 'IMPROVEMENT_OPTION_CONFIRMATIONS_INVALID');
   // The lengths the recommendation route takes.
   for (const [text, most] of [[request.recommendationText, 4000], [request.expectedOutcome, 2000]] as const) {
-    if (typeof text !== 'string' || text.trim() === '' || text.length > most) {
-      throw invalid('What the coach will work on, and what they expect from it, are both needed.', 'IMPROVEMENT_OPTION_TEXT');
+    if (typeof text !== 'string' || text.trim() === '' || text.length > most || text.includes(NUL)) {
+      throw invalid('Say what the coach will work on, in at most 4000 characters, and what they expect from it, in at most 2000.', 'IMPROVEMENT_OPTION_TEXT');
     }
   }
 }
@@ -400,7 +406,9 @@ function listedOrFromLibrary(list: StoredList, option: OptionIdentity, today: Op
     return listed;
   }
   if (option.kind === 'workout' || today.currentVersion === null) throw optionNotFound();
-  if (today.currentVersion !== option.version) throw replaced();
+  if (today.currentVersion !== option.version) {
+    throw new ConflictError('This is not the version of the drill that the library has. Nothing was saved. Pick it again.', 'IMPROVEMENT_OPTION_NOT_CURRENT');
+  }
   return null;
 }
 interface ListedOption {
@@ -439,7 +447,7 @@ export async function acceptImprovementOption(actor: ActorIdentity, request: Acc
     const level = optionContactLevel(contact);
     if (level === null || level === 'not_known') {
       throw contact.kind === 'workout'
-        ? new ConflictError('A step of this workout has no contact level on record, so it cannot be accepted here.', 'IMPROVEMENT_OPTION_LEVEL_NOT_KNOWN')
+        ? new ConflictError('The contact level of this workout is not known, so it cannot be accepted here.', 'IMPROVEMENT_OPTION_LEVEL_NOT_KNOWN')
         : optionNotFound();
     }
 

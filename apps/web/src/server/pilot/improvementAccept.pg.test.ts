@@ -83,15 +83,16 @@ async function addAthlete(athlete: string, dob = '1990-01-01', org = GYM): Promi
   return athlete;
 }
 /** A library drill: light technical itself, with A at none, B at conditioned and C at controlled sparring. */
-async function addDrill(lineage: string, over: { version?: number; org?: string; contact?: string; levels?: Array<[string, string]>; skill?: string } = {}, on: Db = db): Promise<string> {
-  const { version = 1, org = GYM, contact = 'light_technical', levels = [['A', 'none'], ['B', 'conditioned'], ['C', 'controlled_sparring']], skill = CODE } = over;
+async function addDrill(lineage: string, over: { version?: number; org?: string; contact?: string; levels?: Array<[string, string]>; skill?: string; discipline?: string; cue?: string } = {}, on: Db = db): Promise<string> {
+  const { version = 1, org = GYM, contact = 'light_technical', levels = [['A', 'none'], ['B', 'conditioned'], ['C', 'controlled_sparring']], skill = CODE, discipline = 'boxing', cue } = over;
   const id = version === 1 ? lineage : `${lineage}-v${version}`;
   if (version > 1) await sql('update pilot.drill_library set superseded_at = now() where organization_id = $1 and lineage_id = $2 and superseded_at is null', [org, lineage], on);
   await sql(
     `insert into pilot.drill_library (organization_id, drill_id, lineage_id, version, supersedes_drill_id, name, discipline, category, difficulty, skill_id, contact_level,
         target_behavior, purpose, standard_setup, execution, what_good_looks_like, what_bad_looks_like, active)
-     values ($1, $2, $3, $4, $5, $3, 'boxing', 'offense', 'beginner', $6, $7, 'T.', 'P.', 'S.', 'E.', 'G.', 'B.', true)`,
-    [org, id, lineage, version, version === 1 ? null : version === 2 ? lineage : `${lineage}-v${version - 1}`, skill, contact], on);
+     values ($1, $2, $3, $4, $5, $3, $8, 'offense', 'beginner', $6, $7, 'T.', 'P.', 'S.', 'E.', 'G.', 'B.', true)`,
+    [org, id, lineage, version, version === 1 ? null : version === 2 ? lineage : `${lineage}-v${version - 1}`, skill, contact, discipline], on);
+  if (cue) await sql('insert into pilot.drill_cues (organization_id, cue_id, drill_id, cue_text) values ($1, $2, $3, $4)', [org, `cue_${id}`, id, cue], on);
   for (const [level, at] of levels) {
     await sql(
       `insert into pilot.drill_scale_levels (organization_id, scale_id, drill_id, scale_level, is_starting_point, demand_description, contact_level)
@@ -100,21 +101,21 @@ async function addDrill(lineage: string, over: { version?: number; org?: string;
   return id;
 }
 /** The gym's own row of a library drill. */
-const addGymDrill = (id: string, reference: string, active = true) => sql(
+const addGymDrill = (id: string, reference: string, active = true, org = GYM) => sql(
   `insert into pilot.drills (organization_id, drill_id, name, category, focus, difficulty, active, cues, reference_drill_id)
-   values ($1, $2, $2, 'technical', 'focus', 'intermediate', $3, '{"Hands home"}', $4)`, [GYM, id, active, reference]);
-/** A workout whose steps are drills at a level, or words. */
-async function addWorkout(lineage: string, steps: Array<[string, string] | string>, version = 1, on: Db = db): Promise<void> {
+   values ($1, $2, $2, 'technical', 'focus', 'intermediate', $3, '{"Hands home"}', $4)`, [org, id, active, reference]);
+/** A workout whose steps are drills at a level, each with the contact level stored on the step (none), or words. */
+async function addWorkout(lineage: string, steps: Array<[string, string, string?] | string>, version = 1, on: Db = db): Promise<void> {
   const id = version === 1 ? lineage : `${lineage}-v${version}`;
   if (version > 1) await sql('update pilot.workout_templates set superseded_at = now(), active = false where organization_id = $1 and lineage_id = $2 and superseded_at is null', [GYM, lineage], on);
   await sql(
     `insert into pilot.workout_templates (organization_id, template_id, lineage_id, version, supersedes_template_id, name, session_type, duration_minutes, intent)
      values ($1, $2, $3, $4, $5, $3, 'technical', 30, 'intent')`, [GYM, id, lineage, version, version === 1 ? null : lineage], on);
   for (const [at, step] of steps.entries()) {
-    const [drill, level, words] = typeof step === 'string' ? [null, null, step] : [step[0], step[1], null];
+    const [drill, level, words, stored] = typeof step === 'string' ? [null, null, step] : [step[0], step[1], null, step[2]];
     await sql(
       `insert into pilot.workout_template_items (organization_id, item_id, template_id, ordinal, block, drill_id, free_text_drill, scale_level, contact_level)
-       values ($1, $2, $3, $4, 'main', $5, $6, $7, 'none')`, [GYM, `${id}-${at + 1}`, id, at + 1, drill, words, level], on);
+       values ($1, $2, $3, $4, 'main', $5, $6, $7, $8)`, [GYM, `${id}-${at + 1}`, id, at + 1, drill, words, level, stored ?? 'none'], on);
   }
 }
 const setLimit = async (athlete: string, type: string, number: number | null, text: string | null, unit: string, on: Db = db) => (await sql(
@@ -175,6 +176,8 @@ const HIDDEN = { refused: { status: 404, code: 'IMPROVEMENT_DRAFT_NOT_FOUND', me
 const REPLACED = { refused: { status: 409, code: 'IMPROVEMENT_OPTION_REPLACED', message: 'This option has changed since the list was made. Nothing was saved. Ask for a new list.' } };
 const NOT_THERE = { refused: { status: 404, code: 'IMPROVEMENT_OPTION_NOT_FOUND', message: "That drill or workout is not on this list or in the gym's library." } };
 const TRY_AGAIN = { refused: { status: 409, code: 'IMPROVEMENT_DRAFT_TRY_AGAIN', message: 'Something else was being saved at the same moment. Nothing was saved. Try again.' } };
+const NOT_READ = { refused: { status: 409, code: 'IMPROVEMENT_DRAFT_TRY_AGAIN', message: 'Something could not be read just now. Nothing was saved. Try again.' } };
+const NOT_CURRENT = { refused: { status: 409, code: 'IMPROVEMENT_OPTION_NOT_CURRENT', message: 'This is not the version of the drill that the library has. Nothing was saved. Pick it again.' } };
 const ACCEPTED = { value: expect.objectContaining({ kind: 'accepted', created: true }) };
 
 /** Everything an acceptance writes, for one athlete and one list. */
@@ -268,6 +271,7 @@ beforeAll(async () => {
   for (const org of [GYM, OTHER_GYM]) {
     await sql(`insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`, [org]);
     await sql(`insert into pilot.disciplines (organization_id, discipline, display_name, lane, exposure_model) values ($1, 'boxing', 'Boxing', 'striking', 'head_impact')`, [org]);
+    await sql(`insert into pilot.disciplines (organization_id, discipline, display_name, lane, exposure_model) values ($1, 'conditioning', 'Conditioning', 'non_contact', 'none')`, [org]);
   }
   for (const [account, role, org] of [[COACH, 'coach', GYM], [ADMIN, 'organization_admin', GYM], [LEAVING, 'coach', GYM], [OTHER_COACH, 'coach', OTHER_GYM], [PARENT, 'parent', GYM]]) {
     await sql(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, $2, $3, 'microsoft')`, [account, role, org]);
@@ -309,17 +313,19 @@ afterEach(() => jest.restoreAllMocks());
 
 
 describe('what an acceptance stores', () => {
+  // The signed-in role says coach, the seat says organization admin: what is stored is the seat's.
   test('a drill of the list: the recommendation, the decision on it, the coach\'s record, the outcome and one audit row', async () => {
     const athlete = await addAthlete('ath-ac-store');
     await addGymDrill('g-jab', 'jab');
     const list = await listFor(athlete);
     const sent = request(list);
-    const answered = await outcomes.acceptImprovementOption(actor(ADMIN, GYM, 'organization_admin'), sent);
+    const answered = await outcomes.acceptImprovementOption(actor(ADMIN, GYM, 'coach'), sent);
+    const [{ day }] = await sql(`select pilot.improvement_drafts_gym_day(created_at)::text as day from pilot.improvement_drafts where draft_id = $1::uuid and row_kind = 'outcome'`, [list.id]);
     const stored = await written(athlete, list.id);
     const [[recommendation], [decision], [outcome], [audit]] = [stored.recommendations, stored.decisions, stored.outcomes, stored.audit];
     expect([stored.recommendations.length, stored.decisions.length, stored.outcomes.length, stored.audit.length]).toEqual([1, 1, 1, 1]);
     expect(answered).toEqual({
-      kind: 'accepted', created: true, acceptanceId: outcome.row_id, draftId: list.id, decisionId: decision.decision_id, acceptedOn: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
+      kind: 'accepted', created: true, acceptanceId: outcome.row_id, draftId: list.id, decisionId: decision.decision_id, acceptedOn: day,
       option: { kind: 'drill', lineage: 'jab', version: 1, demandLevel: 'B', contactLevel: 'conditioned', fromFullList: false },
       standing: {
         drills: [{ lineage: 'jab', version: 1, gym: 'runs_this_version', needsCue: false }],
@@ -360,6 +366,33 @@ describe('what an acceptance stores', () => {
       standing: expect.objectContaining({ drills: expect.arrayContaining([expect.objectContaining({ lineage: 'jab' }), expect.objectContaining({ lineage: 'hook', gym: 'not_in_gym_drills_yet' })]) }),
     }));
     expect((await written(athlete, list.id)).audit).toEqual([expect.objectContaining({ details: { outcome: 'accepted', option_kind: 'workout' } })]);
+  });
+
+  test('the level stored is the highest of the three: the drill\'s own, its level\'s, and the one stored on a workout\'s step', async () => {
+    const athlete = await addAthlete('ath-ac-highest');
+    await addDrill('own-high', { contact: 'controlled_sparring', levels: [['A', 'none'], ['B', 'conditioned']] });
+    await addDrill('low', { contact: 'none', levels: [['A', 'none'], ['B', 'light_technical']] });
+    await addWorkout('t-own-high', [['low', 'B'], ['own-high', 'A']]);
+    await addWorkout('t-step-high', [['low', 'A', 'conditioned'], ['low', 'B']]);
+    await addWorkout('t-level-high', [['low', 'B'], ['low', 'A']]);
+    for (const [option, level] of [
+      [drillAt('own-high', 'A'), 'controlled_sparring'], [drillAt('low', 'B'), 'light_technical'],
+      [workout('t-own-high'), 'controlled_sparring'], [workout('t-step-high'), 'conditioned'], [workout('t-level-high'), 'light_technical'],
+    ] as const) {
+      const list = await listFor(athlete);
+      expect([option.lineage, await accept(list, { option })]).toEqual([option.lineage, expect.objectContaining({ kind: 'accepted', option: expect.objectContaining({ contactLevel: level }) })]);
+      expect((await written(athlete, list.id)).outcomes).toEqual([expect.objectContaining({ option_contact_level: level })]);
+    }
+  });
+
+  test('another gym that holds the same drill ids changes nothing here', async () => {
+    const athlete = await addAthlete('ath-ac-two-gyms');
+    await addDrill('both-gyms', { contact: 'none', levels: [['A', 'none']], skill: 'SK-AC-02' });
+    await addDrill('both-gyms', { org: OTHER_GYM, contact: 'open_sparring', levels: [['A', 'open_sparring']], skill: 'SK-AC-02' });
+    await addDrill('both-gyms', { org: OTHER_GYM, version: 2, skill: 'SK-AC-02' });
+    await addGymDrill('g-both-gyms-theirs', 'both-gyms', true, OTHER_GYM);
+    expect(await accept(await listFor(athlete), { option: drillAt('both-gyms', 'A') })).toEqual(expect.objectContaining({
+      option: expect.objectContaining({ version: 1, contactLevel: 'none' }), standing: expect.objectContaining({ drills: [{ lineage: 'both-gyms', version: 1, gym: 'not_in_gym_drills_yet', needsCue: true }] }) }));
   });
 
   // One fault in each thing it writes: what came before is undone.
@@ -417,6 +450,7 @@ describe('who may accept, and what', () => {
     ['no option', { option: undefined }, 'IMPROVEMENT_OPTION_INVALID'],
     ['an option with a word more', { option: { ...drillAt('jab'), name: 'Jab' } }, 'IMPROVEMENT_OPTION_INVALID'],
     ['a kind of option that is not one', { option: { ...drillAt('jab'), kind: 'nutrition' } }, 'IMPROVEMENT_OPTION_INVALID'],
+    ['a name with a character the database cannot hold', { option: drillAt('jab\u0000') }, 'IMPROVEMENT_OPTION_INVALID'],
     ['a version that is not a number', { option: { ...drillAt('jab'), version: '1' } }, 'IMPROVEMENT_OPTION_INVALID'],
     ['a level the app does not have', { option: { ...drillAt('jab'), demandLevel: 'D' } }, 'IMPROVEMENT_OPTION_INVALID'],
     ['a workout at a level', { option: { ...workout('t-pads'), demandLevel: 'A' } }, 'IMPROVEMENT_OPTION_INVALID'],
@@ -426,17 +460,27 @@ describe('who may accept, and what', () => {
     ['no list of answers', { confirmations: null }, 'IMPROVEMENT_OPTION_CONFIRMATIONS_INVALID'],
     ['an answer the coach cannot give', { confirmations: [{ limit: 'supervision', answer: 'confirmed' }] }, 'IMPROVEMENT_OPTION_CONFIRMATIONS_INVALID'],
     ['an answer about a limit no option is compared with', { confirmations: [{ limit: 'weight_cut_max_percent_body_weight', answer: 'fits' }] }, 'IMPROVEMENT_OPTION_CONFIRMATIONS_INVALID'],
+    ['an answer whose limit is in a list', { confirmations: [{ limit: ['supervision'], answer: 'does_not_fit' }, { limit: 'supervision', answer: 'fits' }] }, 'IMPROVEMENT_OPTION_CONFIRMATIONS_INVALID'],
+    ['an answer whose limit is no text at all', { confirmations: [{ limit: { toString: 1, valueOf: 1 }, answer: 'fits' }] }, 'IMPROVEMENT_OPTION_CONFIRMATIONS_INVALID'],
     ['two answers about one limit', { confirmations: [{ limit: 'supervision', answer: 'fits' }, { limit: 'supervision', answer: 'does_not_fit' }] }, 'IMPROVEMENT_OPTION_CONFIRMATIONS_INVALID'],
     ['an answer with a word more', { confirmations: [{ limit: 'supervision', answer: 'fits', note: 'ok' }] }, 'IMPROVEMENT_OPTION_CONFIRMATIONS_INVALID'],
     ['no word on the 7-day number', { withoutSevenDayNumber: undefined }, 'IMPROVEMENT_OPTION_CONFIRMATIONS_INVALID'],
     ['no text of what to work on', { recommendationText: '  ' }, 'IMPROVEMENT_OPTION_TEXT'],
     ['no text of what is expected', { expectedOutcome: undefined }, 'IMPROVEMENT_OPTION_TEXT'],
     ['a text longer than the app keeps', { recommendationText: 'x'.repeat(4001) }, 'IMPROVEMENT_OPTION_TEXT'],
+    ['a longer text of what is expected than the app keeps', { expectedOutcome: 'x'.repeat(2001) }, 'IMPROVEMENT_OPTION_TEXT'],
+    ['a text with a character the database cannot hold', { recommendationText: 'Jab\u0000' }, 'IMPROVEMENT_OPTION_TEXT'],
+    ['an expected outcome with one', { expectedOutcome: 'Jab\u0000' }, 'IMPROVEMENT_OPTION_TEXT'],
     ['a key with a space', { requestKey: 'a key' }, 'IMPROVEMENT_DRAFT_REQUEST_KEY'],
   ])('a request with %s is refused, and nothing is written', async (_name, over, code) => {
     const list = { id: shared.id, rows: shared.rows };
     expect(await answer(accept(list, over as Partial<AcceptOptionRequest>))).toEqual(refused(400, code));
     expect((await written(SHARED, list.id)).outcomes).toEqual([]);
+  });
+  test.each([null, undefined, 'accept', 7, []])('a request that is %p is refused, to accept and to close', async (request) => {
+    for (const run of [outcomes.acceptImprovementOption, outcomes.closeImprovementDraft]) {
+      expect(await answer(run(coach, request as never) as never)).toEqual(refused(400, 'IMPROVEMENT_OUTCOME_REQUEST_INVALID'));
+    }
   });
   const SHARED = 'ath-ac-shared';
   let shared: List;
@@ -462,7 +506,7 @@ describe('who may accept, and what', () => {
   test('a workout with a step typed in words, whose level nobody recorded, is refused in its own words', async () => {
     shared.find('workout', 't-words');
     expect(await answer(accept(shared, { option: workout('t-words') }))).toEqual({ refused: { status: 409, code: 'IMPROVEMENT_OPTION_LEVEL_NOT_KNOWN',
-      message: 'A step of this workout has no contact level on record, so it cannot be accepted here.' } });
+      message: 'The contact level of this workout is not known, so it cannot be accepted here.' } });
     expect(await written(SHARED, shared.id)).toEqual(NOTHING);
   });
 });
@@ -492,7 +536,7 @@ describe('the option as it is today', () => {
     await addDrill('parry', { skill: 'SK-AC-02' });
     await addDrill('parry', { skill: 'SK-AC-02', version: 2 });
     const list = await onList('ath-ac-full-old');
-    expect(await answer(accept(list, { option: drillAt('parry', 'B', 1) }))).toEqual(REPLACED);
+    expect(await answer(accept(list, { option: drillAt('parry', 'B', 1) }))).toEqual(NOT_CURRENT);
     expect(await accept(list, { option: drillAt('parry', 'B', 2) })).toEqual(expect.objectContaining({ option: expect.objectContaining({ version: 2, fromFullList: true }) }));
   });
 
@@ -513,7 +557,8 @@ describe('the option as it is today', () => {
     await addDrill('weave', { skill: 'SK-AC-02', version: 2 });
     const list = await onList('ath-ac-older');
     const [first, second] = [await withOption(list, drillAt('weave', 'B', 1), 2), await withOption(list, drillAt('weave', 'B', 1), 2)];
-    expect(await accept(first, { option: drillAt('weave', 'B', 1) })).toEqual(expect.objectContaining({ option: expect.objectContaining({ version: 1, fromFullList: false }) }));
+    expect(await accept(first, { option: drillAt('weave', 'B', 1) })).toEqual(expect.objectContaining({
+      option: expect.objectContaining({ version: 1, fromFullList: false }), standing: expect.objectContaining({ drills: [expect.objectContaining({ gym: 'cannot_be_picked' })] }) }));
     await addDrill('weave', { skill: 'SK-AC-02', version: 3 });
     expect(await answer(accept(second, { option: drillAt('weave', 'B', 1) }))).toEqual(REPLACED);
   });
@@ -521,7 +566,8 @@ describe('the option as it is today', () => {
   // REVIEW 8299813540, point 4: a list stores no current version for a hidden drill, though the library still has one.
   test('a hidden drill that the list holds from earlier work is accepted: it has no current version, there or here', async () => {
     const list = await withOption(await onList('ath-ac-hidden'), drillAt(HIDDEN_DRILL), null);
-    expect(await accept(list, { option: drillAt(HIDDEN_DRILL) })).toEqual(expect.objectContaining({ kind: 'accepted', option: expect.objectContaining({ lineage: HIDDEN_DRILL, fromFullList: false }) }));
+    expect(await accept(list, { option: drillAt(HIDDEN_DRILL) })).toEqual(expect.objectContaining({ kind: 'accepted', option: expect.objectContaining({ lineage: HIDDEN_DRILL, fromFullList: false }),
+      standing: expect.objectContaining({ drills: [expect.objectContaining({ gym: 'cannot_be_picked' })] }) }));
   });
 
   test.each<[string, string, () => Promise<unknown>]>([
@@ -549,6 +595,13 @@ describe('the option as it is today', () => {
     expect(await accept(await onList(`ath-ac-${lineage}`), { option: drillAt(lineage, 'B', version) })).toEqual(expect.objectContaining({
       standing: expect.objectContaining({ drills: [{ lineage, version, gym, needsCue }] }) }));
   });
+
+  test.each<[string, string, { discipline?: string; cue?: string }]>([['a cue in the library', 'cue-lib', { cue: 'Hands home' }], ['conditioning work', 'cue-cond', { discipline: 'conditioning' }]])(
+    'a drill the gym does not hold, %s: no cue is needed', async (_name, lineage, over) => {
+      await addDrill(lineage, { skill: 'SK-AC-02', ...over });
+      expect(await accept(await listFor(await addAthlete(`ath-ac-${lineage}`)), { option: drillAt(lineage) })).toEqual(expect.objectContaining({
+        standing: expect.objectContaining({ drills: [{ lineage, version: 1, gym: 'not_in_gym_drills_yet', needsCue: false }] }) }));
+    });
 });
 
 describe('the limits, read again', () => {
@@ -575,8 +628,8 @@ describe('the limits, read again', () => {
     await setHeat(athlete, 20);
     expect(await answer(accept(await listFor(athlete)))).toEqual(ACCEPTED);
     const list = await listFor(athlete);
-    expect(await answer(accept(list, { confirmations: FITS }))).toEqual(ACCEPTED);
-    // Supervision is not set, so an answer about it was about nothing.
+    expect(await answer(accept(list, { confirmations: [...FITS, { limit: 'highest_allowed_stage', answer: 'confirmed' }] }))).toEqual(ACCEPTED);
+    // Supervision is not set, so an answer about it was about nothing. So is one about a contact limit it does not pass.
     expect((await written(athlete, list.id)).outcomes).toEqual([expect.objectContaining({ confirmations: [FITS[0]] })]);
   });
 
@@ -698,7 +751,7 @@ describe('the limits, read again', () => {
       const list = await listFor(athlete);
       await sql(`alter table ${table} rename to fixture_away`);
       try {
-        expect(await answer(accept(list, { option: drillAt('jab', 'C') }))).toEqual(TRY_AGAIN);
+        expect(await answer(accept(list, { option: drillAt('jab', 'C') }))).toEqual(NOT_READ);
       } finally {
         await sql(`alter table pilot.fixture_away rename to ${table.split('.')[1]}`);
       }
@@ -871,7 +924,7 @@ describe('once', () => {
     await addDrill('once', { version: 2 });
     await setCap(athlete, 'none', null);
     expect(await outcomes.acceptImprovementOption(coach, sent)).toEqual({ ...first, created: false, standing: null });
-    for (const over of [{ requestKey: 'another-key' }, { option: drillAt('once', 'A') }, { option: workout('t-pads') }]) {
+    for (const over of [{ requestKey: 'another-key' }, { option: drillAt('once', 'A') }, { option: drillAt('once', 'B', 2) }, { option: workout('t-pads') }]) {
       expect(await answer(outcomes.acceptImprovementOption(coach, { ...sent, ...over }))).toEqual(already(ONE, first.acceptanceId));
     }
     expect(await answer(close(list) as never)).toEqual(already(ONE, first.acceptanceId));
