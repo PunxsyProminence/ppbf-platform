@@ -790,7 +790,7 @@ describe('with both holds out of the way: what is saved, and the next night from
       expect((await rowsOf(of)).map(({ current }) => current)).toEqual([false, false, false, true]);
     });
 
-    test('a row that differs in its reports alone, or in the bars it names, is saved again, once', async () => {
+    test('a row that differs in its reports alone, its review, its engine or the bars it names, is saved again, once', async () => {
       const { of, org } = await worked();
       await saveAt(of, 50);
       const [{ id, episode }] = (await db.query<{ id: string; episode: string }>(
@@ -800,6 +800,11 @@ describe('with both holds out of the way: what is saved, and the next night from
       await report({ org, athlete: of.athleteId, key: of.behaviourKey, day: 50, episode, over: { supersedes_observation_id: id, source_quality: 'failed' } });
       const savedOnce = async (day: number) => { for (const over of [{}, { outcome: 'unchanged', rows: 0 } as const]) expect(await saveAt(of, day)).toEqual(saved(over)); };
       await savedOnce(51);
+      // The same review again, under an id of its own.
+      await db.query("update pilot.intervention_outcome_reviews set review_id = review_id || '-v2' where organization_id = $1", [org]);
+      await savedOnce(51);
+      await save([{ ...await rowAt(of, 51), algorithmVersion: 'lessons@1+000000000000' }]);
+      await savedOnce(51);
       await relapse(of);
       await saveAt(of, 60);
       // A label taken back is judged under its own bars, and its row names the bars in force.
@@ -807,9 +812,9 @@ describe('with both holds out of the way: what is saved, and the next night from
         await ratify(org, bar);
         await savedOnce(60);
       }
-      const rows = await rowsOf(of);
-      expect(rows[0].evaluation).toEqual(rows[1].evaluation);
-      expect(rows.slice(3).map(({ evaluation }) => evaluation)).toEqual([rows[2].evaluation, rows[2].evaluation]);
+      // Five say one thing of the label that stands, and three of the label taken back.
+      const said = (await rowsOf(of)).map(({ evaluation }) => JSON.stringify(evaluation));
+      expect(said.map((each) => said.indexOf(each))).toEqual([0, 0, 0, 0, 0, 5, 5, 5]);
     });
 
     test('held, it says so and keeps nothing, and a dry run says the same; not held, a dry run says what it would save and keeps nothing', async () => {
