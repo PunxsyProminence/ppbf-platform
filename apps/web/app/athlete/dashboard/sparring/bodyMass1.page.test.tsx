@@ -82,7 +82,7 @@ test.each(['0', '-2'])('a weight of %s is refused before anything is sent, and e
   expect(await screen.findByText('Enter a weight above 0.')).toBeTruthy();
   expect(sent).toEqual([]);
   expect(weightBox().value).toBe(typed);
-  expect(screen.getByText('None yet')).toBeTruthy();
+  expect(screen.getByText('None found')).toBeTruthy();
   expect(screen.queryByText('Last saved')).toBeNull();
 });
 

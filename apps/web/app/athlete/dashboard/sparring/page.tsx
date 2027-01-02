@@ -121,10 +121,9 @@ interface DeepTrackResult {
   /* How many sent this press neither saved nor were refused (restriction or
      weight): lost or failed, so not known to be on record. */
   notSavedOtherwise: number;
-  /* The coach-set cap check, which the route answers to staff with the contact
-     level (OD-2026-10-04-004: warn, never block). 'unreadable': the contact
-     level saved and no check came back. Undefined: it was not saved this press. */
-  capCheck: CapWarning[] | 'unreadable' | undefined;
+  /* The coach-set cap check, which the route answers to staff (OD-2026-10-04-004: warn, never block).
+     Null: nothing that brings one was saved this press. */
+  capCheck: CapAnswer | null;
   // How many observations this press sent (a retry sends only what is not stored).
   sentCount: number;
   // Every idempotency key now on record for this entry.
@@ -133,6 +132,28 @@ interface DeepTrackResult {
      anything was said. 'failed': that read failed too, so what the lost
      ones stored is not known. 'none': every POST was answered. */
   recheck: 'none' | 'read' | 'failed';
+}
+
+/** The warnings, or 'unreadable': it saved and no check came back. */
+type CapAnswer = CapWarning[] | 'unreadable';
+const readCapAnswer = (warnings: unknown): CapAnswer => (isCapWarningList(warnings) ? warnings : 'unreadable');
+/** One entry's contact level and punches taken can each bring one: "over" speaks first, then any that came back. */
+const strongest = (checks: ReadonlyArray<CapAnswer | null | undefined>): CapAnswer | null => {
+  const came = checks.filter((check): check is CapWarning[] => Array.isArray(check));
+  return came.find((check) => check.some((warning) => warning.kind === 'stage_above_cap')) ?? came[0]
+    ?? (checks.includes('unreadable') ? 'unreadable' : null);
+};
+/** What the route checks against the cap: a contact level, and punches taken, which are contact whatever the level says. */
+const bringsCapCheck = (observation: { kind: string; value: number | null }) => observation.kind === 'contact_level'
+  || (observation.kind === 'punch_absorbed' && observation.value !== null && observation.value > 0);
+
+function CapCheck({ check }: { check: CapAnswer | null }) {
+  if (check === null) return null;
+  return check === 'unreadable' ? (
+    <p className="m-0 text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-200)]" role="status">
+      The cap check did not come back, so this entry was not checked against a cap.
+    </p>
+  ) : <CapWarningNotices warnings={check} uncheckedRole="status" />;
 }
 
 /* Calculation lines (OBS-1): the server's `calculation.failed` answer, in the
@@ -347,9 +368,7 @@ async function submitDeepTrackObservations(input: {
       safetyReviewLesson: payload.safetyReview?.lesson,
       holdReviewRaised: response.ok && payload.holdReview?.raised === true,
       calculationFailed: response.ok && payload.calculation?.failed === true,
-      capCheck: !response.ok || observation.kind !== 'contact_level'
-        ? undefined
-        : isCapWarningList(capWarnings) ? capWarnings : 'unreadable' as const,
+      capCheck: response.ok && bringsCapCheck(observation) ? readCapAnswer(capWarnings) : undefined,
       restrictionRefused,
       weightRefusedMessage: weightRefused
         ? (typeof payload.error === 'string' ? payload.error : WEIGHT_ABOVE_ZERO)
@@ -420,7 +439,7 @@ async function submitDeepTrackObservations(input: {
     safetyReviewLesson: fulfilled.find((value) => value.safetyReviewLesson)?.safetyReviewLesson,
     holdReviewRaised: fulfilled.some((value) => value.holdReviewRaised),
     calculationFailed: fulfilled.some((value) => value.calculationFailed),
-    capCheck: fulfilled.find((value) => value.capCheck !== undefined)?.capCheck,
+    capCheck: strongest(fulfilled.map((value) => value.capCheck)),
     restrictionRefused: fulfilled.some((value) => value.restrictionRefused),
     // Everything that did not save was refused for the restriction (nothing
     // lost to the network or a server fault), so the rest really is on record.
@@ -494,9 +513,9 @@ function entryPartner(entry: SparringEntry): string | null {
 }
 
 /**
- * When this athlete's newest entry with a number in it was logged, or none, or that the read failed. The read
- * lists only entries with a number (listRecentSparringEntries), so 'none' is never said as "nothing logged":
- * a contact level alone may still be on record.
+ * When this athlete's newest entry was logged, or none found, or that the read failed. Blank boxes are sent as null
+ * and listed too, so any entry from this page is found, unless all its counts failed to save: "none found", never
+ * "nothing logged".
  */
 type LastEntry = { observedAt: string } | 'none' | 'failed';
 
@@ -551,6 +570,7 @@ function FixSparringEntry({ athleteId, words, savedTick }: { athleteId: string |
   const [draft, setDraft] = useState<Partial<Record<CorrectableField, string>>>({});
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
+  const [capCheck, setCapCheck] = useState<CapAnswer | null>(null);
   const fieldLabel = (field: CorrectableField, label: string) => (field === 'rounds' ? words.rounds : label);
 
   // Only the newest read is shown, whichever finishes last.
@@ -591,6 +611,7 @@ function FixSparringEntry({ athleteId, words, savedTick }: { athleteId: string |
     setDraft(values);
     setEditing(entry.contextId);
     setMessage('');
+    setCapCheck(null);
   }
 
   async function saveFix(entry: SparringEntry) {
@@ -748,7 +769,10 @@ function FixSparringEntry({ athleteId, words, savedTick }: { athleteId: string |
           safetyReview?: { raised?: boolean; lesson?: string };
           holdReview?: { raised?: boolean };
           calculation?: { failed?: boolean; steps?: unknown };
+          cap_check?: { warnings?: unknown };
         };
+        // Staff only: the route checks no cap on an athlete's own fix.
+        if (words === WORDS.staff && bringsCapCheck({ kind: observation.kind, value })) setCapCheck(readCapAnswer(payload.cap_check?.warnings));
         if (payload.safetyReview?.raised) safetyLesson = payload.safetyReview.lesson ?? null;
         if (payload.holdReview?.raised) holdReviewRaised = true;
         if (payload.calculation?.failed) {
@@ -805,6 +829,7 @@ function FixSparringEntry({ athleteId, words, savedTick }: { athleteId: string |
           {listState === 'loading' ? 'Loading…' : 'Show recent entries'}
         </button>
         {message && <p className="m-0 text-[length:var(--t-md)] text-[color:var(--bone-200)]" role="status">{message}</p>}
+        <CapCheck check={capCheck} />
         {listState === 'unavailable' && (
           <p className="m-0 text-[length:var(--t-md)] text-[var(--restricted-ink)]">
             Recent entries could not be loaded. Try again.
@@ -940,12 +965,13 @@ export default function SparringTelemetryPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   /* When this page last saved something; null until it has. Until then the page
      says what the record holds (lastEntry), never "Nothing logged yet" on its
-     own word: a reload used to say that over a saved entry. Kept with its
-     athlete, so a late answer never stands over the next one picked. */
+     own word: a reload used to say that over a saved entry. */
   const [lastSubmitted, setLastSubmitted] = useState<string | null>(null);
-  const [lastEntryRead, setLastEntryRead] = useState<{ athleteId: string; lastEntry: LastEntry } | null>(null);
+  const [lastEntry, setLastEntry] = useState<LastEntry | null>(null);
+  // Only the newest pick's read is shown, whichever finishes last.
+  const openSeq = useRef(0);
   /* Stays until the next entry, or until staff pick another athlete. */
-  const [capCheck, setCapCheck] = useState<CapWarning[] | 'unreadable' | null>(null);
+  const [capCheck, setCapCheck] = useState<CapAnswer | null>(null);
   /* null shows what the record holds, in the words of whoever holds the page. */
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [retry, setRetry] = useState<PendingRetry | null>(null);
@@ -982,8 +1008,9 @@ export default function SparringTelemetryPage() {
     setStatusMessage(null);
     setLastSubmitted(null);
     setCapCheck(null);
-    setLastEntryRead(null);
-    if (next) void readOnOpen(next).then(({ lastEntry }) => setLastEntryRead({ athleteId: next, lastEntry }));
+    setLastEntry(null);
+    const seq = ++openSeq.current;
+    if (next) void readOnOpen(next).then((read) => { if (seq === openSeq.current) setLastEntry(read.lastEntry); });
   }
 
   useEffect(() => {
@@ -1008,9 +1035,9 @@ export default function SparringTelemetryPage() {
             const self = payload.athlete_id;
             setAthleteId(self);
             setActor('athlete');
-            void readOnOpen(self).then(({ partnerNoteAllowed: allowed, lastEntry }) => {
-              setPartnerNoteAllowed(allowed);
-              setLastEntryRead({ athleteId: self, lastEntry });
+            void readOnOpen(self).then((read) => {
+              setPartnerNoteAllowed(read.partnerNoteAllowed);
+              setLastEntry(read.lastEntry);
             });
           }
           return;
@@ -1058,6 +1085,8 @@ export default function SparringTelemetryPage() {
         : 'You are not signed in any more. Sign in again and this will save.');
       return;
     }
+    // The last entry's warning says "Saved.": it never stands beside a check below that refuses this one.
+    if (retry?.athleteId !== athleteId) setCapCheck(null);
     // Every check below runs only on numbers actually entered; a blank box
     // never stops a save.
     const rounds = countOrNull(totalRoundsCompleted);
@@ -1161,8 +1190,11 @@ export default function SparringTelemetryPage() {
         ? (current && current.athleteId !== subject ? current : null)
         : { athleteId: subject, contextId, observedAt, submission, stored, weightRefused: weightRefusedMessage !== undefined }));
       // Staff only: the route checks no cap on an athlete's own save.
-      if (capAnswer !== undefined && actor === 'staff') setCapCheck(capAnswer);
-      if (savedCount > 0) setSavedTick((tick) => tick + 1);
+      if (actor === 'staff') setCapCheck((current) => strongest([current, capAnswer]));
+      if (savedCount > 0) {
+        setSavedTick((tick) => tick + 1);
+        setLastSubmitted(formatGymTimeOfDay(new Date()) ?? '');
+      }
       const priorStored = (pending?.stored.size ?? 0) > 0;
       // How to finish an unfinished save without storing twice.
       const retryLine = ' Press Log This Session again without changing anything to send the rest.';
@@ -1221,8 +1253,6 @@ export default function SparringTelemetryPage() {
       }
       if (finished && actor === 'staff') clearForm();
 
-      const timestamp = formatGymTimeOfDay(new Date()) ?? '';
-      setLastSubmitted(timestamp);
       // The ordinary-path copy does not tell the athlete a coach sees this
       // (Jason, D10: "No"), although /coach/athlete-intelligence now reads the
       // results calculated from it. The safety exceptions are different --
@@ -1277,19 +1307,18 @@ export default function SparringTelemetryPage() {
      for an athlete logging their own session, where there is no picker. */
   const subjectName = authorizedAthletes.find((item) => item.athlete_id === athleteId)?.full_name;
 
-  const lastEntry = lastEntryRead !== null && lastEntryRead.athleteId === athleteId ? lastEntryRead.lastEntry : null;
   const lastEntryWhen = lastEntry !== null && typeof lastEntry === 'object'
     ? formatGymDateTimeShort(lastEntry.observedAt) ?? 'Unknown time'
     : null;
   const idleLine = lastEntry === 'none'
-    ? `No numbers logged here yet. ${words.fillIn}`
+    ? `No entry found here yet. ${words.fillIn}`
     : lastEntry === 'failed'
       ? `Recent entries could not be loaded. ${words.fillIn}`
       : lastEntryWhen !== null
-        ? `The last numbers logged here: ${lastEntryWhen}. ${words.fillIn}`
+        ? `Last entry here: ${lastEntryWhen}. ${words.fillIn}`
         : words.fillIn;
   const lastSavedLine = lastSubmitted ?? lastEntryWhen
-    ?? (lastEntry === 'none' ? 'None yet'
+    ?? (lastEntry === 'none' ? 'None found'
       : lastEntry === 'failed' ? 'Could not be loaded'
         : athleteId ? 'Loading…' : 'Not set');
 
@@ -1654,11 +1683,7 @@ export default function SparringTelemetryPage() {
               <p className="m-0 text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-200)]" role="status">{statusMessage ?? idleLine}</p>
             </div>
 
-            {capCheck === 'unreadable' ? (
-              <p className="m-0 text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-200)]" role="status">
-                The cap check did not come back, so this entry was not checked against a cap.
-              </p>
-            ) : capCheck !== null && <CapWarningNotices warnings={capCheck} uncheckedRole="status" />}
+            <CapCheck check={capCheck} />
 
             <div className="grid gap-[var(--s4)] sm:grid-cols-2">
               <div className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
@@ -1680,7 +1705,7 @@ export default function SparringTelemetryPage() {
                 <p className="t-data m-0 mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>{contactLevelLabel}</p>
               </div>
               <div className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
-                <p className="t-label m-0">{lastSubmitted !== null ? 'Last saved' : 'Last numbers logged'}</p>
+                <p className="t-label m-0">{lastSubmitted !== null ? 'Last saved' : 'Last entry'}</p>
                 <p className="t-data m-0 mt-[var(--s2)]" style={{ fontSize: 'var(--t-md)' }}>{lastSavedLine}</p>
               </div>
             </div>

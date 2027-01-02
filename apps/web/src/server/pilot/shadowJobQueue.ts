@@ -350,7 +350,7 @@ export const SHADOW_CONTEXT_CONTRACT_FINGERPRINTS: readonly { version: number; s
   { version: 58, sha256: '152f9d25c58ff01c025db54fa009f6c483c6a8d81d6950163bf9180c5ac4e278' },
   { version: 59, sha256: 'afd84d3b970d7149605b3f4aed80098139a45257b4b3ee2d292b71fa01d52694' },
   // The cap check also describes a Sparring Log entry (athleteContactCaps.ts); context unchanged.
-  { version: 60, sha256: '532aa3cc6ee59426febcb7a6bbc507eb02dd0006ad911fba5bc67a8fdd894844' },
+  { version: 60, sha256: 'd94bfb86262a041c0228b3b643046e32760590c07bb8da363c2b5d6f3e7719a0' },
 ];
 
 export type JobStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';

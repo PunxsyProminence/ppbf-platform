@@ -821,9 +821,9 @@ describe('the coach-set sparring cap on a staff save (OD-2026-10-04-004: warn, n
   beforeEach(async () => {
     await activeClient!.query(
       `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
-       values ($1, $2, 'coach', true)
+       values ($1, $3, 'coach', true), ($2, $3, 'organization_admin', true)
        on conflict (account_id, organization_id) do update set role = excluded.role, active_flag = true`,
-      [COACH, ORG],
+      [COACH, ADMIN, ORG],
     );
   });
 
@@ -837,11 +837,11 @@ describe('the coach-set sparring cap on a staff save (OD-2026-10-04-004: warn, n
     );
   }
 
-  async function logContact(as: PilotPrincipal, athleteId: string, value: number | null = 2) {
+  async function logContact(as: PilotPrincipal, athleteId: string, value: number | null = 2, kind = 'contact_level') {
     sequence += 1;
     const body = {
-      athleteId, contextId: `sparring_cap_${sequence}`, kind: 'contact_level', value, unit: 'level_0_3',
-      dimensions: { opponentStance: 'Orthodox' }, observedAt: new Date().toISOString(), idempotencyKey: `sparring_cap_${sequence}-contact_level`,
+      athleteId, contextId: `sparring_cap_${sequence}`, kind, value, unit: kind === 'contact_level' ? 'level_0_3' : 'count',
+      dimensions: { opponentStance: 'Orthodox' }, observedAt: new Date().toISOString(), idempotencyKey: `sparring_cap_${sequence}-${kind}`,
     };
     const answer = await post(as, body);
     const stored = (await activeClient!.query(
@@ -877,6 +877,26 @@ describe('the coach-set sparring cap on a staff save (OD-2026-10-04-004: warn, n
           + 'contact; at most 1 hard or open sparring sessions in any 7 days). Saved. The coach decides.',
       }] });
     }
+  });
+
+  test('punches taken are contact, whatever the contact level says: over a cap of no contact, on the log and as a fix', async () => {
+    await setCap(ORG, MINOR, 'none', null);
+    const over = { warnings: [expect.objectContaining({ kind: 'stage_above_cap' })] };
+    const none = await logContact(AS.coach(), MINOR, 0, 'punch_absorbed');
+    expect([none.stored, none.body]).toEqual([1, expect.not.objectContaining({ cap_check: expect.anything() })]);
+    expect((await logContact(AS.coach(), MINOR, 4, 'punch_absorbed')).body.cap_check).toEqual(over);
+    const fix = await post(AS.coach(), {
+      ...none.sent, value: 6, idempotencyKey: `${none.sent.idempotencyKey}-fix`, supersedesObservationId: none.body.observation.observationId,
+    });
+    expect([fix.status, fix.body.cap_check]).toEqual([200, over]);
+    expect(JSON.stringify((await logContact(AS.minor(), MINOR, 4, 'punch_absorbed')).body)).not.toMatch(/\bcap\b|cap_check/);
+  });
+
+  test('contact not answered against a cap of no contact: not checked, never "over"; a gym admin is told as a coach is', async () => {
+    await setCap(ORG, MINOR, 'none', null);
+    expect((await logContact(AS.coach(), MINOR, null)).body.cap_check.warnings).toEqual([expect.objectContaining({ kind: 'stage_not_recorded' })]);
+    const byAdmin = await logContact(AS.admin(), MINOR, 1);
+    expect([byAdmin.status, byAdmin.body.cap_check.warnings]).toEqual([200, [expect.objectContaining({ kind: 'stage_above_cap' })]]);
   });
 
   test('no cap set, a cleared cap, another athlete\'s cap and another gym\'s: no warning', async () => {

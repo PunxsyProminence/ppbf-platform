@@ -153,6 +153,15 @@ describe('an entry with neither a stage nor a type', () => {
       kind: 'stage_above_cap',
       message: "Above this athlete's cap: contact was recorded; the coach-set highest stage is No contact. Saved. The coach decides.",
     }]);
+    // With a weekly limit too: over, and only that limit called unchecked.
+    expect(checkEntryAgainstCap(cap({ highest_allowed_stage: 'none' }), logged, 0)).toEqual([
+      expect.objectContaining({ kind: 'stage_above_cap' }),
+      {
+        kind: 'days_not_counted',
+        message: 'The 7-day limit (at most 2 hard or open sparring sessions) was not checked: this record does not say '
+          + 'what kind of sparring it was. Saved. The coach decides.',
+      },
+    ]);
     // Contact not answered: not known, so not over.
     expect(kinds(checkEntryAgainstCap(noContact, { ...logged, contactRecorded: false }, 0))).toEqual(['stage_not_recorded']);
   });

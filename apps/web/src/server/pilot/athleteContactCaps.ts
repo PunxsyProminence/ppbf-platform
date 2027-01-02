@@ -335,7 +335,15 @@ export function checkEntryAgainstCap(
   }
 
   // With neither a stage nor a type, whether the entry was hard or open is not known.
-  if (most !== null && entry.contactStage === null && entry.sparringType === null) {
+  const mostUnknown = most !== null && entry.contactStage === null && entry.sparringType === null;
+  if (mostUnknown && warnings.length > 0) {
+    // Already over the highest stage: "cannot be checked against the cap" beside it would read as a contradiction.
+    warnings.push({
+      kind: 'days_not_counted',
+      message: `The 7-day limit (at most ${most} hard or open sparring sessions) was not checked: `
+        + `this record does not say what kind of sparring it was. ${DECIDES}`,
+    });
+  } else if (mostUnknown) {
     unchecked.push(`at most ${most} hard or open sparring sessions in any 7 days`);
   }
   if (unchecked.length > 0) {
