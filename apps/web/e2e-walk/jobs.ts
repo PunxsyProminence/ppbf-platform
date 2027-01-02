@@ -1,4 +1,4 @@
-/* The 37 jobs people do in this app, and three things that are not a job of one person (T1 to T3).
+/* The 37 jobs people do in this app, and five things that are not a job of one person (T1 to T5).
    The list is App Overwatch's, issue #3013, 2027-01-02. `first` marks the jobs inside the twelve that
    must all pass before the gym opens. */
 
@@ -49,9 +49,11 @@ export const JOBS: readonly Job[] = [
   { id: 'T1', title: 'The TV page shows today\'s class', first: true },
   { id: 'T2', title: 'SHADOW answers with its source; a pain or danger message reaches a coach', first: true },
   { id: 'T3', title: 'A dropped connection loses nothing: a class and a check-in', first: true },
+  { id: 'T4', title: 'After a sign-out, the next person on the same screen sees nothing of the last one\'s goals' },
+  { id: 'T5', title: 'Signed out in one tab, the other tab shows nothing of that person\'s goals' },
 ];
 
-/** The 37 are the jobs of a person; T1 to T3 are reported beside them. */
+/** The 37 are the jobs of a person; T1 to T5 are reported beside them. */
 export const IS_ONE_OF_THE_37 = (id: string) => !id.startsWith('T');
 
 /** What a job can say about itself besides passing or failing: walk.ts writes these, reporter.ts reads them. */

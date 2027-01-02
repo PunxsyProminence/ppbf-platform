@@ -175,7 +175,6 @@ job('CO3', async (walk) => {
   });
 
   await step('the coach home shows who is held or hurt before any tap', async () => {
-    walk.note('the coach home says itself "Holds and restrictions are not on this board yet" and links to Athlete Safety: a choice in the code (CoachHomeBoard.tsx), against the job text, which names the coach home');
     await page.goto('/coach/environment/intake-router');
     await expect(page.getByText(gymClass.title).first()).toBeVisible();
     await expect(page.getByText(/loading/i)).toHaveCount(0);
