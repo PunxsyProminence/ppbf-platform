@@ -80,7 +80,7 @@ import s from './Clipboards.module.css';
  * allowance of human-review tickets. A ticket that comes in after it is used up
  * is kept on a separate Overflow list (GET ?list=overflow) instead of being
  * dropped, where an existing limit bounds it (OD-2026-09-30-005): Film Study
- * tickets, and requests the chat limits turned away, are still only logged, and
+ * tickets, and requests sent past the chat limits, are still only logged, and
  * the line on screen says so. An Overflow ticket takes no allowance slot,
  * nothing alerts anyone about it, and the gym office count does not include it. The status tabs work on whichever list
  * is chosen, and an overflow ticket has the same exchange read and the same
@@ -167,7 +167,7 @@ const LIST_TABS: { value: ReviewList; label: string }[] = [
 
 /** Shown while the Overflow list is chosen (OD-2026-12-20-002). It says nobody was alerted, because nobody was. */
 const OVERFLOW_EXPLAINED =
-  "Overflow holds tickets that came in after the account's hourly review allowance was used up. They are not in the gym office count, and nothing alerted anyone when they arrived. Each stays open until someone handles it. Not every ticket past the allowance appears here: Film Study tickets, and messages the chat speed limit turned away, are kept only in the server log.";
+  "Overflow holds tickets that came in after the account's hourly review allowance was used up. They are not in the gym office count, and nothing alerted anyone when they arrived. Each stays open until someone handles it. Not every ticket past the allowance appears here: Film Study tickets, and messages sent after the chat speed limit was reached, are kept only in the server log.";
 
 /**
  * A next page that failed, or came back in a shape this page cannot read. The

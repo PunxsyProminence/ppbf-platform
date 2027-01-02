@@ -610,7 +610,7 @@ describe('the flagged exchange behind a ticket', () => {
  */
 describe('the Overflow list', () => {
   const OVERFLOW_LINE =
-    "Overflow holds tickets that came in after the account's hourly review allowance was used up. They are not in the gym office count, and nothing alerted anyone when they arrived. Each stays open until someone handles it. Not every ticket past the allowance appears here: Film Study tickets, and messages the chat speed limit turned away, are kept only in the server log.";
+    "Overflow holds tickets that came in after the account's hourly review allowance was used up. They are not in the gym office count, and nothing alerted anyone when they arrived. Each stays open until someone handles it. Not every ticket past the allowance appears here: Film Study tickets, and messages sent after the chat speed limit was reached, are kept only in the server log.";
 
   test('the normal list is chosen first, asks exactly what it asked before, and carries no overflow line', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ reviews: [] }));

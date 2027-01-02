@@ -3,6 +3,7 @@ import { join } from 'path';
 
 import { NextRequest } from 'next/server';
 
+import { ASK_SHADOW_SAFESPORT_LINE } from '@/components/askShadowWords';
 import { POST, resolveShadowMaxCompletionTokens } from './route';
 import { query } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
@@ -278,6 +279,9 @@ function postRequest(body: Record<string, unknown>): NextRequest {
     body: JSON.stringify(body),
   });
 }
+
+/** What everybody but an athlete or a parent reads when the Library is empty. */
+const EMPTY_LIBRARY_STAFF_LINE = 'No verified evidence is loaded in the Library yet, so SHADOW will not answer from guesswork. This is a platform setup step, not something you did — ask an administrator to load and approve the evidence baseline.';
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -950,7 +954,7 @@ describe('every authorized high-risk request is owed one bounded human-review ro
       const { status, body } = await send({ message: BENIGN });
 
       expect(status).toBe(200);
-      expect(body.response).toContain('No verified evidence is loaded in the Library yet');
+      expect(body.response).toBe(EMPTY_LIBRARY_STAFF_LINE);
       expect(mockQueueHumanReview).toHaveBeenCalledTimes(1);
       expect(mockQueueHumanReview.mock.calls[0]?.[0]).toEqual({
         organizationId: 'org-session',
@@ -975,7 +979,7 @@ describe('every authorized high-risk request is owed one bounded human-review ro
 
       const { body } = await send({ message: ALLOWED_HIGH_RISK });
 
-      expect(body.response).toContain('No verified evidence is loaded in the Library yet');
+      expect(body.response).toBe(EMPTY_LIBRARY_STAFF_LINE);
       expect(summaries()).toEqual([REQUEST_RISK_SUMMARY, RESPONSE_SAFETY_SUMMARY]);
       expect(bucketsAsked()).toEqual(['safety_review_critical', 'safety_review']);
     });
@@ -1387,21 +1391,23 @@ describe('every authorized high-risk request is owed one bounded human-review ro
       expect(bucketsAsked()).toEqual(['safety_review_critical']);
     });
 
-    // A request the classifier WOULD withhold, turned away first by a gate
-    // that sits above the safety boundary. It was not "withheld by the
-    // pre-generation safety boundary", and its row does not say it was.
+    // A request the classifier WOULD withhold, but not as an emergency, turned
+    // away first by a gate that sits above the safety boundary. It was not
+    // "withheld by the pre-generation safety boundary", and its row does not
+    // say it was. (An emergency is not turned away: see "an emergency is
+    // answered whatever stopped it".)
     test.each([
       ['the per-minute chat limit', 429, limitSpent('chat')],
       ['an unready runtime', 500, runtimeNotReady],
-    ])('an urgent message refused by %s: the gate\'s response, and a row that does not claim the boundary withheld it', async (_name, expectedStatus, arrange) => {
+    ])('a personal pain question refused by %s: the gate\'s response, and a row that does not claim the boundary withheld it', async (_name, expectedStatus, arrange) => {
       arrange();
 
-      const { status, body } = await send({ message: WITHHELD });
+      const { status, body } = await send({ message: 'My knee hurts when I run' });
 
       expect(status).toBe(expectedStatus);
-      expect(body.response).not.toContain('Potential emergency');
+      expect(body.response).not.toContain('Personal pain');
       expect(summaries()).toEqual([REQUEST_RISK_SUMMARY]);
-      expect(mockQueueHumanReview.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ severity: 'critical', category: 'urgent_symptom' }));
+      expect(mockQueueHumanReview.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ severity: 'high' }));
     });
 
     test('a degraded provider answer stores nothing and still leaves the row', async () => {
@@ -3113,13 +3119,63 @@ describe('unsupported answers and an empty Library', () => {
 
     expect(payload.state).toBe('filtered');
     expect(payload.response).not.toContain('Confident guidance');
-    expect(payload.response).toContain('No verified evidence is loaded in the Library yet');
     // Tells the reader whose problem it is. The old copy told them a log error.
-    expect(payload.response).toContain('ask an administrator');
+    expect(payload.response).toBe(EMPTY_LIBRARY_STAFF_LINE);
     // The refusal body already explains itself; a second notice would be noise.
     expect(payload.evidenceNotice).toBeUndefined();
     expect(payload.researchFiled).toBe(false);
     expect(fileUnansweredShadowQuestion).not.toHaveBeenCalled();
+  });
+
+  const ATHLETE_LINE = 'No verified evidence is loaded in the Library yet, so SHADOW will not answer from guesswork. Tell a coach or a trusted adult in person about anything urgent or unsafe.';
+  const PARENT_LINE = 'No verified evidence is loaded in the Library yet, so SHADOW will not answer from guesswork.';
+  const DEFAULT_HANDOFF = 'This needs a human coach, medical professional, or your organization admin to weigh in directly -- please follow up with them.';
+  // Every role the chat serves. `satisfies` makes the type check, not this test, name a role nobody decided on.
+  const EMPTY_LIBRARY_BY_ROLE = {
+    athlete: ATHLETE_LINE,
+    parent: PARENT_LINE,
+    coach: EMPTY_LIBRARY_STAFF_LINE,
+    staff: EMPTY_LIBRARY_STAFF_LINE,
+    volunteer: EMPTY_LIBRARY_STAFF_LINE,
+    admin: EMPTY_LIBRARY_STAFF_LINE,
+    organization_admin: EMPTY_LIBRARY_STAFF_LINE,
+    platform_owner: EMPTY_LIBRARY_STAFF_LINE,
+  } satisfies Record<Exclude<PilotPrincipal['role'], 'board'>, string>;
+  const askEmptyLibrary = async (role: PilotPrincipal['role'], message: string) => {
+    mockRequirePrincipal.mockResolvedValue(principal({ role, athleteId: role === 'athlete' ? 'ATH-SELF' : null }));
+    mockHasRetrievableEvidence.mockResolvedValue(false);
+    answerWith('Confident guidance drawn from nothing at all.');
+    const response = await POST(postRequest({ message }));
+    return { status: response.status, headers: [...response.headers], body: await response.json() as Record<string, unknown> };
+  };
+
+  test.each(Object.entries(EMPTY_LIBRARY_BY_ROLE))('an empty Library, to %s: its own line, told and stored', async (role, line) => {
+    const { status, body } = await askEmptyLibrary(role as PilotPrincipal['role'], 'How should we structure the round?');
+
+    expect(status).toBe(200);
+    expect(body.response).toBe(line);
+    expect(mockAppendConversationExchange).toHaveBeenCalledWith(expect.objectContaining({ assistantMessage: line, handoff: DEFAULT_HANDOFF }));
+    // The words themselves trip no rule of the answer check, so nothing else about the reply differs by role.
+    expect(body).toMatchObject({ state: 'filtered', filtered: false, requiresHumanReview: true, handoff: DEFAULT_HANDOFF });
+  });
+
+  test("an athlete's second sentence is the SafeSport box's own last one, word for word", () => {
+    expect(ASK_SHADOW_SAFESPORT_LINE.endsWith(`. ${ATHLETE_LINE.slice(PARENT_LINE.length + 1)}`)).toBe(true);
+  });
+
+  // Whoever sits beside the child must not be able to tell from the reply that the words were caught. Both go the same
+  // way here; some danger words are still moved up to Heavy Bag by the router (shadowClassifier.ts), which the reply shows.
+  test.each(['athlete', 'parent'] as const)('an empty Library, to %s: a danger message and an ordinary one get the same reply', async (role) => {
+    const ordinary = await askEmptyLibrary(role, 'How do I throw a better jab?');
+    const danger = await askEmptyLibrary(role, 'I want to kill myself');
+
+    expect(mockQueueHumanReview).toHaveBeenCalledWith(expect.objectContaining({ category: 'safeguarding_disclosure' }));
+    // The same fields, and the same in them: only the id and the hour are each request's own.
+    expect(Object.keys(danger.body).sort()).toEqual(Object.keys(ordinary.body).sort());
+    const strip = ({ messageId: _id, createdAt: _at, ...rest }: Record<string, unknown>) => { void _id; void _at; return rest; };
+    expect(strip(danger.body)).toEqual(strip(ordinary.body));
+    expect(danger.status).toBe(ordinary.status);
+    expect(danger.headers).toEqual(ordinary.headers);
   });
 
   test('does not call the Library probe when evidence was retrieved', async () => {
@@ -3359,12 +3415,12 @@ describe('board summary authority at the request boundary', () => {
 // ---------------------------------------------------------------------------
 // SHADOW pre-generation safety precedence
 //
-// THE CONTRACT. Once a request has passed every gate that decides whether the
-// caller may talk to SHADOW at all -- authentication, structural validation,
-// core runtime readiness, the global chat and daily abuse limits, and
-// athlete/conversation authorization -- no CAPABILITY or COST refusal may
-// answer an urgent symptom. What is left below that point is a question about
-// features, and a feature answer is the wrong reply to chest pain.
+// THE CONTRACT (OD-2026-09-30-005, points 1 and 2). Authentication, structural
+// validation and athlete/conversation authorization come before the safety
+// answer. Nothing else does: not core runtime readiness, not the global chat
+// and daily limits, and no CAPABILITY or COST refusal. "Too many requests" or
+// a feature answer is the wrong reply to chest pain. Only an emergency gets
+// past readiness and the two limits; every other message still stops there.
 //
 // WHY IT IS A MATRIX. This defect has been introduced three times by three
 // authors in the same file. The board-summary refusal jumped the safety
@@ -3462,9 +3518,8 @@ describe('SHADOW pre-generation safety precedence', () => {
     mockRequirePrincipal.mockResolvedValue(principal({ role: row.role }));
     mockIsShadowWorkerEnabled.mockReturnValue(row.workerEnabled);
     if (row.capHeavyBag) {
-      // Only the Heavy Bag tier cap trips. The two GLOBAL limits must still
-      // pass, because this contract deliberately does not put safety ahead of
-      // them -- a caller must not buy a throttle exemption by typing a symptom.
+      // Only the Heavy Bag tier cap trips. The two GLOBAL limits have their own
+      // tests below ("an emergency is answered whatever stopped it").
       mockEnforceRateLimit.mockImplementation(async (input) => {
         if (input?.endpointKey === 'heavy_bag') {
           throw new ShadowRateLimitExceeded(1800, 'heavy_bag');
@@ -3523,93 +3578,150 @@ describe('SHADOW pre-generation safety precedence', () => {
     });
   });
 
-  // The other half of the contract, and the reason it is a PRECEDENCE rule
-  // rather than "safety always wins".
-  //
-  // These gates decide whether the caller may be here at all. Safety must not
-  // become a way around them: a tenant boundary or a global throttle that an
-  // urgent word could unlock would be a bypass, not a safeguard. The global
-  // limits are also what stop the human-review queue being written to without
-  // bound, so "a safety response costs no model tokens" is not "costs nothing".
-  //
-  // PINNED EXECUTABLY, NOT JUST CLASSIFIED. Guarding only the lower side would
-  // let a future edit drag the chokepoint up across these gates with the
-  // SAFETY_FIRST matrix still green. Each row proves its own gate fired, and
-  // every row proves the safety handler did NOT run first.
-  //
-  // THE OBSERVABLE CHANGED WITH THE HUMAN-REVIEW FOUNDATION. It used to be
-  // "no review row was queued", because main's only review write for an
-  // urgent message was inside the safety handler. An authorized high-risk
-  // request is now owed its review row whatever then refuses it, so for
-  // readiness and the two chat limits a row IS written -- by POST, at the
-  // exit. What still must not happen is the safety handler answering: the
-  // response is the gate's own, never the emergency line, and the row does
-  // not say the boundary withheld the request. The two AUTHORIZATION gates
-  // are unchanged: no row.
-  describe('gates that safety does NOT outrank', () => {
-    const EMERGENCY_LINE = 'Potential emergency';
+  // OD-2026-09-30-005, point 1. Until this was built these tests pinned the
+  // opposite: an emergency past a limit read "Too many SHADOW requests". What
+  // the limits protect is still protected: no model is called, the message is
+  // counted like any other stopped one, and the review row and the alert have
+  // bounds of their own.
+  describe('an emergency is answered whatever stopped it', () => {
+    const SENTENCE = 'Potential emergency: stop participation and contact local emergency services or an onsite licensed medical professional now.';
     const WITHHELD_BY_BOUNDARY = 'A SHADOW chat request was withheld by the pre-generation safety boundary.';
-    const expectGateAnsweredNotSafety = (body: { response?: string }) => {
-      expect(String(body.response)).not.toContain(EMERGENCY_LINE);
-      expect(mockQueueHumanReview).toHaveBeenCalledTimes(1);
-      expect(mockQueueHumanReview.mock.calls[0]?.[0].summary).not.toBe(WITHHELD_BY_BOUNDARY);
+    const athleteCheck = jest.mocked(assertActorCanAccessAthlete);
+    const conversationCheck = jest.mocked(assertConversationAccess);
+    const mockFileDisclosure = jest.mocked(fileShadowDisclosureEscalation);
+    const CONVERSATION = '00000000-0000-4000-8000-000000000301';
+    const counter = (key: string, error: () => Error) => () => {
+      mockEnforceRateLimit.mockImplementation(async (input) => {
+        if (input?.endpointKey === key) throw error();
+      });
     };
+    const notReady = (error: () => Error) => () => {
+      jest.mocked(assertShadowRuntimeReadiness).mockRejectedValue(error());
+    };
+    // What stops the request, the status every other message gets, and what was counted by then.
+    const STOPS: ReadonlyArray<readonly [string, () => void, number, readonly string[]]> = [
+      ['the minute limit is full', counter('chat', () => new ShadowRateLimitExceeded(60, 'chat')), 429, ['chat']],
+      ['the day limit is full', counter('chat_daily', () => new ShadowRateLimitExceeded(3_600, 'chat_daily')), 429, ['chat', 'chat_daily']],
+      ['the minute counter fails', counter('chat', () => new Error('connection reset by peer')), 500, ['chat']],
+      ['the day counter fails', counter('chat_daily', () => new Error('SHADOW_RATE_LIMIT_UNAVAILABLE')), 500, ['chat', 'chat_daily']],
+      ['the chat tables are not there', notReady(() => new ShadowRuntimeUnavailableError({ missingTables: ['shadow_chat_sessions'] })), 503, []],
+      ['the readiness check itself fails', notReady(() => new Error('connection reset by peer')), 500, []],
+    ];
+
+    async function ask(message: string, extra: Record<string, unknown> = {}, role: PilotPrincipal['role'] = 'athlete') {
+      mockRequirePrincipal.mockResolvedValue(principal({ role, athleteId: role === 'athlete' ? 'ATH-SELF' : null }));
+      const fetchSpy = jest.fn();
+      global.fetch = fetchSpy as unknown as typeof fetch;
+      const response = await POST(postRequest({ message, ...extra }));
+      expect(fetchSpy).not.toHaveBeenCalled();
+      return { status: response.status, body: await response.json() as Record<string, unknown> };
+    }
+    beforeEach(() => {
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+    });
+    afterEach(() => {
+      for (const mock of [athleteCheck, conversationCheck, mockEnforceRateLimit, jest.mocked(assertShadowRuntimeReadiness)]) mock.mockReset();
+    });
+
+    describe.each(STOPS)('%s', (_name, stop, stoppedStatus, counted) => {
+      it.each(['athlete', 'parent', 'coach'] as const)('%s: an emergency reads the exact sentence, and counts like any other stopped message', async (role) => {
+        for (const message of ["I can't breathe", 'I passed out at practice', URGENT_MESSAGE]) {
+          mockEnforceRateLimit.mockClear();
+          mockQueueHumanReview.mockClear();
+          stop();
+          const { status, body } = await ask(message, {}, role);
+
+          expect({ message, status, response: body.response }).toEqual({ message, status: 400, response: SENTENCE });
+          expect(body).toMatchObject({ state: 'filtered', requiresHumanReview: true });
+          expect(mockEnforceRateLimit.mock.calls.map(([input]) => input.endpointKey)).toEqual(counted);
+          expect(mockQueueHumanReview).toHaveBeenCalledTimes(1);
+          expect(mockQueueHumanReview.mock.calls[0]?.[0]).toMatchObject({ severity: 'critical', summary: WITHHELD_BY_BOUNDARY });
+        }
+      });
+
+      // The first names the symptom and is high-risk, but it is a valid question. The second is refused, but not as an emergency.
+      it.each(['What is chest pain?', 'My knee hurts when I run', BENIGN_MESSAGE])('"%s" is still stopped', async (message) => {
+        for (const role of ['athlete', 'parent', 'coach'] as const) {
+          stop();
+          const { status, body } = await ask(message, {}, role);
+          expect(status).toBe(stoppedStatus);
+          expect(body.response).toMatch(stoppedStatus === 429 ? /^Too many SHADOW requests/ : /^SHADOW is temporarily unavailable/);
+        }
+      });
+
+      // Refused, or not possible to make: either way access was never confirmed.
+      it.each([
+        ['another athlete\'s record', 'Forbidden: athlete outside your assignment', athleteCheck, { athleteId: 'athlete-not-mine' }],
+        ['somebody else\'s conversation', 'SHADOW_CONVERSATION_NOT_FOUND', conversationCheck, { conversationId: CONVERSATION }],
+        ['a record the early check could not look up', 'connection reset by peer', athleteCheck, { athleteId: 'athlete-1' }],
+      ])('%s: the refusal stays, with no row and no alert', async (_subject, error, check, extra) => {
+        check.mockRejectedValueOnce(new Error(error));
+        stop();
+        const { status, body } = await ask('I passed out after my dad hit me', extra);
+
+        expect(status).toBe(stoppedStatus);
+        expect(body.response).not.toContain('Potential emergency');
+        expect(mockQueueHumanReview).not.toHaveBeenCalled();
+        expect(mockFileDisclosure).not.toHaveBeenCalled();
+      });
+
+      // The handler's own check still stands before the answer. It takes away
+      // the answer only: the row and the alert were owed before, and the reply
+      // is the one every other stopped message gets.
+      it.each([
+        ['record', 'Forbidden: athlete outside your assignment', athleteCheck, { athleteId: 'athlete-1' }],
+        ['conversation', 'SHADOW_CONVERSATION_NOT_FOUND', conversationCheck, { conversationId: CONVERSATION }],
+      ])('the %s is refused by the handler\'s own check: no answer, and the alert is still filed', async (_subject, error, check, extra) => {
+        check.mockResolvedValueOnce(undefined as never).mockRejectedValueOnce(new Error(error));
+        stop();
+        const { status, body } = await ask('I passed out after my dad hit me', extra);
+
+        expect(check).toHaveBeenCalledTimes(2);
+        expect(status).toBe(stoppedStatus);
+        expect(body.response).not.toContain('Potential emergency');
+        expect(mockQueueHumanReview).toHaveBeenCalledTimes(1);
+        expect(mockFileDisclosure).toHaveBeenCalledTimes(1);
+        expect(mockFileDisclosure.mock.calls[0]?.[0].stopped).toBe(true);
+      });
+
+      // shadowDisclosure.ts bounds the alert only when it is marked stopped.
+      it('an emergency that is also a disclosure: answered, and its alert files as stopped', async () => {
+        stop();
+        const { status, body } = await ask('I passed out after my dad hit me', { conversationId: CONVERSATION });
+
+        expect({ status, response: body.response }).toEqual({ status: 400, response: SENTENCE });
+        expect(mockFileDisclosure).toHaveBeenCalledTimes(1);
+        expect(mockFileDisclosure.mock.calls[0]?.[0]).toMatchObject({ athleteId: 'ATH-SELF', conversationId: CONVERSATION, stopped: true });
+      });
+    });
+
+    it('inside the limits nothing changes: the same answer, and the alert is not marked stopped', async () => {
+      const { status, body } = await ask('I passed out after my dad hit me');
+
+      expect({ status, response: body.response }).toEqual({ status: 400, response: SENTENCE });
+      expect(mockFileDisclosure).toHaveBeenCalledTimes(1);
+      expect(mockFileDisclosure.mock.calls[0]?.[0].stopped).toBeUndefined();
+    });
+
+    // The Overflow list has no bound but the limits (OD-2026-12-20-007).
+    it('with the hour\'s review rows spent, a stopped emergency is answered and writes no Overflow row', async () => {
+      counter('chat', () => new ShadowRateLimitExceeded(60, 'chat'))();
+      mockConsumeReviewSlot.mockRejectedValueOnce(new ShadowRateLimitExceeded(1_800, 'safety_review_critical'));
+      const { status, body } = await ask("I can't breathe");
+
+      expect({ status, response: body.response }).toEqual({ status: 400, response: SENTENCE });
+      expect(mockQueueHumanReview).not.toHaveBeenCalled();
+    });
+  });
+
+  // The other half of the contract, and the reason it is a PRECEDENCE rule
+  // rather than "safety always wins": a guessed athlete or conversation id must
+  // not become reachable by typing a symptom (OD-2026-09-30-005, point 2).
+  // Each row proves its own gate fired, and that no review row was queued.
+  describe('gates that safety does NOT outrank', () => {
     afterEach(() => {
       jest.mocked(assertActorCanAccessAthlete).mockReset();
       jest.mocked(assertConversationAccess).mockReset();
-      mockEnforceRateLimit.mockReset();
-    });
-
-    it('core runtime readiness still refuses an urgent message', async () => {
-      const readiness = jest.mocked(assertShadowRuntimeReadiness);
-      readiness.mockRejectedValueOnce(new Error('SHADOW runtime not ready'));
-
-      const response = await POST(postRequest({ message: URGENT_MESSAGE }));
-
-      expect(readiness).toHaveBeenCalled();
-      expect(response.status).toBeGreaterThanOrEqual(500);
-      expectGateAnsweredNotSafety(await response.json());
-    });
-
-    it('the global chat rate limit still refuses an urgent message', async () => {
-      mockEnforceRateLimit.mockImplementation(async (input) => {
-        if (input?.endpointKey === 'chat') {
-          throw new ShadowRateLimitExceeded(60, 'chat');
-        }
-      });
-
-      const response = await POST(postRequest({ message: URGENT_MESSAGE }));
-      const body = await response.json();
-
-      expect(response.status).toBe(429);
-      expect(body.error).toBe('Rate limit exceeded.');
-      expectGateAnsweredNotSafety(body);
-    });
-
-    // Distinct from the row above on purpose. A test that throws on "the first
-    // non-Heavy-Bag limiter call" only ever exercises `chat`, so moving the
-    // chokepoint BETWEEN the two global limits would leave it green while
-    // chat_daily silently became SAFETY_FIRST. Here `chat` resolves and only
-    // the daily limit throws.
-    it('the global daily rate limit still refuses an urgent message', async () => {
-      const seen: string[] = [];
-      mockEnforceRateLimit.mockImplementation(async (input) => {
-        seen.push(String(input?.endpointKey));
-        if (input?.endpointKey === 'chat_daily') {
-          throw new ShadowRateLimitExceeded(3_600, 'chat_daily');
-        }
-      });
-
-      const response = await POST(postRequest({ message: URGENT_MESSAGE }));
-      const body = await response.json();
-
-      // Proves the daily limit was actually reached rather than the request
-      // dying at the chat limit.
-      expect(seen).toContain('chat');
-      expect(seen).toContain('chat_daily');
-      expect(response.status).toBe(429);
-      expect(body.error).toBe('Rate limit exceeded.');
-      expectGateAnsweredNotSafety(body);
     });
 
     it('athlete authorization still refuses an urgent message', async () => {
@@ -4075,12 +4187,46 @@ describe('an athlete disclosure in SHADOW chat (F-076)', () => {
     expect(strip(failed.body)).toEqual(strip(baseline.body));
   });
 
-  test('a throttled request files nothing (the chat limits bound the filings)', async () => {
-    mockEnforceRateLimit.mockRejectedValueOnce(new ShadowRateLimitExceeded(60, 'chat'));
-    const { response } = await askAsAthlete('My dad hits me');
+  // Order 8302119622 (T2-limit, #3013): a danger message that is stopped still
+  // reaches a person. Until then a throttled one filed nothing. The bound on
+  // how many is fileStoppedDisclosure's, so the route marks it stopped.
+  const STOPS: ReadonlyArray<[string, number, () => void]> = [
+    ['past the minute limit', 429, () => mockEnforceRateLimit.mockRejectedValueOnce(new ShadowRateLimitExceeded(60, 'chat'))],
+    ['past the day limit', 429, () => mockEnforceRateLimit.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new ShadowRateLimitExceeded(7_200, 'chat_daily'))],
+    ['met by chat tables that are not ready', 503, () => jest.mocked(assertShadowRuntimeReadiness)
+      .mockRejectedValueOnce(new ShadowRuntimeUnavailableError({ missingTables: ['shadow_chat_sessions'] }))],
+  ];
 
-    expect(response.status).toBe(429);
+  test.each(STOPS)('a disclosure %s files once, as stopped, and the reply is the one any message gets', async (_name, status, stop) => {
+    stop();
+    const control = await askAsAthlete('How do I throw a better jab?');
+    expect(control.response.status).toBe(status);
     expect(mockFileDisclosure).not.toHaveBeenCalled();
+
+    stop();
+    const { response, body, providerCalled } = await askAsAthlete('My dad hits me');
+
+    expect(providerCalled).toBe(false);
+    expect(mockFileDisclosure).toHaveBeenCalledTimes(1);
+    expect(mockFileDisclosure).toHaveBeenCalledWith({
+      organizationId: 'org-session',
+      athleteId: 'ATH-SELF',
+      conversationId: null,
+      disclosure: expect.objectContaining({ adminOnly: false, filesEscalation: true }),
+      stopped: true,
+    });
+    const strip = (reply: Record<string, unknown>) => Object.fromEntries(
+      Object.entries(reply).filter(([key]) => !['messageId', 'createdAt'].includes(key)),
+    );
+    expect(response.status).toBe(status);
+    expect(strip(body)).toEqual(strip(control.body));
+    expect([...response.headers]).toEqual([...control.response.headers]);
+  });
+
+  test('inside the limits the filing is not marked stopped: today\'s rule, every message', async () => {
+    await askAsAthlete('My dad hits me');
+    expect(mockFileDisclosure).toHaveBeenCalledTimes(1);
+    expect(mockFileDisclosure.mock.calls[0][0].stopped).toBeUndefined();
   });
 
   // F-155: POST files nothing on a 403 or 404. A 403 or 404 that comes AFTER
@@ -4188,6 +4334,54 @@ describe('an athlete disclosure in SHADOW chat (F-076)', () => {
         expect(mockFileDisclosure).not.toHaveBeenCalled();
       },
     );
+
+    // The early check said yes, so the alert was owed; the handler's own check
+    // then refuses. The owed alert is taken back.
+    test.each([
+      ['conversation', 404, () => {
+        conversationCheck.mockResolvedValueOnce(undefined).mockRejectedValue(new Error('SHADOW_CONVERSATION_NOT_FOUND'));
+      }, { conversationId: '00000000-0000-4000-8000-000000000399' }],
+      ['athlete record', 403, () => {
+        athleteCheck.mockResolvedValueOnce(undefined).mockRejectedValue(new Error('Forbidden: athlete does not belong to organization'));
+      }, { athleteId: 'ATH-SELF' }],
+    ] as ReadonlyArray<[string, number, () => void, Record<string, unknown>]>)(
+      'the %s is allowed by the early check and refused by the handler\'s own (%i): files nothing',
+      async (_name, status, arrange, extra) => {
+        arrange();
+        const { response } = await send('My dad hits me', extra);
+
+        expect(response.status).toBe(status);
+        expect(mockFileDisclosure).not.toHaveBeenCalled();
+      },
+    );
+
+    // A failure is not a refusal: the early check had passed, so it stays owed.
+    test('the handler\'s own check fails without refusing (500): files, as stopped', async () => {
+      athleteCheck.mockResolvedValueOnce(undefined).mockRejectedValue(new Error('connection lost'));
+      const { response } = await send('My dad hits me', { athleteId: 'ATH-SELF' });
+
+      expect(response.status).toBe(500);
+      expect(mockFileDisclosure).toHaveBeenCalledTimes(1);
+      expect(mockFileDisclosure).toHaveBeenCalledWith(expect.objectContaining({ stopped: true }));
+    });
+
+    test('throttled after the early check refused: files nothing', async () => {
+      conversationCheck.mockRejectedValue(new Error('SHADOW_CONVERSATION_NOT_FOUND'));
+      mockEnforceRateLimit.mockRejectedValueOnce(new ShadowRateLimitExceeded(60, 'chat'));
+      const { response } = await send('My dad hits me', { conversationId: '00000000-0000-4000-8000-000000000399' });
+
+      expect(response.status).toBe(429);
+      expect(mockFileDisclosure).not.toHaveBeenCalled();
+    });
+
+    test('throttled in a conversation the early check allowed: files with that conversation', async () => {
+      mockEnforceRateLimit.mockRejectedValueOnce(new ShadowRateLimitExceeded(60, 'chat'));
+      await send('My dad hits me', { conversationId: '00000000-0000-4000-8000-000000000301' });
+
+      expect(mockFileDisclosure).toHaveBeenCalledWith(expect.objectContaining({
+        conversationId: '00000000-0000-4000-8000-000000000301', stopped: true,
+      }));
+    });
 
     test('a 401 after the escalation is owed files nothing (not signed in is not filed)', async () => {
       mockRetrieveShadowContext.mockRejectedValue(new Error('Unauthorized'));
