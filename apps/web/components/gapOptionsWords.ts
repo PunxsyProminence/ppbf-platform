@@ -112,7 +112,7 @@ const NOT_CHECKED: Words<NotOrderedReason['reason']> = {
   hard_open_days_not_counted: `Not checked against ${SEVEN_DAYS}: this athlete’s hard and open days could not be counted.`,
   // The parts that are known were compared, so a limit it passes can stand beside either of these.
   contact_level_not_known: 'Not fully checked against the contact limits: a contact level in it is not known.',
-  free_text_item: 'Not fully checked against the contact limits: a step is typed in words.',
+  free_text_item: 'Not fully checked against the contact limits: a step names no drill from the library.',
 };
 const records = (from: Row) => (whole(from.count) === 1 ? '1 earlier record' : `${whole(from.count)} earlier records`);
 const NOTES: Words<GatherNote['note']> = {
@@ -122,7 +122,7 @@ const NOTES: Words<GatherNote['note']> = {
   linked_drill_hidden: 'One or more drills linked as an easier or harder option are hidden in the Drill Library, so they were not brought in.',
   no_demand_level_above: (from) => `There is no level above ${wordOf(LEVELS, from.demandLevel)}.`,
   next_demand_level_not_on_drill: (from) => `The drill you picked, version ${whole(from.version)}, has no level ${wordOf(LEVELS, from.demandLevel)}.`,
-  next_demand_level_hidden: (from) => `The next level up, ${wordOf(LEVELS, from.demandLevel)}, was not added: the drill you picked is hidden in the Drill Library.`,
+  next_demand_level_hidden: (from) => `The next level up, ${wordOf(LEVELS, from.demandLevel)}, was not added as something harder: the drill you picked is hidden in the Drill Library.`,
   earlier_work_not_read_yet: 'This athlete’s earlier work was not read.',
   earlier_work_cannot_be_identified: 'Which work was done for this cannot be identified.',
   earlier_work_names_no_option: (from) => `${records(from)} on this: what was used is not recorded.`,
@@ -209,9 +209,10 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
   const drills = rows(body.drills).map((drill) => ({ drill, held: drill.held === null ? null : row(drill.held) }));
   const gymRules = new Map(rows(body.gymStopRules).map((rule) => [text(rule.id), text(rule.text)]));
   const heldAt = (from: Row) => (drills.find(({ drill }) => drill.lineage === from.lineage && drill.version === from.version && drill.level === from.demandLevel) ?? unknown()).held;
-  // By the newest version on the list: a drill can be renamed between two.
+  // By the newest version on the list: a drill can be renamed between two. The one picked for something harder need not be on it.
+  const picked = body.harderThan === null ? null : text(row(body.harderThan).lineage);
   const nameOf: NameOf = (lineage) => text(drills.filter(({ drill, held }) => drill.lineage === text(lineage) && held !== null)
-    .sort((x, y) => whole(y.drill.version) - whole(x.drill.version))[0]?.held?.name ?? 'another drill');
+    .sort((x, y) => whole(y.drill.version) - whole(x.drill.version))[0]?.held?.name ?? (lineage === picked ? 'the drill you picked' : 'another drill'));
   const stopRules = (held: Row | null): string[] => {
     if (held === null) return ['Not known: your gym no longer has this version.'];
     const own = (Array.isArray(held.stopRules) ? held.stopRules : unknown()).map((rule) => written(rule)).filter(Boolean);
@@ -224,7 +225,7 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
 
   const stepInWords = (step: Row): Part => {
     const title = `Step ${whole(step.ordinal)}: `;
-    if (step.drill === null) return { title: `${title}typed in words`, lines: ['The app cannot check it. Open the workout to read it.'], stopRules: ['Not known: this step names no drill.'] };
+    if (step.drill === null) return { title: `${title}no library drill named`, lines: ['The app cannot check it. Open the workout to read it.'], stopRules: ['Not known: this step names no drill.'] };
     const drill = row(step.drill);
     const held = heldAt(drill);
     // One the contact scale does not have is not known, as the limits' check takes it.
@@ -290,7 +291,9 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
       : text(now.row) && `${value(now.value)}${now.setOn === null ? '' : ` (set ${formatGymDay(text(now.setOn)) ?? unknown()})`}`;
     return { text: `${name}: ${state}`, href: page(now.whereSet) };
   });
-  const changed = (Array.isArray(body.changed) ? body.changed : unknown()).map(limitName);
+  const changed: unknown[] = Array.isArray(body.changed) ? body.changed : unknown();
+  // The app checks an option against these two only.
+  const checkedBefore = changed.some((limit) => limit === 'highest_allowed_stage' || limit === 'max_hard_open_sessions_per_7_days');
   const askFor = (Array.isArray(body.askFor) ? body.askFor : unknown()).map((limit): Line => ({
     text: `${limitName(limit)} is not set for this athlete, who is under 18, and something here spars or may. Please set it.`, href: page(row(limitsNow[limit]).whereSet),
   }));
@@ -306,7 +309,7 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
     ].filter(Boolean),
     limits: [
       ...askFor, ...limitLines,
-      ...(changed.length > 0 ? [{ text: `Set or ended since this list was made: ${changed.join('; ')}. The options were checked against the limits as they were then. Press “Show options” for a new list.` }] : []),
+      ...(changed.length > 0 ? [{ text: `Set or ended since this list was made: ${changed.map(limitName).join('; ')}.${checkedBefore ? ' The options were checked against the contact limits as they were then. Press “Show options” for a new list.' : ''}` }] : []),
       ...(['heat_exposure_minutes_per_session', 'supervision'].some((limit) => !['not_set', 'not_read'].includes(text(row(limitsNow[limit]).row)))
         ? [{ text: 'The app cannot check an option against heat or supervision. The limit is here, above the list.' }] : []),
     ],

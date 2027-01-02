@@ -90,7 +90,7 @@ const NOT_CHECKED: Record<NotOrderedReason['reason'], [Row, string]> = {
   no_7_day_number: [{}, 'Not checked against hard or open sessions in any 7 days: no number is set for this athlete.'],
   hard_open_days_not_counted: [{}, 'Not checked against hard or open sessions in any 7 days: this athlete’s hard and open days could not be counted.'],
   contact_level_not_known: [{}, 'Not fully checked against the contact limits: a contact level in it is not known.'],
-  free_text_item: [{}, 'Not fully checked against the contact limits: a step is typed in words.'],
+  free_text_item: [{}, 'Not fully checked against the contact limits: a step names no drill from the library.'],
 };
 const SLIP_C = { lineage: 'slip', version: 2, demandLevel: 'C' };
 const NOTES: Record<GatherNote['note'], [Row, string]> = {
@@ -100,7 +100,7 @@ const NOTES: Record<GatherNote['note'], [Row, string]> = {
   linked_drill_hidden: [{ lineage: 'x' }, 'One or more drills linked as an easier or harder option are hidden in the Drill Library, so they were not brought in.'],
   no_demand_level_above: [{ demandLevel: 'C' }, 'There is no level above Harder (C).'],
   next_demand_level_not_on_drill: [SLIP_C, 'The drill you picked, version 2, has no level Harder (C).'],
-  next_demand_level_hidden: [SLIP_C, 'The next level up, Harder (C), was not added: the drill you picked is hidden in the Drill Library.'],
+  next_demand_level_hidden: [SLIP_C, 'The next level up, Harder (C), was not added as something harder: the drill you picked is hidden in the Drill Library.'],
   earlier_work_not_read_yet: [{}, 'This athlete’s earlier work was not read.'],
   earlier_work_cannot_be_identified: [{}, 'Which work was done for this cannot be identified.'],
   earlier_work_names_no_option: [{ count: 1 }, '1 earlier record on this: what was used is not recorded.'],
@@ -155,6 +155,13 @@ describe('each code in plain words', () => {
   test.each(entries(NOTES))('about the list: %s', (note, [row, words]) => {
     expect(listed({ notes: [{ note, ...row }] }).notes).toEqual([note === 'uncoded_drills' ? { text: words, href: '/coach/drills' } : { text: words }]);
   });
+  test('the drill picked for something harder is named as that when the list does not hold it, and a level that is none is said', () => {
+    const note = { note: 'newer_version_level_not_on_drill', lineage: 'upper', version: 2, demandLevel: 'C' };
+    const said = (harderThan: Row | null, over: Row = {}) => listed({ harderThan, notes: [{ ...note, ...over }] }).notes[0].text;
+    expect(said({ lineage: 'upper', version: 1, demandLevel: 'B' })).toBe('Version 2 of the drill you picked has no level Harder (C), so nothing newer is listed for that.');
+    expect(said(null)).toBe('Version 2 of another drill has no level Harder (C), so nothing newer is listed for that.');
+    expect(said(null, { lineage: 'slip', demandLevel: null })).toBe('Version 2 of Slip and return has no form without a level, so nothing newer is listed for that.');
+  });
   test('one thing said twice is one sentence, and no drill without a skill is not said', () => {
     const hidden = { note: 'linked_drill_hidden', lineage: 'x' };
     expect(listed({ notes: [hidden, { ...hidden, lineage: 'y' }, { note: 'uncoded_drills', count: 0 }] }).notes).toEqual([{ text: NOTES.linked_drill_hidden[1] }]);
@@ -205,10 +212,12 @@ describe('what stands above the list', () => {
       { text: 'Supervision the coach requires: Two coaches on the floor (set October 30, 2026)', href: '/coach/sparring-exposure#athlete-limits' },
       { text: 'Highest stage: Conditioned contact (set October 30, 2026)', href: '/coach/sparring-exposure#sparring-caps' },
       { text: 'Hard or open sessions in any 7 days: could not be read', href: '/coach/sparring-exposure#sparring-caps' },
-      { text: 'Set or ended since this list was made: Supervision the coach requires; Highest stage. The options were checked against the limits as they were then. Press “Show options” for a new list.' },
+      { text: 'Set or ended since this list was made: Supervision the coach requires; Highest stage. The options were checked against the contact limits as they were then. Press “Show options” for a new list.' },
       { text: 'The app cannot check an option against heat or supervision. The limit is here, above the list.' },
     ]);
     expect(listed().limits).toHaveLength(5);
+    // Nothing was checked against heat, supervision or weight cut: a new list would say the same.
+    expect(listed({ changed: ['supervision'] }).limits.at(-1)).toEqual({ text: 'Set or ended since this list was made: Supervision the coach requires.' });
   });
   test('a limit of 0 is 0, and heat alone brings the line that the app cannot check it', () => {
     const zero = (name: LimitName) => limit(name, { row: 'id', value: 0, setOn: '2026-10-30' });
@@ -270,7 +279,7 @@ describe('an option', () => {
       steps: [
         { title: 'Step 1: Slip and return, version 2, Standard (B)', stopRules: ['Stop if they turn away.', 'Stop on any injury.'],
           lines: ['Contact: Light technical contact; at this level, Conditioned contact.', 'At this level: A partner throws one jab.', 'Your gym runs it.'] },
-        { title: 'Step 2: typed in words', lines: ['The app cannot check it. Open the workout to read it.'], stopRules: ['Not known: this step names no drill.'] },
+        { title: 'Step 2: no library drill named', lines: ['The app cannot check it. Open the workout to read it.'], stopRules: ['Not known: this step names no drill.'] },
       ],
     });
   });
