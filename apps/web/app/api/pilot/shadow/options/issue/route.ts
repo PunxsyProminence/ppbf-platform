@@ -27,7 +27,8 @@ export const runtime = 'nodejs';
   repeat says the first two again, because its first answer may never have arrived; of the third it says that it could not
   be checked, as a repeat of a workout does there.
 
-  A WORKOUT may have brought drills into the gym's own, or up to a newer version: the answer names them.
+  A WORKOUT may have brought drills into the gym's own, or up to a newer version: the answer names them, and the drills in it
+  that no coach of this gym has floor-tested (OD-2026-10-11-005, ruling 1), each list as workout-templates/issue has it.
 */
 
 const REQUIRED_TABLES = ['improvement_drafts', 'improvement_issues'];
@@ -75,7 +76,7 @@ async function issued(who: { organizationId: string; accountId: string; role: st
   }).catch(() => null) : null;
   return NextResponse.json({
     ok: true, created, acceptanceId, ...said,
-    ...(broughtIn ? { adopted_drills: broughtIn.adopted, updated_drills: broughtIn.updated } : {}),
+    ...(broughtIn ? { adopted_drills: broughtIn.adopted, updated_drills: broughtIn.updated, untested_drills: broughtIn.untested } : {}),
     ...(holdWarning ? { hold_warning: holdWarning } : {}),
     ...(restrictionNote ? { medical_restriction_note: restrictionNote } : {}),
     ...(appNotes !== undefined ? { app_notes: appNotes } : {}),

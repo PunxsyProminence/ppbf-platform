@@ -22,7 +22,11 @@
  *
  * A SINGLE DRILL IS NEVER ADOPTED HERE (8299224777): a version the gym does not run is refused, and the words say where to
  * adopt it. A WORKOUT brings in the drills it needs, as the button of today does (8302087470, 14b-2 answer A), and the
- * answer names them.
+ * answer names them, and the steps' drills nobody here has floor-tested (OD-2026-10-11-005, ruling 1).
+ *
+ * NEVER IN THE WAY OF TODAY'S BUTTONS. They take the same rows in another order, so one of them can wait for this request
+ * while this one would wait for it, and the database then ends one of the two, often theirs. So while this request holds
+ * the gym's drills it waits for nothing that an issue writes: it says try again at once.
  *
  * WHAT IS STORED. The work, with its level, and the link: who, when, each limit's row in force and the answers as codes.
  * Together or not at all. No audit row of its own: one that named the acceptance beside the athlete would lead from the
@@ -49,6 +53,9 @@ import { issueWorkoutTemplate } from './workoutTemplates';
 
 type Answer = { limit: LimitName; answer: 'fits' | 'does_not_fit' | 'confirmed' };
 type LimitRows = Record<LimitName, string>;
+/** A drill by its name, in the shape of today's own answer (workout-templates/issue/route.ts). */
+type Named = { name: string };
+const named = (drills: readonly Named[]): Named[] => drills.map(({ name }) => ({ name }));
 
 export interface IssueOptionRequest {
   acceptanceId: string;
@@ -83,7 +90,7 @@ export type IssueAnswer =
       /** Cancelled work stays the answer to its acceptance. A workout is cancelled when every step is. */
       work: { kind: 'drill'; assignmentId: string; status: DrillAssignment['status'] } | { kind: 'workout'; workoutIssueId: string; steps: number; status: 'given_out' | 'cancelled' };
       /** The drills a workout brought into the gym's own, or up to a newer version, by name; null on a repeat and for a drill. */
-      broughtIn: { adopted: string[]; updated: string[] } | null;
+      broughtIn: { adopted: Named[]; updated: Named[]; untested: Named[] } | null;
       /** For the notes of whoever gives work out; null on a repeat. */
       atSparringLevel: boolean | null;
       athleteId: string;
@@ -140,7 +147,7 @@ function drillToGiveOut(list: StoredList, option: OptionIdentity, today: OptionT
 function workoutToGiveOut(list: StoredList, option: OptionIdentity, today: OptionToday | null): { templateId: string; listedPast: LimitName[] } {
   const key = gatherOptionKey(option);
   const listed = [...list.options, ...list.pastALimit].find((row) => row.key === key);
-  if (!listed || !today?.templateId || !isAsListed(listed, today)) throw gone('This workout, or a drill in it, has been changed or withdrawn since it was accepted.', 'IMPROVEMENT_ISSUE_REPLACED');
+  if (!listed || !today?.templateId || !isAsListed(listed, today)) throw gone('This workout, one of its drills, or the way the gym runs one of them has changed since it was accepted.', 'IMPROVEMENT_ISSUE_REPLACED');
   if (option.version !== today.currentVersion) throw gone('This is an older version of the workout, and only the one in use can be given out.', 'IMPROVEMENT_ISSUE_REPLACED');
   return { templateId: today.templateId, listedPast: listed.limits.pastLimits.map((past) => past.limit) };
 }
@@ -250,15 +257,18 @@ export async function issueImprovementOption(actor: ActorIdentity, request: Issu
         const made = list.gap_id ? await assignDrill({ ...drill, gapId: list.gap_id }, client) : await issueCoachCard(drill, client);
         return { work: { kind: 'drill', assignmentId: made.assignment_id, status: made.status }, broughtIn: null };
       }
+      // A drill new to the gym is an insert, which waits for another's of the same drill: NOWAIT on the rows cannot see that.
+      await client.query(`set local lock_timeout = '1ms'`);
       // No key: the acceptance, locked, is this request's. Each step's own rules are asked there, its level's contact too.
       const made = await issueWorkoutTemplate({ organizationId: org, templateId: toGive.templateId, athleteId, actorAccountId: actor.accountId, actorRole: role }, client);
       if (made.outcome === 'refused') {
         throw refused(`This workout cannot be given out as it stands. ${made.drills.map((drill) => `${drill.name}: ${drill.reason}`).join(' ')}`, 'IMPROVEMENT_ISSUE_WORKOUT_REFUSED');
       }
       if (made.outcome !== 'issued') throw new Error('improvement_issue_workout_not_issued');
+      await client.query(`set local lock_timeout = '2s'`);
       return {
         work: { kind: 'workout', workoutIssueId: made.issue_id, steps: made.steps.length, status: 'given_out' },
-        broughtIn: { adopted: made.adopted.map((drill) => drill.name), updated: made.updated.map((drill) => drill.name) },
+        broughtIn: { adopted: named(made.adopted), updated: named(made.updated), untested: named(made.untested) },
       };
     };
     const { work, broughtIn } = await giveOut();
