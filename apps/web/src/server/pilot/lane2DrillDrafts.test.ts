@@ -204,6 +204,12 @@ describe('lane-2 drill drafts (lane L2b)', () => {
           checkLabel(`${row.drill_id} ${field}`, label, problems);
           continue;
         }
+        // Lane CONTENT-FIX-7 (2027-01-02) filled "What to avoid" and "Corrections" where a drill had none, with its own mark.
+        if ((field === 'what_bad_looks_like' || field === 'corrections') && /^AI draft, lane CONTENT-FIX-7, 2027-01-02 /.test(String(label.draft ?? ''))) {
+          checkLabel(`${row.drill_id} ${field}`, label, problems);
+          if (!String(row[field] ?? '').trim()) problems.push(`${row.drill_id} ${field}: labelled as drafted but blank`);
+          continue;
+        }
         const mark = laneCAMP ? CAMP_DRILL_MARK : laneBT ? BT_DRILL_MARK : laneN72 ? N72_DRILL_MARK : DRAFT_MARK;
         if (label.draft !== mark) problems.push(`${row.drill_id} ${field}: draft marker ${JSON.stringify(label.draft)}`);
         const counts = laneCAMP ? campDrafted : laneBT ? btDrafted : laneN72 ? n72Drafted : drafted;
