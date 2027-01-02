@@ -300,7 +300,9 @@ job('AD2', async (walk) => {
     await page.getByRole('textbox', { name: /find a person/i }).or(page.getByRole('searchbox', { name: /find a person/i })).fill(tag);
     await expect(page.getByText(/showing 2 of/i)).toBeVisible();
     await expect(page.getByText(/signs in with an email link/i)).toHaveCount(2);
-    walk.note('an invited coach or staff row shows neither the email address nor a name: it reads as "name not recorded"');
+    // What the office reads about someone it has just invited, off the screen and not from memory.
+    const people = await page.getByRole('row').filter({ hasText: /signs in with an email link/i }).getByRole('cell').first().innerText();
+    walk.note(`an invited coach's row reads "${people.replace(/\s+/g, ' ').trim()}" for the address ${invites[0].email}`);
     await walk.shot(page, 'invited on the list');
   });
 

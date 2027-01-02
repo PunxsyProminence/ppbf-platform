@@ -449,7 +449,7 @@ job('CO7', async (walk) => {
     await walk.shot(page, 'development plan');
   });
 
-  walk.note('A workout template or a session plan cannot be started from a blank screen: a template has to exist already (the walk added one to the database).');
+  walk.note('the template was added to the database: these screens start from one that exists; the office can bring templates in from a file at /admin/content-import, which was not walked');
 });
 
 job('CO8', async (walk) => {
