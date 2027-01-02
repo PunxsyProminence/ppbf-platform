@@ -5,13 +5,14 @@
  *
  *   TWO PARTS     `history` is those reports. `after-lesson` is the five sessions after the lesson that a person then records for each
  *                 athlete on the app's own screens, none showing the fault: what a lesson is judged on (PLAN 8305579587 and 8305649698).
- *                 It runs once the fifth day is over, and refuses what would leave the lesson without its label.
+ *                 It runs from the last report of the fifth day on, 18:05, and refuses a lesson or a record that would leave it without
+ *                 its label. What the coach's review says is not asked, because it can still change.
  *   TWO GUARDS    Both before any connection. (1) The connection string is the database the caller declared
  *                 (lib/postgres-write-target.mjs), which a declared production target would pass. (2) It is the test site: its
  *                 app name, its database host and its database name, all three (isStagingRuntime, devSignIn.ts).
- *   DRY RUN       Default. Writes every row for real, asks the engine, rolls back. PPBF_MADE_UP_HISTORY_APPLY=true keeps them.
- *   NO WAY BACK   Reports cannot be changed or deleted on their own (learning_loop migration), so an athlete is kept only when
- *                 the app's own engine answers "established" from the rows just written; else that athlete is rolled back whole.
+ *   DRY RUN       Default. Does the same work, writing included, and rolls it back. PPBF_MADE_UP_HISTORY_APPLY=true keeps the rows.
+ *   NO WAY BACK   Reports cannot be changed or deleted on their own (learning_loop migration). So a history is kept only when the
+ *                 app's own engine answers "established" from the rows just written; else that athlete is rolled back whole.
  *   ONLY ITS OWN  It inserts two made-up coaches nobody can sign in as (no email, PIN or password), one made-up behaviour and
  *                 the made-up athletes, all adults, one transaction per athlete. It never updates or deletes. What is already
  *                 there is left alone; the same id with other content is refused.

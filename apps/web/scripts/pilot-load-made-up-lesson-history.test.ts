@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { STAGING_CONTAINER_APP_NAME, STAGING_DATABASE_NAME } from '../src/server/pilot/devSignIn';
-import { MAX_ATHLETES, PARTS } from './pilot-made-up-lesson-history-rows';
+import { MAX_ATHLETES, PARTS, REPORTS_PER_ATHLETE } from './pilot-made-up-lesson-history-rows';
 
 const SCRIPT = path.resolve(__dirname, 'pilot-load-made-up-lesson-history.ts');
 const TSX_CLI = path.resolve(__dirname, '../../../node_modules/tsx/dist/cli.mjs');
@@ -36,6 +36,9 @@ const REFUSED: Array<[string, Record<string, string | undefined>, string]> = [
   ['another host declared', { ...TEST_SITE, PPBF_EXPECTED_POSTGRES_HOSTNAME: 'ppbf-pg-staging-1.postgres.database.azure.com' }, 'POSTGRES_TARGET_MISMATCH'],
   ['a query that names another host', { ...TEST_SITE, AZURE_POSTGRES_CONNECTION_STRING: `${TEST_SITE.AZURE_POSTGRES_CONNECTION_STRING}?host=elsewhere` }, 'POSTGRES_TARGET_MISMATCH'],
   ['no connection string', { ...TEST_SITE, AZURE_POSTGRES_CONNECTION_STRING: undefined }, 'INVALID_POSTGRES_CONNECTION_STRING'],
+  // Each guard is asked for the second part too.
+  ['production, for the second part', { ...declared('ppbf-pg-0.postgres.database.azure.com', 'postgres'), PPBF_MADE_UP_HISTORY_PART: 'after-lesson' }, 'NOT_THE_TEST_SITE'],
+  ['no declared host, for the second part', { ...TEST_SITE, PPBF_EXPECTED_POSTGRES_HOSTNAME: undefined, PPBF_MADE_UP_HISTORY_PART: 'after-lesson' }, 'MISSING_PPBF_EXPECTED_POSTGRES_HOSTNAME'],
 ];
 
 const ASKED = { PPBF_MADE_UP_HISTORY_ORGANIZATION_ID: 'org-made-up', PPBF_MADE_UP_HISTORY_ATHLETES: '1', PPBF_MADE_UP_HISTORY_APPLY: 'true' };
@@ -71,30 +74,54 @@ test('the target is the test site or nothing: each is red, one line, a code and 
 
 // The command's own file, run here and not as a process: a target past its guards is the real one, so what reaches the database is replaced.
 // So are the guards, whose file jest cannot load: the cases above are of the real ones.
-test.each<[string, string | undefined, boolean, (typeof PARTS)[number] | undefined]>([
-  ['not set', undefined, false, undefined], ['empty', '', false, undefined], ['"false"', 'false', false, undefined], ['"TRUE"', 'TRUE', false, undefined],
-  ['"APPLY"', 'APPLY', false, 'after-lesson'], ['"1"', '1', false, 'history'], ['"true"', 'true', true, undefined], ['"true"', 'true', true, 'after-lesson'],
-])('APPLY %s: only the word the workflow sends for APPLY keeps the rows, anything else is a dry run; and the part is the one asked for', async (_name, value, apply, part) => {
-  const [env, heard] = [process.env, process.listeners('uncaughtException')];
-  const load = jest.fn().mockResolvedValue({ refused: null, lines: [] });
-  process.env = { ...env, ...TEST_SITE, ...ASKED, PPBF_MADE_UP_HISTORY_APPLY: value, ...(part && { PPBF_MADE_UP_HISTORY_PART: part }) };
-  if (value === undefined) delete process.env.PPBF_MADE_UP_HISTORY_APPLY;
-  const write = jest.spyOn(process.stdout, 'write');
+/** One run in this process, up to the line that ends it: what it printed, each line parsed, and its exit status. */
+async function inProcess(given: Record<string, string | undefined>, load: jest.Mock, done: string): Promise<{ lines: unknown[]; status: unknown }> {
+  const [env, heard, status] = [process.env, process.listeners('uncaughtException'), process.exitCode];
+  process.env = { ...env, ...TEST_SITE, ...ASKED, ...given };
+  process.exitCode = undefined;
+  const lines: { event: string }[] = [];
+  const streams = [jest.spyOn(process.stdout, 'write'), jest.spyOn(process.stderr, 'write')];
   try {
-    const said = new Promise<string>((resolve) => { write.mockImplementation((text) => { resolve(String(text)); return true; }); });
-    jest.isolateModules(() => {
-      jest.doMock('./lib/postgres-write-target.mjs', () => ({ assertDeclaredWriteTargetFromEnv: () => undefined }));
-      jest.doMock('./pilot-made-up-lesson-history-rows', () => ({ MAX_ATHLETES, PARTS, REPORTS_PER_ATHLETE: { history: 1, 'after-lesson': 1 }, loadMadeUpLessonHistory: load }));
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      require('./pilot-load-made-up-lesson-history');
+    await new Promise<void>((resolve) => {
+      for (const write of streams) write.mockImplementation((text) => { lines.push(JSON.parse(String(text))); if (lines.at(-1)!.event === `made_up_lesson_history.${done}`) resolve(); return true; });
+      jest.isolateModules(() => {
+        jest.doMock('./lib/postgres-write-target.mjs', () => ({ assertDeclaredWriteTargetFromEnv: () => undefined }));
+        jest.doMock('./pilot-made-up-lesson-history-rows', () => ({ MAX_ATHLETES, PARTS, REPORTS_PER_ATHLETE, loadMadeUpLessonHistory: load }));
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        require('./pilot-load-made-up-lesson-history');
+      });
     });
-    expect(JSON.parse(await said)).toMatchObject({ event: `made_up_lesson_history.${apply ? 'applied' : 'dry_run'}`, part: part ?? 'history' });
-    expect(load.mock.calls.map(([asked]) => asked)).toEqual([{ organizationId: 'org-made-up', athletes: 1, apply, part: part ?? 'history' }]);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    return { lines, status: process.exitCode };
   } finally {
-    write.mockRestore();
+    for (const write of streams) write.mockRestore();
     process.env = env;
+    process.exitCode = status;
     for (const each of process.listeners('uncaughtException')) if (!heard.includes(each)) process.removeListener('uncaughtException', each);
   }
+}
+
+test.each<[string, string | undefined, boolean, (typeof PARTS)[number] | undefined]>([
+  ['not set', undefined, false, undefined], ['empty', '', false, undefined], ['"false"', 'false', false, undefined], ['"TRUE"', 'TRUE', false, undefined], ['"APPLY", the second part', 'APPLY', false, 'after-lesson'],
+  ['"1"', '1', false, 'history'], ['"true"', 'true', true, undefined], ['"true", the second part', 'true', true, 'after-lesson'],
+])('APPLY %s: only the word the workflow sends for APPLY keeps the rows, anything else is a dry run; and the part is the one asked for', async (_name, value, apply, part) => {
+  const athletes = [{ athlete: 1, result: apply ? 'loaded' : 'would_load' }, { athlete: 2, result: 'already_there' }, { athlete: 3, result: 'loaded' }];
+  const load = jest.fn(async (_asked, say) => { athletes.forEach(say); return { refused: null, lines: athletes }; });
+  const given = { PPBF_MADE_UP_HISTORY_APPLY: value, ...(part && { PPBF_MADE_UP_HISTORY_PART: part }) };
+  const event = (name: string) => `made_up_lesson_history.${name}`;
+  const loaded = apply ? 2 : 1;
+  expect(await inProcess(given, load, apply ? 'applied' : 'dry_run')).toEqual({ status: undefined, lines: [
+    ...athletes.map((line) => ({ event: event('athlete'), ...line })),
+    { event: event(apply ? 'applied' : 'dry_run'), part: part ?? 'history', loaded, would_load: 2 - loaded, already_there: 1, refused: 0, reports_kept: loaded * (part === 'after-lesson' ? 60 : 120) },
+  ] });
+  expect(load.mock.calls.map(([asked]) => asked)).toEqual([{ organizationId: 'org-made-up', athletes: 1, apply, part: part ?? 'history' }]);
+});
+
+test('a refused athlete turns the run red, and so does an error, of which only the code is printed', async () => {
+  const refused = jest.fn().mockResolvedValue({ refused: null, lines: [{ athlete: 1, result: 'refused' }] });
+  expect(await inProcess({}, refused, 'applied')).toMatchObject({ status: 1, lines: [{ refused: 1 }] });
+  const failed = jest.fn().mockRejectedValue(Object.assign(new Error('org-made-up made-up-athlete-1 postgres://user:secret'), { code: '57014' }));
+  expect(await inProcess({}, failed, 'failed')).toEqual({ status: 1, lines: [{ event: 'made_up_lesson_history.failed', reason: '57014' }] });
 });
 
 describe('the workflow', () => {
@@ -146,6 +173,8 @@ describe('the workflow', () => {
       'PPBF_MADE_UP_HISTORY_ORGANIZATION_ID="$GYM" npm --silent --prefix apps/web run pilot:load-made-up-lesson-history',
     ]);
     expect(code).toContain("PPBF_MADE_UP_HISTORY_APPLY: ${{ inputs.apply == 'APPLY' }}\n");
+    expect(code).toContain(`\nrun-name: "load-made-up-lesson-history: test site, \${{ inputs.part }}, \${{ inputs.apply == 'APPLY' && 'APPLY' || 'dry run' }}"\n`);
+    expect(code).not.toMatch(/\bset -[a-z]*x|xtrace/);
     expect(code.match(/run pilot:/g)).toHaveLength(1);
     const scripts = (JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts;
     expect(scripts['pilot:load-made-up-lesson-history']).toBe('tsx scripts/pilot-load-made-up-lesson-history.ts');

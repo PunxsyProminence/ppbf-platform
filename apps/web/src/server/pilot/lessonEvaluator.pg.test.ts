@@ -1005,9 +1005,14 @@ describe('with both holds out of the way: what is saved, and the next night from
       expect((await rowsOf(of)).map(({ label, current, evaluation }) => [label, current, evaluation.standing])).toEqual([['improved_after', false, 'standing'], [null, true, 'taken_back']]);
     });
 
-    test('a relapse in a reopened lesson is kept: its label does not stand again when the coach who marked it no longer counts (8305699818)', async () => {
-      const { of } = await worked();
+    test.each([false, true])('a relapse in a reopened lesson is kept: its label does not stand again when the coach who marked it no longer counts (8305699818); a bar replaced since: %s', async (replaced) => {
+      const { of, org } = await worked();
+      // Given over five days, and the fault was seen once in them, in the setting it was given in.
+      await db.query('update pilot.intervention_executions set actual_end = $2 where execution_id = $1', [lessonOf(of), at(36)]);
+      await db.query("update pilot.behaviour_observations set polarity = 'occurrence' where organization_id = $1 and athlete_id = $2 and observed_at = $3", [org, of.athleteId, at(35)]);
       await saveAt(of, 50);
+      expect((await rowsOf(of))[0].label).toBe('improved_after');
+      if (replaced) await ratify(org, 'calibration');
       // As interventionExecutions.ts reopens one: a new version with no end, and its review retired. Then closed with its true end, and reviewed again.
       const reopened = await corrected(of, { status: 'in_progress', actual_end: null });
       const review = (status: string) => db.query('update pilot.intervention_outcome_reviews set status = $2 where execution_id = $1', [reopened, status]);
@@ -1019,10 +1024,26 @@ describe('with both holds out of the way: what is saved, and the next night from
       expect(waiting.evaluation.takeBacks.map(({ sessionId }) => sessionId)).toEqual([52, 55, 59].map((day) => `day:${dayOf(day)}`));
       expect(await saveAt(of, 60)).toEqual(saved({ outcome: 'unchanged', rows: 0 }));
       await teammateGone(of.organizationId);
-      await db.query("update pilot.intervention_executions set status = 'completed', actual_end = $2 where execution_id = $1", [reopened, at(32, '18:30:00')]);
+      await db.query("update pilot.intervention_executions set status = 'completed', actual_end = $2 where execution_id = $1", [reopened, at(36)]);
       await review('active');
       expect(await saveAt(of, 61)).toEqual(saved({}));
       expect((await rowsOf(of))[2]).toMatchObject({ label: null, current: true, evaluation: { standing: 'taken_back', takeBacks: waiting.evaluation.takeBacks } });
+    });
+
+    test('a lesson that never had a label is not watched on while its review is missing, whatever its row holds', async () => {
+      const of = await lookLostOnOneDay(true);
+      const held = await rowAt(of, 60);
+      await save([held]);
+      await db.query("update pilot.intervention_outcome_reviews set status = 'superseded' where execution_id = $1", [lessonOf(of)]);
+      for (const [chance, setting] of SETTINGS.entries()) {
+        await report({ org: of.organizationId, athlete: of.athleteId, key: of.behaviourKey, day: 62, coach: 'coach-c', setting, over: { observed_at: plus(at(62), chance) } });
+      }
+      const takeBacksWhen = async ({ labelled }: { labelled: boolean }) => {
+        await db.query("update pilot.knowledge_ladder_snapshots set evaluation = jsonb_set(evaluation, '{labelled}', to_jsonb($2::boolean)) where organization_id = $1 and policy_kind = 'athlete_lesson'", [of.organizationId, labelled]);
+        return evaluationOf(await rowAt(of, 63)).takeBacks;
+      };
+      expect(await takeBacksWhen({ labelled: false })).toEqual(evaluationOf(held).takeBacks);
+      expect((await takeBacksWhen({ labelled: true })).length).toBeGreaterThan(3);
     });
 
     test('a label under a bar since replaced whose watch the next lesson ends leaves one row with no label', async () => {

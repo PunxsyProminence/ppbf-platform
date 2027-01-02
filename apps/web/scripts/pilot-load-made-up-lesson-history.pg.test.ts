@@ -293,7 +293,7 @@ describe('APPLY', () => {
           outcome: { outcomeId: 'outcome', interventionId: 'lesson', matchState: 'match', reviewedByAccountId: `coach-${GYM}`, reviewedAt: new Date(Date.parse(reviewPoint) - 1000).toISOString() },
         },
       }],
-      firstEstablishedCutoff: lastClosedReviewPoint(now)!.asOf, savedTakeBacks: new Map(), everLabelled: new Set(), visitDays: [],
+      firstEstablishedCutoff: lastClosedReviewPoint(now)!.asOf, savedTakeBacks: new Map(), everLabelled: new Map(), visitDays: [],
     });
     expect(judged).toMatchObject({
       state: 'judged',
@@ -372,7 +372,7 @@ describe('the five sessions after a lesson', () => {
     await byHand(`update pilot.intervention_executions e set (status, stop_change_reason, adherence, deviations, deviation_reason, actual_start, actual_end, decision_id, trained_task_context_key)
       = (x.status, x.stop_change_reason, x.adherence, x.deviations, x.deviation_reason, x.actual_start, x.actual_end, x.decision_id, x.trained_task_context_key)
       from jsonb_populate_record(null::pilot.intervention_executions, $2) x where e.execution_id = $1`, [lessonOf[1], was]);
-    await byHand('update pilot.intervention_protocols set behaviour_key = $2 where organization_id = $1', [LESSONS, MADE_UP_BEHAVIOUR_KEY]);
+    await byHand('update pilot.intervention_protocols set behaviour_key = $2 where protocol_id = (select protocol_id from pilot.intervention_executions where execution_id = $1)', [lessonOf[1], MADE_UP_BEHAVIOUR_KEY]);
     await byHand("delete from pilot.behaviour_observations where note = 'by hand'");
   };
   const NO_DAYS = { first_session: null, fifth_session: null };
@@ -409,15 +409,15 @@ describe('the five sessions after a lesson', () => {
     ['a coach reported it between the history and the lesson', reported(-5, '18:00:00'), 'REPORTS_BESIDE_THE_HISTORY', {}],
     ['it began a second before six', lesson(`actual_start = ${stamp(0, '17:59:59')}, actual_end = ${stamp(0, '19:00:00')}`), null, {}],
     ['it began at six, so its sessions are a day later', lesson(`actual_start = ${stamp(0, '18:00:00')}, actual_end = ${stamp(0, '19:00:00')}`), null, { first_session: dayOf(1), fifth_session: dayOf(15) }],
-  ])('%s', async (_name, change, reason, days) => {
+  ])('the athlete\'s own facts: %s', async (_name, change, reason, days) => {
     await byHand(change, [lessonOf[1]]);
     const changed = await everything();
-    // Kept when it is refused all the same; athlete 2 is asked for too, and is not stopped by it.
-    const result = await after(reason ? 1 : 2, reason !== null);
+    const result = await after(2, false);
+    if (reason) expect(await after(1, true)).toEqual({ refused: null, lines: [result.lines[0]] });
     expect(await everything()).toEqual(changed);
     await putBack();
     expect(await everything()).toEqual(before);
-    expect(result.lines[0]).toEqual(line(1, reason ? 'refused' : 'would_load', { ...(reason && { reason }), ...days }));
+    expect(result.lines).toEqual([line(1, reason ? 'refused' : 'would_load', { ...(reason && { reason }), ...days }), line(2, 'would_load')]);
   });
 
   test.each(['pattern_formation', 'observer_calibration'] as const)('the %s bar was replaced after the lesson began', async (kind) => {
@@ -437,7 +437,23 @@ describe('the five sessions after a lesson', () => {
     before = await everything();
   });
 
-  test('the fifth session has to be over, and its day is said', async () => {
+  test('a lesson of the athlete with the same id in another gym, and a report of another behaviour, are not read', async () => {
+    for (const table of ['intervention_protocols', 'intervention_executions']) {
+      await byHand(`insert into pilot.${table} select (jsonb_populate_record(t, jsonb_build_object('organization_id', $2::text))).* from pilot.${table} t
+        where organization_id = $1`, [LESSONS, GYM]);
+    }
+    await byHand(reported(5, '18:00:00'), [lessonOf[1]]);
+    await byHand("update pilot.behaviour_observations set behaviour_key = 'another' where note = 'by hand'");
+    expect((await after(1, false)).lines).toEqual([line(1, 'would_load')]);
+    for (const table of ['intervention_protocols', 'intervention_executions']) await byHand(`delete from pilot.${table} where organization_id = $1`, [GYM]);
+    await byHand("delete from pilot.behaviour_observations where note = 'by hand'");
+    expect(await everything()).toEqual(before);
+  });
+
+  test('the fifth session has to be over, which is asked last, and its day is said', async () => {
+    await byHand(lesson("status = 'in_progress'"), [lessonOf[1]]);
+    expect((await after(1, true, at(10, '12:00:00'))).lines).toEqual([line(1, 'refused', { reason: 'LESSON_NOT_FINISHED' })]);
+    await putBack();
     expect((await after(1, true, at(14, '18:04:59'))).lines).toEqual([line(1, 'refused', { reason: 'FIFTH_SESSION_NOT_OVER_YET' })]);
     expect((await after(1, false, at(14, '18:05:00'))).lines).toEqual([line(1, 'would_load')]);
     expect(await everything()).toEqual(before);
@@ -456,6 +472,15 @@ describe('the five sessions after a lesson', () => {
     expect(gone(loaded, before).map((row) => row.split(' ')[0])).toEqual(Array.from({ length: 2 * REPORTS_PER_ATHLETE['after-lesson'] }, () => 'behaviour_observations'));
     expect(await after(2, true)).toEqual({ refused: null, lines: [line(1, 'already_there'), line(2, 'already_there', days)] });
     expect(await everything()).toEqual(loaded);
+    // A dry run keeps nothing, and a row it had to put back for a made-up coach neither.
+    const [{ member }] = await rows('select to_jsonb(m) as member from pilot.organization_memberships m where account_id = $1', [madeUpCoaches(LESSONS)[0]]);
+    await byHand('delete from pilot.organization_memberships where account_id = $1', [madeUpCoaches(LESSONS)[0]]);
+    const without = await everything();
+    expect((await after(2, false)).lines).toEqual([line(1, 'already_there'), line(2, 'already_there', days)]);
+    expect((await loadMadeUpLessonHistory({ organizationId: LESSONS, athletes: 1, apply: false })).lines).toMatchObject([{ result: 'already_there' }]);
+    expect(await everything()).toEqual(without);
+    await byHand('insert into pilot.organization_memberships select * from jsonb_populate_record(null::pilot.organization_memberships, $1)', [member]);
+    expect(await everything()).toEqual(loaded);
     expect(await rows(
       `select session_key as day, count(*)::int as reports, count(distinct episode_id)::int as chances, count(distinct observer_account_id)::int as coaches,
               count(*) filter (where polarity = 'occurrence')::int as faults
@@ -469,7 +494,7 @@ describe('the five sessions after a lesson', () => {
     // Nor are five more when the lesson's start is put after them: they are beside the history then, and not since the lesson.
     await byHand(lesson(`actual_start = ${stamp(15, '14:00:00')}, actual_end = ${stamp(15, '14:30:00')}`), [lessonOf[1]]);
     expect((await after(1, true, at(40, '12:00:00'))).lines).toEqual([line(1, 'refused', { reason: 'REPORTS_BESIDE_THE_HISTORY', first_session: dayOf(15), fifth_session: dayOf(29) })]);
-    await byHand(lesson(`actual_start = ${stamp(0, '14:00:00')}, actual_end = ${stamp(0, '14:30:00')}`), [lessonOf[1]]);
+    await putBack();
     expect(await everything()).toEqual(loaded);
   });
 

@@ -59,8 +59,8 @@ export interface LessonRecord {
   readonly firstEstablishedCutoff: string | null;
   /** Each lesson's `takeBacks` as the judging last gave them, by current execution id. */
   readonly savedTakeBacks: ReadonlyMap<string, readonly LessonTakeBack[]>;
-  /** The lessons that were ever given a label, by current execution id. */
-  readonly everLabelled: ReadonlySet<string>;
+  /** The lessons that were ever given a label, by current execution id, each with the last end any version of it had. */
+  readonly everLabelled: ReadonlyMap<string, string | null>;
   /** The gym days with a recorded visit. Null when not read. */
   readonly visitDays: readonly string[] | null;
 }
@@ -227,7 +227,8 @@ const isReviewed = (outcome: LessonExecution['inputs']['outcome'], by: string): 
 /**
  * Every lesson's answer. One that was ever given a label is watched on while its review is missing (8305699818): the record is judged once
  * more as if its review stood, and of that only its take-backs are kept. Else the label could stand again once the coach who marked a
- * relapse in that time no longer counts.
+ * relapse in that time no longer counts. Reopening a lesson clears its end as well, so it is judged with the last one it had: with none, a
+ * fault seen while it was given would count as one after it, and no label could be watched.
  *
  * `mayGoOn` is asked before every run of an engine and of the label step. It answers nothing: it throws to stop the judging, and then
  * there is no answer at all (the time limit, 8249394648). Left out, nothing stops it, and no answer depends on it.
@@ -238,9 +239,14 @@ export function judgeLessons(record: LessonRecord, mayGoOn: () => void = () => u
   const waiting = new Set(executions.filter(({ executionId, inputs }) => everLabelled.has(executionId) && !isReviewed(inputs.outcome, reviewPoint)));
   if (judgement.state === 'not_judged' || waiting.size === 0) return judgement;
   const asIfReviewed = judgedAsReviewed({
-    ...record, executions: executions.map((each) => (!waiting.has(each) ? each : { ...each, inputs: { ...each.inputs, outcome: {
-      outcomeId: 'none', interventionId: each.executionId, matchState: 'match', reviewedByAccountId: 'nobody', reviewedAt: reviewPoint,
-    } } })),
+    ...record, executions: executions.map((each) => {
+      if (!waiting.has(each)) return each;
+      const { executionId, inputs } = each;
+      const endedAt = each.endedAt ?? everLabelled.get(executionId)!;
+      return { ...each, endedAt, inputs: { ...inputs, intervention: inputs.intervention && { ...inputs.intervention, endedAt }, outcome: {
+        outcomeId: 'none', interventionId: executionId, matchState: 'match', reviewedByAccountId: 'nobody', reviewedAt: reviewPoint,
+      } } };
+    }),
   }, mayGoOn) as typeof judgement;
   const ids = new Set([...waiting].map(({ executionId }) => executionId));
   return Object.freeze({ ...judgement, lessons: Object.freeze(judgement.lessons.map((each, index) => (
