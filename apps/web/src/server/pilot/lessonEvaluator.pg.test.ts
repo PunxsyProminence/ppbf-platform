@@ -689,6 +689,47 @@ describe('with both holds out of the way: what is saved, and the next night from
     expect((await evaluateLessons({ ...unsaved, reviewPoint: endOf(60) })).rows).toEqual([]);
   });
 
+  /**
+   * A lesson whose look counts as dated only: with each session on one day, 40 short ones of a teammate's, coded by one coach, are after the
+   * lesson too, and the two coaches of the look code too few together. The coach of the faults counts only through that teammate.
+   */
+  async function lookLostOnOneDay(faults: boolean): Promise<LessonSubject> {
+    const { org, bars } = await ownGym();
+    const of = await lessonThatWorked({ org }, bars);
+    const key = of.behaviourKey;
+    for (const day of faults ? [52, 55, 59] : []) {
+      for (const [chance, setting] of SETTINGS.entries()) await report({ org, athlete: of.athleteId, key, day, coach: 'coach-c', setting, over: { observed_at: plus(at(day), chance) } });
+    }
+    for (const day of [30, 36]) {
+      for (let chance = 0; chance < 36; chance += 1) {
+        const episode = `ep:${randomUUID()}`;
+        for (const coach of ['coach-c', 'coach-d']) await report({ org, athlete: 'ath-gone', key, day, episode, coach, shown: chance % 2 === 0, over: { observed_at: plus(at(day), chance) } });
+      }
+    }
+    for (let each = 0; each < 40; each += 1) for (const day of [31, 33, 33]) await report({ org, athlete: 'ath-gone', key, day, over: { session_key: `run:${each}` } });
+    return of;
+  }
+
+  test('a take-back found before the look gets a row of its own, so that it still holds once it cannot be found again (8303775239)', async () => {
+    const of = await lookLostOnOneDay(true);
+    const row = await rowAt(of, 60);
+    expect(row).toMatchObject({ admittedObservationIds: [], lesson: { interventionId: lessonOf(of), outcomeId: null, patternSnapshotId: null, label: null, verdicts: null } });
+    expect(evaluationOf(row)).toMatchObject({ standing: 'not_answered', datesMoved: true, reasons: ['NO_LOOK_YET'], look: null, labelled: false, alsoWithheld: [] });
+    expect(evaluationOf(row).takeBacks.map(({ sessionId }) => sessionId)).toEqual([52, 55, 59].map((day) => `day:${dayOf(day)}`));
+    // The teammate's account is deleted. Without the row the label stands, and with it the label stays taken back.
+    await db.query("update pilot.behaviour_observations set deidentified_at = now(), athlete_id = $2 where organization_id = $1 and athlete_id = 'ath-gone'", [of.organizationId, `anon_${randomUUID()}`]);
+    expect((await rowAt(of, 60)).lesson?.label).toBe('improved_after');
+    await save([row]);
+    const next = await rowAt(of, 60);
+    expect(next.lesson?.label).toBeNull();
+    expect(evaluationOf(next)).toMatchObject({ standing: 'taken_back', takeBacks: evaluationOf(row).takeBacks });
+  });
+
+  test('the same record with nothing taken back gets no row before the look', async () => {
+    const of = await lookLostOnOneDay(false);
+    expect(await evaluateLessons({ ...of, reviewPoint: endOf(60) })).toMatchObject({ state: 'judged', lessons: [{ state: 'no_look', reasons: ['NO_LOOK_YET'], takeBacks: [] }], rows: [] });
+  });
+
   test('a lesson that never had a label, which the night does not read: what its row said of the pattern is kept under the same pattern and calibration bars', async () => {
     const { org, bars } = await ownGym();
     const of = await lessonThatWorked({ org }, bars);

@@ -145,8 +145,8 @@ function admitted(look: Exclude<LessonAnswer, { state: 'no_look' }>['look'], rea
 
 /**
  * The lesson's own fields of its row, or null when nothing is to be saved: a lesson with no answer and no row of its own has nothing
- * to replace (N1, #3005 comment 8150056638). One with a row gets a row that says why there is no answer now, and its take-backs are
- * carried over. A take-back found while there is no answer is kept too, but not before the look or the review (design section 9).
+ * to replace (N1, #3005 comment 8150056638), unless a take-back was found, which a later night may not find again (8303775239). One with a
+ * row gets a row that says why there is no answer now, and its take-backs are carried over.
  */
 export function lessonRow({ answer, barsInForce, judgedUnder, ...input }: {
   readonly answer: JudgedLesson | UnjudgedLesson;
@@ -161,8 +161,9 @@ export function lessonRow({ answer, barsInForce, judgedUnder, ...input }: {
   readonly reviewPoint: string;
 }): { readonly lesson: LessonColumns; readonly admittedObservationIds: readonly string[]; readonly evaluation: LessonRowEvaluation } | null {
   const kept = said(answer);
+  if (kept.standing === 'not_answered' && !input.saved && answer.takeBacks.length === 0) return null;
+  // Before the look or the review a row holds its code and the take-backs, and nothing another judging read (design section 9).
   const waits = kept.reasons.some((reason) => reason === 'NO_LOOK_YET' || reason === 'REVIEW_MISSING');
-  if (kept.standing === 'not_answered' && !input.saved && (waits || answer.takeBacks.length === 0)) return null;
   const inForce = barsInForce.lesson === judgedUnder.lesson && barsInForce.pattern === judgedUnder.pattern && barsInForce.calibration === judgedUnder.calibration;
   const look = answer.state === 'looked' ? answer.look : null;
   const label = inForce && answer.state === 'looked' && answer.watch.state === 'watched' && answer.watch.standing === 'standing' ? answer.watch.decision.label : null;
@@ -176,7 +177,7 @@ export function lessonRow({ answer, barsInForce, judgedUnder, ...input }: {
     evaluation: {
       ...kept, look: look && { at: look.evaluation.evaluatedAt, baselineFrom: look.baselineFrom }, judgedUnder,
       labelled: label !== null || input.saved?.labelled === true, patternEstablishedWhenBegun: input.patternEstablishedWhenBegun,
-      alsoWithheld: others(kept, answer), takeBacks: answer.takeBacks,
+      alsoWithheld: others(kept, answer).filter((each) => !waits || each.standing === 'not_answered'), takeBacks: answer.takeBacks,
     },
   };
 }

@@ -157,10 +157,25 @@ describe('no answer (N1)', () => {
     expect(rowOf(answer)).toBeNull();
   });
 
-  test('a take-back found with no answer is kept without a row of its own before it, but never before the look or the coach\'s review', () => {
-    expect(savedRow(noLook('TOO_MANY_POSSIBLE_LOOKS'), { takeBacks: [TAKE_BACK] }).evaluation).toMatchObject({ standing: 'not_answered', takeBacks: [TAKE_BACK] });
-    expect(rowOf(noLook('NO_LOOK_YET'), { takeBacks: [TAKE_BACK] })).toBeNull();
-    expect(rowOf(reviewMissing, { takeBacks: [TAKE_BACK] })).toBeNull();
+  test('a take-back found with no answer gets a row of its own; before the look or the review it holds the code and the take-back, and nothing another judging read', () => {
+    const looks = looked('taken_back', 'improved_after', { takenBack: [TAKE_BACK] });
+    const over = { takeBacks: [TAKE_BACK], alsoWithheld: [looks, noLook('NO_ACTUAL_START')] };
+    for (const [answer, code] of [[noLook('NO_LOOK_YET'), 'NO_LOOK_YET'], [reviewMissing, 'REVIEW_MISSING']] as const) {
+      const row = savedRow(answer, over);
+      expect(row).toEqual({
+        lesson: { interventionId: 'exec-1', outcomeId: null, patternSnapshotId: null, label: null, verdicts: null }, admittedObservationIds: [],
+        evaluation: {
+          standing: 'not_answered', datesMoved: false, reasons: [code], about: [], steps: [], takenBack: [], watchEnded: null, relapsed: [], look: null, judgedUnder: BARS,
+          labelled: false, patternEstablishedWhenBegun: true, alsoWithheld: [expect.objectContaining({ standing: 'not_answered', reasons: ['NO_ACTUAL_START'] })], takeBacks: [TAKE_BACK],
+        },
+      });
+      // The night after it has a row, and that one is the same.
+      expect(savedRow(answer, { ...over, saved: { labelled: false } })).toEqual(row);
+      expect(rowOf(answer, { alsoWithheld: [looks] })).toBeNull();
+    }
+    const other = savedRow(noLook('TOO_MANY_POSSIBLE_LOOKS'), over);
+    expect(other.evaluation).toMatchObject({ standing: 'not_answered', takeBacks: [TAKE_BACK] });
+    expect(other.evaluation.alsoWithheld.map(({ standing }) => standing)).toEqual(['taken_back', 'not_answered']);
   });
 });
 
