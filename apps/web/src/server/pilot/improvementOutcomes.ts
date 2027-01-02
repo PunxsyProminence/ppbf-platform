@@ -294,6 +294,8 @@ export type AcceptAnswer =
 export interface OptionToday {
   /** The lineage's current version, as the library lists it: null when there is none, or the drill is hidden. */
   currentVersion: number | null;
+  /** The same, whether the drill is hidden or not. */
+  newestVersion: number | null;
   /** The option's drills, each at the version and level it would be issued at: one for a drill, one a step for a workout. */
   drills: Array<{ lineage: string; version: number; demandLevel: ScaleLevel | null } | null>;
   contact: ImprovementOption;
@@ -315,7 +317,8 @@ export async function optionToday(org: string, option: OptionIdentity): Promise<
       where organization_id = $1 and lineage_id = $2 order by version desc`, [org, option.lineage]);
   const held = versions.find((row) => row.version === option.version);
   if (!held) return null;
-  const currentVersion = option.kind === 'drill' && isHidden(option.lineage) ? null : versions.find((row) => row.current)?.version ?? null;
+  const newestVersion = versions.find((row) => row.current)?.version ?? null;
+  const currentVersion = option.kind === 'drill' && isHidden(option.lineage) ? null : newestVersion;
 
   const template = option.kind === 'workout' ? await getWorkoutTemplateWithItems(org, held.id) : null;
   // The steps as an issue would name them, as the list was made (improvementGatherLoader.ts).
@@ -337,7 +340,7 @@ export async function optionToday(org: string, option: OptionIdentity): Promise<
   });
   const key = gatherOptionKey(option);
   return {
-    currentVersion,
+    currentVersion, newestVersion,
     drills: items ? items.map((item) => {
       const drill = byId(item.drill_id);
       return drill && { lineage: drill.lineage_id, version: drill.version, demandLevel: item.scale_level as ScaleLevel | null };
