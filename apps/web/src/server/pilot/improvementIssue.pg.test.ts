@@ -875,6 +875,16 @@ describe('the locks of 7.2, in its order', () => {
       expect(await workOf(athlete)).toEqual([]);
     });
 
+  test('a seat that ends while a repeat waits for the acceptance: not found, and not told what was given out', async () => {
+    const { of } = await fresh({ by: 'leaving' });
+    expect(await give(of, {}, 'leaving')).toEqual(issued(of));
+    expect(await changedMeanwhile(ON.acceptance, async (on) => {
+      await sql('select 1 from pilot.improvement_drafts where row_id = $1::uuid for update', [of.id], on);
+      await sql('update pilot.organization_memberships set active_flag = false where account_id = $1', [accountOf('leaving')], on);
+    }, () => give(of, {}, 'leaving'))).toEqual(NOT_FOUND);
+    await sql('update pilot.organization_memberships set active_flag = true where account_id = $1', [accountOf('leaving')]);
+  });
+
   test('a seat that ends while the work is being written: not found, and none of it stays', async () => {
     const { athlete, gap, of } = await fresh({ by: 'leaving', gap: true });
     expect(await changedMeanwhile('%insert into pilot.drill_assignments%', async (on) => {
