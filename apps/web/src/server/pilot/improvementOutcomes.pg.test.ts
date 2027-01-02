@@ -465,6 +465,35 @@ describe('two at once', () => {
       },
     );
 
+    test('a key whose list goes before it is answered is free again: try again, and the same request then closes the list', async () => {
+      await addAthlete('ath-oc-freed');
+      const [id, other] = [await listFor(), await listFor('ath-oc-freed')];
+      const requestKey = `freed-${randomUUID()}`;
+      const [first, between] = [await connect(), await connect()];
+      try {
+        await first.query('begin');
+        await first.query(
+          `insert into pilot.improvement_drafts (organization_id, draft_id, row_kind, athlete_id, created_by_account_id, request_key, outcome, closed_as)
+           values ($1, $2::uuid, 'outcome', 'ath-oc-freed', $3, $4, 'closed', 'none')`, [GYM, other, COACH, requestKey]);
+        const run = answer(close(coach, id, { requestKey }));
+        await waiting(ON_THE_KEY);
+        // Next in line for the draft, which the close lets go of when it finds the key taken.
+        await between.query('begin');
+        const turn = between.query('select 1 from pilot.improvement_drafts where row_id = $1::uuid for update', [id]);
+        await waiting(ON_THE_DRAFT);
+        await first.query('commit');
+        await turn;
+        await between.query(`delete from pilot.athletes where organization_id = $1 and athlete_id = 'ath-oc-freed'`, [GYM]);
+        await between.query('commit');
+        expect(await run).toEqual(TRY_AGAIN);
+        expect([await outcomeRows(id), await auditRows(id)]).toEqual([[], []]);
+        expect(await close(coach, id, { requestKey })).toEqual(expect.objectContaining({ created: true }));
+      } finally {
+        await first.end();
+        await between.end();
+      }
+    });
+
     test('a seat the app itself ends, holding the account the insert waits for: not found, and nothing is written', async () => {
       const id = await listFor();
       const { upsertOrganizationMembership } = await import('./auth');
@@ -520,8 +549,9 @@ describe('two at once', () => {
     expect(await outcomes.closeImprovementDraft(coach, sent)).toEqual(expect.objectContaining({ created: true }));
   });
 
-  test('asks for no second connection while it holds one: it closes on the last one the app has', async () => {
-    const id = await listFor();
+  test('asks for no second connection while it holds one: it closes, and answers a key already used, on the last one the app has', async () => {
+    const [id, other, requestKey] = [await listFor(), await listFor(), `last-${randomUUID()}`];
+    await close(coach, other, { requestKey });
     const soon = (what: string, ms: number) => new Promise<string>((resolve) => { setTimeout(() => resolve(what), ms).unref(); });
     let giveBack: () => void = () => {};
     const held = new Promise<void>((resolve) => { giveBack = resolve; });
@@ -533,6 +563,8 @@ describe('two at once', () => {
       for (let n = 0; n < 9; n += 1) await hold();
       closing = answer(close(coach, id));
       expect(await Promise.race([closing, soon('waits for a second connection', 5_000)])).toEqual({ value: expect.objectContaining({ created: true, draftId: id }) });
+      closing = answer(close(coach, await listFor(), { requestKey }));
+      expect(await Promise.race([closing, soon('waits for a second connection', 5_000)])).toEqual(reused(other));
       await hold();
       closing = answer(close(coach, id));
       expect(await Promise.race([closing, soon('waits', 300)])).toBe('waits');

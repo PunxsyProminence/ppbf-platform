@@ -4,8 +4,8 @@
 //
 //   - what is stored: the recommendation, the decision on it, the coach's decision record, the outcome and one audit row,
 //     or none of them;
-//   - which option: one of the list as it is today, or a drill of the library; never one that was replaced, is hidden, is
-//     another gym's, or has a level nobody recorded;
+//   - which option: one of the list as it is today, or a drill of the library; never one that was replaced, a hidden drill
+//     the list does not hold, another gym's, or work at a level nobody recorded;
 //   - the limits, read again: what the coach has not seen or answered comes back and nothing is written; what stops a
 //     minor's list stops the acceptance; being past a limit refuses nothing;
 //   - each lock of 7.2: a change made before it is seen, and one that comes after it waits;
