@@ -1,7 +1,7 @@
 /**
  * Raw facts around a piece of work, second part, PR 2b (ALGO-IMPROVE slice 7, docs/current/SHADOW_IMPROVE_DESIGN.md
  * sections 3.1 and 4.2; App Overwatch 8226800880, 8227065640, 8227183934 items 7 to 9 and 8252343788 on #3005). Pure:
- * stored rows in, facts out. No query, no clock, no route, and nothing in the app calls it yet.
+ * stored rows in, facts out. No query and no clock; improvementOtherRawFacts.ts reads the rows and calls it.
  *
  * TEST-DAY CHANGE (testDayChanges). For each test and side (the 505 stores a left and a right on one day): the results
  * on the latest test day before the first session day, and on the FIRST test day after the last, of those recorded by

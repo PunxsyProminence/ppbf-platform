@@ -1,8 +1,8 @@
 /**
  * Raw facts around a piece of work, second part (ALGO-IMPROVE slice 7,
  * docs/current/SHADOW_IMPROVE_DESIGN.md section 3.1). PR 2a: the tier change,
- * with the behaviour's direction. Pure: rows in, facts out. No query, no
- * clock, no route, and nothing in the app calls it yet.
+ * with the behaviour's direction. Pure: rows in, facts out. No query and no
+ * clock; improvementOtherRawFacts.ts reads the rows and calls it.
  *
  * WHAT IT GIVES (App Overwatch 8227183934 on #3005, items 4, 5, 6 and 9)
  *   One athlete's stored standing on one behaviour before a piece of work and
