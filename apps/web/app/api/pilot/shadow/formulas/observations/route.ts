@@ -6,6 +6,7 @@ import {
   flagContactWithoutClearance,
   isContactObservation,
 } from '@/src/server/pilot/contactClearanceGate';
+import { entryCapWarnings, readCapForEntry } from '@/src/server/pilot/athleteContactCaps';
 import { flagContactDuringHold } from '@/src/server/pilot/trainingHolds';
 import {
   autoCalculateForObservationContext,
@@ -629,6 +630,29 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // The coach-set sparring cap (OD-2026-10-04-004: warn, never block), read
+    // after the save and only described: neither call throws. On every number
+    // that is contact, whatever the contact level says, and on a level that was
+    // not answered (a 0 is no contact: nothing to check). STAFF ONLY:
+    // the cap is a staff-only field (privacyTiers.ts, athlete_contact_caps), so
+    // an athlete's own save reads no cap. The answer carries the warnings alone
+    // -- never the cap row, its note or who set it. The log has no ladder stage
+    // and no sparring type, and its 0-3 level is not turned into either.
+    const contactRecorded = isContactObservation(observation.kind, observation.value);
+    const askCap = contactRecorded || (body.kind === 'contact_level' && body.value !== 0);
+    const capWarnings = askCap && principal.role !== 'athlete'
+      ? entryCapWarnings(
+          await readCapForEntry(principal, body.athleteId),
+          {
+            contactStage: null,
+            sparringType: null,
+            contactRecorded,
+            sparringDay: gymDayOf(body.observedAt),
+          },
+          null,
+        )
+      : null;
+
     return NextResponse.json({
       ok: true,
       observation,
@@ -662,6 +686,7 @@ export async function POST(request: NextRequest) {
       // P22b (Q8): a contact entry that saved for a restricted member (0, or a
       // correction that did not raise) says why sparring is held back.
       ...(restrictionNote ? { medical_restriction_note: restrictionNote } : {}),
+      ...(capWarnings ? { cap_check: { warnings: capWarnings } } : {}),
       // The athlete who reported the pain is told, in the same response, that
       // it reached a coach -- so the workspace never has to guess.
       ...(painAlert.raised
