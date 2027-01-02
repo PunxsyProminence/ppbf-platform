@@ -1,0 +1,107 @@
+// The guards of scripts/pilot-load-made-up-lesson-history.ts and the limits of its workflow. No case reaches a database. What
+// the script writes is pilot-load-made-up-lesson-history.pg.test.ts's.
+
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { STAGING_CONTAINER_APP_NAME, STAGING_DATABASE_NAME } from '../src/server/pilot/devSignIn';
+import { MAX_ATHLETES } from './pilot-made-up-lesson-history-rows';
+
+const SCRIPT = path.resolve(__dirname, 'pilot-load-made-up-lesson-history.ts');
+const TSX_CLI = path.resolve(__dirname, '../../../node_modules/tsx/dist/cli.mjs');
+const HOST = 'ppbf-pg-staging-0.postgres.database.azure.com';
+/** A target both guards pass. */
+const TEST_SITE = {
+  CONTAINER_APP_NAME: 'app-ppbf-staging',
+  AZURE_POSTGRES_CONNECTION_STRING: `postgres://user:secret@${HOST}:5432/ppbf_staging`,
+  PPBF_EXPECTED_POSTGRES_HOSTNAME: HOST,
+  PPBF_EXPECTED_POSTGRES_DATABASE: 'ppbf_staging',
+};
+/** The same target with the connection string, and what is declared for it, pointing elsewhere: the first guard passes. */
+const declared = (host: string, database: string) => ({
+  ...TEST_SITE, AZURE_POSTGRES_CONNECTION_STRING: `postgres://user:secret@${host}:5432/${database}`,
+  PPBF_EXPECTED_POSTGRES_HOSTNAME: host, PPBF_EXPECTED_POSTGRES_DATABASE: database,
+});
+const REFUSED: Array<[string, Record<string, string | undefined>, string]> = [
+  ['production, declared as such', declared('ppbf-pg-0.postgres.database.azure.com', 'postgres'), 'NOT_THE_TEST_SITE'],
+  ['production, its app name too', { ...declared('ppbf-pg-0.postgres.database.azure.com', 'postgres'), CONTAINER_APP_NAME: 'app-ppbf-production' }, 'NOT_THE_TEST_SITE'],
+  ['production\'s server with the test site\'s database name', declared('ppbf-pg-0.postgres.database.azure.com', 'ppbf_staging'), 'NOT_THE_TEST_SITE'],
+  ['this computer', declared('localhost', 'ppbf_staging'), 'NOT_THE_TEST_SITE'],
+  ['another database on the test site\'s server', declared(HOST, 'postgres'), 'NOT_THE_TEST_SITE'],
+  ['a host that only starts like the test site\'s', declared(`${HOST}.example.com`, 'ppbf_staging'), 'NOT_THE_TEST_SITE'],
+  ['the test site\'s database, another app\'s name', { ...TEST_SITE, CONTAINER_APP_NAME: 'app-ppbf-production' }, 'NOT_THE_TEST_SITE'],
+  ['the test site\'s database, no app name', { ...TEST_SITE, CONTAINER_APP_NAME: undefined }, 'NOT_THE_TEST_SITE'],
+  ['no declared host', { ...TEST_SITE, PPBF_EXPECTED_POSTGRES_HOSTNAME: undefined }, 'MISSING_PPBF_EXPECTED_POSTGRES_HOSTNAME'],
+  ['another host declared', { ...TEST_SITE, PPBF_EXPECTED_POSTGRES_HOSTNAME: 'ppbf-pg-staging-1.postgres.database.azure.com' }, 'POSTGRES_TARGET_MISMATCH'],
+  ['a query that names another host', { ...TEST_SITE, AZURE_POSTGRES_CONNECTION_STRING: `${TEST_SITE.AZURE_POSTGRES_CONNECTION_STRING}?host=elsewhere` }, 'POSTGRES_TARGET_MISMATCH'],
+  ['no connection string', { ...TEST_SITE, AZURE_POSTGRES_CONNECTION_STRING: undefined }, 'INVALID_POSTGRES_CONNECTION_STRING'],
+];
+
+const ASKED = { PPBF_MADE_UP_HISTORY_ORGANIZATION_ID: 'org-made-up', PPBF_MADE_UP_HISTORY_ATHLETES: '1', PPBF_MADE_UP_HISTORY_APPLY: 'true' };
+// Both guards come first, so these say that the target got past them; they too are refused before any connection.
+const PAST_THE_GUARDS: typeof REFUSED = [
+  ['the test site, and no gym', { ...TEST_SITE, PPBF_MADE_UP_HISTORY_ORGANIZATION_ID: '' }, 'NO_GYM_NAMED'],
+  ['the test site, and too many athletes', { ...TEST_SITE, PPBF_MADE_UP_HISTORY_ATHLETES: String(MAX_ATHLETES + 1) }, 'ATHLETES_IS_1_TO_5'],
+  ['the test site, and no number of athletes', { ...TEST_SITE, PPBF_MADE_UP_HISTORY_ATHLETES: '1; x' }, 'ATHLETES_IS_1_TO_5'],
+];
+
+const run = (env: Record<string, string | undefined>) => new Promise((resolve) => {
+  execFile(process.execPath, [TSX_CLI, SCRIPT], {
+    // Only what node needs, plus the case's own variables, so nothing from this shell can satisfy a guard.
+    env: { NODE_ENV: 'test', PATH: process.env.PATH ?? '', SYSTEMROOT: process.env.SYSTEMROOT ?? '', ...ASKED, ...env } as NodeJS.ProcessEnv,
+    timeout: 100_000,
+  }, (error, stdout, stderr) => resolve({ status: error ? error.code : 0, stdout: stdout.trim(), stderr: stderr.trim() }));
+});
+
+// A target the script had connected to would end in `failed` with a network code, never in `refused`.
+test('the target is the test site or nothing: each is red, one line, a code and nothing else', async () => {
+  const cases = [...REFUSED, ...PAST_THE_GUARDS];
+  const said: unknown[] = [];
+  // Four at a time: each is a real process.
+  for (let from = 0; from < cases.length; from += 4) {
+    said.push(...await Promise.all(cases.slice(from, from + 4).map(async ([name, env]) => [name, await run(env)])));
+  }
+  expect(said).toEqual(cases.map(([name, , reason]) => [
+    name, { status: 1, stdout: '', stderr: JSON.stringify({ event: 'made_up_lesson_history.refused', reason }) },
+  ]));
+}, 120_000);
+
+describe('the workflow', () => {
+  const text = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/load-made-up-lesson-history.yml'), 'utf8');
+  const code = text.split('\n').filter((line) => !line.trim().startsWith('#')).join('\n');
+
+  test('is started by hand only, and asks for a gym, a number and APPLY: no input names a target', () => {
+    expect([...code.slice(0, code.indexOf('\npermissions:')).matchAll(/^ {2}([a-z_]+):$/gm)].map((match) => match[1])).toEqual(['workflow_dispatch']);
+    expect([...code.matchAll(/^ {6}([a-z_]+):\n {8}description:/gm)].map((match) => match[1])).toEqual(['organization_id', 'athletes', 'apply']);
+  });
+
+  test('has the test site fixed in it, and names production nowhere', () => {
+    expect(code).toContain('\n      RESOURCE_GROUP: rg-ppbf-enterprise-staging\n');
+    expect(code).toContain(`\n      CONTAINER_APP_NAME: ${STAGING_CONTAINER_APP_NAME}\n`);
+    expect(code).toContain(`\n      PPBF_EXPECTED_POSTGRES_DATABASE: ${STAGING_DATABASE_NAME}\n`);
+    for (const name of ['RESOURCE_GROUP', 'CONTAINER_APP_NAME', 'PPBF_EXPECTED_POSTGRES_DATABASE']) {
+      expect(code.match(new RegExp(`\\b${name}(:|=)`, 'g'))).toHaveLength(1);
+    }
+    expect(text).not.toMatch(/production/i);
+  });
+
+  test('hands its inputs to the script as variables, never into a shell line, and masks the gym before anything can print it', () => {
+    const uses = code.split('\n').filter((line) => line.includes('${{ inputs.'));
+    expect(uses.map((line) => line.trim().split(':')[0])).toEqual([
+      'run-name', 'PPBF_MADE_UP_HISTORY_ATHLETES', 'PPBF_MADE_UP_HISTORY_APPLY',
+    ]);
+    // GitHub prints a step's env: in the log, so the gym is in none: one step reads it from the event, masks it, and hands it on.
+    expect(code.split('\n').filter((line) => /organization_id|ORGANIZATION_ID|GYM|GITHUB_ENV.*GYM/.test(line)).map((line) => line.trim())).toEqual([
+      'organization_id:',
+      `GYM="$(node -p 'JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).inputs.organization_id')"`,
+      String.raw`case "$GYM" in *[$'\n\r%']*) echo "::error::That is not a gym's id."; exit 1 ;; esac`,
+      'echo "::add-mask::$GYM"',
+      'PPBF_MADE_UP_HISTORY_ORGANIZATION_ID="$GYM" npm --silent --prefix apps/web run pilot:load-made-up-lesson-history',
+    ]);
+    expect(code).toContain("PPBF_MADE_UP_HISTORY_APPLY: ${{ inputs.apply == 'APPLY' }}\n");
+    expect(code.match(/run pilot:/g)).toHaveLength(1);
+    const scripts = (JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts;
+    expect(scripts['pilot:load-made-up-lesson-history']).toBe('tsx scripts/pilot-load-made-up-lesson-history.ts');
+  });
+});

@@ -45,6 +45,8 @@ const NEAR_MISS_FILES: readonly string[] = [
   // GYM-2 (step 1b): the two-gym test setup, imported by the gym isolation suites only. It writes made-up
   // rows to a throwaway database, a pain report among them, and serves no request.
   'apps/web/src/testing/twoGyms.ts',
+  // The walk script's read-back (e2e-walk): it reads the made-up people of the offline copy, and never ships.
+  'apps/web/e2e-walk/readBack.ts',
   'infra/azure/pilot_slice_postgres_athlete_injuries_migration.sql',
   'infra/azure/pilot_slice_postgres_pain_report_review_migration.sql',
   'infra/azure/pilot_slice_postgres_shadow_decision_loop_migration.sql',
@@ -56,6 +58,8 @@ const NEAR_MISS_FILES: readonly string[] = [
  * the purge's name scrub (pilot-cleanup-deleted-data.mjs; Overwatch Q6 A on #2135) (PR 2).
  */
 const NOTE_AND_REVIEW_FILES: readonly string[] = [
+  // The walk script's read-back (e2e-walk): it reads the made-up people of the offline copy, and never ships.
+  'apps/web/e2e-walk/readBack.ts',
   'apps/web/scripts/pilot-apply-pain-report-review-migration.mjs',
   'apps/web/scripts/pilot-cleanup-deleted-data.mjs',
   'apps/web/src/server/pilot/formulas/painReportAlert.ts',
