@@ -1389,8 +1389,9 @@ describe('when the athlete goes', () => {
         const { recommendation_id } = await createProvisionalRecommendation({ ...both, recommendationText: 'Fixture text', createdByAccountId: by, createdByRole: 'coach' });
         await recordDecision({ ...both, recommendationId: recommendation_id, decisionText: 'Fixture decision', decidedByAccountId: by, decidedByRole: 'coach' });
       };
-      const [wasUntil, until, refusedUntil] = ['2041-03-09T00:00:00.000Z', '2042-05-11T00:00:00.000Z', '2043-07-13T00:00:00.000Z'];
-      const [theirs, far] = ['2044-09-15T00:00:00.000Z', '2045-11-17T00:00:00.000Z'];
+      // Midday: the database prints a time in its own zone, and the day must be the same one in any.
+      const [wasUntil, until, refusedUntil] = ['2041-03-09T12:00:00.000Z', '2042-05-11T12:00:00.000Z', '2043-07-13T12:00:00.000Z'];
+      const [theirs, far] = ['2044-09-15T12:00:00.000Z', '2045-11-17T12:00:00.000Z'];
       expect(await sets(COACH, athlete, 'cleared', wasUntil)).toBe(200);
       await saves(ORG, COACH, athlete);
       expect(await sets(COACH, athlete, 'not_cleared', until)).toBe(200);
@@ -1408,6 +1409,7 @@ describe('when the athlete goes', () => {
       await db.query(
         `insert into pilot.shadow_authority_checks (organization_id, actor_account_id, actor_role, action, automation_mode, confidence_tier, allowed, reason, metadata)
          values ($1, $2, 'coach', 'intake.domain_upsert.athlete', 'manual', 'NOT_APPLICABLE', true, 'Fixture', $3::jsonb),
+                ($1, $2, 'coach', 'shadow.chat', 'manual', 'NOT_APPLICABLE', true, 'Fixture', $3::jsonb),
                 ($1, $2, 'coach', 'shadow.medical_administrative_status.set.pending', 'manual', 'NOT_APPLICABLE', true, 'Fixture', '{}')`,
         [ORG, COACH, JSON.stringify({ athlete_id: athlete })]);
 
@@ -1427,7 +1429,7 @@ describe('when the athlete goes', () => {
       const kept = async () => Object.fromEntries(await Promise.all([['checks', 'shadow_authority_checks', 'authority_check_id'], ['entries', 'shadow_audit_entries', 'audit_entry_id']].map(async ([as, table, id]) => [as,
         new Map((await db.query<{ id: string; row: Row }>(`select ${id}::text as id, to_jsonb(t) as row from pilot.${table} t order by t.${id}`)).rows.map(({ id: key, row }) => [key, row]))]))) as Record<'checks' | 'entries', Map<string, Row>>;
       const before = await kept();
-      const isTheirCheck = (row: Row) => row.organization_id === ORG && (row.metadata as Row).athlete_id === athlete && (row.action as string).startsWith('shadow.');
+      const isTheirCheck = (row: Row) => row.organization_id === ORG && (row.metadata as Row).athlete_id === athlete && (row.action as string).startsWith('shadow.medical_');
       const checks = [...before.checks].filter(([, row]) => isTheirCheck(row));
       expect(checks.map(([, row]) => [row.action, row.allowed])).toEqual([
         ['shadow.medical_administrative_status.set.cleared', true], ['shadow.medical_administrative_status.set.not_cleared', true], ['shadow.medical_administrative_status.set.restricted', false]]);
