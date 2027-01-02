@@ -16406,6 +16406,64 @@
     }
   },
   {
+    "id": "app/api/pilot/shadow/options/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/shadow/options",
+    "gate": "requirePrincipal + requireRole (DECISION_LOOP_ROLES) + reaches (improvementDrafts.ts: a live seat, then assertActorCanAccessAthlete) on the STORED athlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "One stored list of options again (SHADOW_IMPROVE_DESIGN 7.2, Show options). Not there, another gym's and not reached are one 404. The athlete's limits are read again, behind their own check; if they would stop the list today, the answer is that stop and no option.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...DECISION_LOOP_ROLES]>"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/shadow/options/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/shadow/options",
+    "gate": "requirePrincipal + requireRole (DECISION_LOOP_ROLES) + reaches (improvementDrafts.ts: a live seat, then assertActorCanAccessAthlete) on the athlete asked for, again after the list is gathered, and the table's own rule at the insert",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Asks for a list of options for one athlete and keeps it (SHADOW_IMPROVE_DESIGN 7.2, Show options). Org, person and day from the server. An athlete not reached and one not there are one 404. A repeated request key gives its first list. Limits that stop the list are an answer that writes nothing. One row and one audit row that names the list, not the athlete.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...DECISION_LOOP_ROLES]>"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/shadow/recommendations/decide/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/shadow/recommendations/decide",

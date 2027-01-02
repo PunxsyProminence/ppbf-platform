@@ -21,6 +21,7 @@
       "/api/pilot/coach/session-objective-links",
       "/api/pilot/nutrition-information",
       "/api/pilot/progression/suggestions",
+      "/api/pilot/shadow/options",
       "/api/pilot/tv/session"
     ],
     "gym settings and staff": [

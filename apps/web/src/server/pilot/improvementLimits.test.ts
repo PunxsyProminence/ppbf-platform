@@ -262,11 +262,12 @@ describe('the modules of the app that call it', () => {
     expect(withTests.found).toEqual(expect.arrayContaining(['src/server/pilot/improvementLimits.test.ts', 'src/server/pilot/improvementLimitsGolden.test.ts']));
   });
 
-  // Five callers: slice 11's improvementGather.ts and its loader, slice 12's draft writer, and the two that read every limit
-  // again: slice 13's outcomes before an option is accepted, and slice 14's issue before it is given out. The gather suite
-  // names whatever in the app calls any of them.
-  it('no non-test source under apps/web imports the module or its loader, but the gather module, its loader, the writer, the outcomes and the issue', () => {
-    expect([...scan.found].sort()).toEqual(['src/server/pilot/improvementDrafts.ts', 'src/server/pilot/improvementGather.ts',
-      'src/server/pilot/improvementGatherLoader.ts', 'src/server/pilot/improvementIssue.ts', 'src/server/pilot/improvementOutcomes.ts']);
+  // Slice 11's improvementGather.ts and its loader, slice 12's draft writer, and the three that read every limit again: slice
+  // 13's outcomes before an option is accepted, slice 14's issue before it is given out, and slice 15b's answer before a
+  // list is shown, whose route takes where each limit is set from here. The gather suite names whatever in the app calls
+  // any of them.
+  it('no non-test source under apps/web imports the module or its loader, but the gather module, its loader, the writer, the outcomes, the issue, and the answer with its route', () => {
+    expect([...scan.found].sort()).toEqual(['app/api/pilot/shadow/options/route.ts', 'src/server/pilot/improvementDrafts.ts', 'src/server/pilot/improvementGather.ts',
+      'src/server/pilot/improvementGatherLoader.ts', 'src/server/pilot/improvementIssue.ts', 'src/server/pilot/improvementOptionsAnswer.ts', 'src/server/pilot/improvementOutcomes.ts']);
   });
 });

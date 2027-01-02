@@ -301,6 +301,18 @@ describe('who', () => {
     expect(drillOf(theirs, 'jab', 'A')?.held).toEqual({ name: 'Their jab', contactLevel: 'light_technical', atLevel: { asks: 'Their jab asks A.', contactLevel: 'none' }, stopRules: ['Their own rule.'], gymStopRules: ['ust_theirs'] });
     expect(theirs.gymStopRules).toEqual([{ id: 'ust_theirs', text: 'The other gym stops here.' }]);
   });
+
+  test('two gyms with the same list id: each opens its own', async () => {
+    const mine = await listed('coach', ask(ATHLETE));
+    const copied = (await sql(`select string_agg(quote_ident(column_name), ', ') as names from information_schema.columns
+      where table_schema = 'pilot' and table_name = 'improvement_drafts' and column_name <> 'organization_id' and is_generated = 'NEVER'`))[0].names as string;
+    await sql(`insert into pilot.improvement_drafts (organization_id, ${copied}) select $2, ${copied.replace('created_by_account_id', '$4')} from pilot.improvement_drafts where organization_id = $1 and row_id = $3::uuid`,
+      [GYM, OTHER_GYM, mine.draftId, accountOf('coach of the other gym')]);
+    const [a, b] = [await open('coach', mine.draftId), await open('coach of the other gym', mine.draftId)];
+    expect([optionOf(a.body, 'jab', 'A')?.name, optionOf(b.body, 'jab', 'A')?.name]).toEqual(['Jab on the line', 'Their jab']);
+    // A drill only the first gym has is one the other does not hold.
+    expect([drillOf(a.body, 'spar', 'B')?.held?.name, drillOf(b.body, 'spar', 'B')?.held]).toEqual(['Body sparring', null]);
+  });
 });
 
 describe('the answer', () => {
