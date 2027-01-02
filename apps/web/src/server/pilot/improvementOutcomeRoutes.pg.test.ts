@@ -384,11 +384,11 @@ describe('each answer, field by field', () => {
       const limits = await read(...args);
       return { ...limits, reading: limits.reading && { ...limits.reading, contactCap: 'unavailable' as const } };
     });
-    expect(await sendsNothing('accept', 'coach', ending('accept', list, 'coach', { confirmations: FITS }))).toEqual({ status: 409, cache: NO_STORE, body: {
+    const answer = await sendsNothing('accept', 'coach', ending('accept', list, 'coach', { confirmations: FITS })).finally(() => reading.mockRestore());
+    expect(answer).toEqual({ status: 409, cache: NO_STORE, body: {
       error: 'Nothing was saved. The limits for this athlete are not all set, or could not be checked.', code: 'IMPROVEMENT_LIMITS_STOP', reason: 'limits_unavailable', missing: [],
       unreadable: ['highest_allowed_stage', 'max_hard_open_sessions_per_7_days'],
     } });
-    reading.mockRestore();
   });
 
   test('accept: a limit that is missing stops a minor\'s, and is named', async () => {
