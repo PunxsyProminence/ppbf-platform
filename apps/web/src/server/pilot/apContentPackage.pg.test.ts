@@ -269,10 +269,11 @@ describe('the amateur and pro content added to a gym that has everything before 
   it('plans only lane AP as new, and every template, track, script and drill from before unchanged', async () => {
     // 81 since P1CONTENT-1 PR d and its follow-up added 15 Phase 1 pages to this track's templates (backbone-export-amateur-pro.test.ts).
     // 99 since lane CAMP-1 (2026-12-17; App Overwatch's answer A on CAMP-1) added the eight-week camp's 18 new pages.
-    expect([apTemplateIds.size, apTrackIds.size]).toEqual([99, 14]);
+    // 113 since lane WORKOUTS-5 (2026-12-29) added the 14 First 90 Days pages for weeks 5 to 12.
+    expect([apTemplateIds.size, apTrackIds.size]).toEqual([113, 14]);
     const result = await plan(ORG, admin, committed);
     expect(result.blocking).toEqual([]);
-    expect(result.counts['workout-templates']).toEqual({ new: 99, new_version: 0, unchanged: otherTemplates.length, absent: 0, reject: 0 });
+    expect(result.counts['workout-templates']).toEqual({ new: 113, new_version: 0, unchanged: otherTemplates.length, absent: 0, reject: 0 });
     expect(result.counts['training-tracks']).toEqual({ new: 14, new_version: 0, unchanged: otherTracks.length, absent: 0, reject: 0 });
     expect(result.counts['session-scripts']).toEqual(expect.objectContaining({ new: 0, new_version: 0, absent: 0, reject: 0 }));
     expect(result.counts['session-scripts']?.unchanged).toBe(rowsOf(committed[SCRIPTS_CSV]).length);
@@ -280,7 +281,7 @@ describe('the amateur and pro content added to a gym that has everything before 
     expect(result.counts['drill-library']?.unchanged).toBe(rowsOf(committed['drill-library/seed_drill_library.csv']).length);
   });
 
-  it('loads it: 14 tracks, 16 blocks, 800 block sessions, 99 templates, 734 items, every Backbone field kept, and plans nothing more', async () => {
+  it('loads it: 14 tracks, 16 blocks, 856 block sessions, 113 templates, 841 items, every Backbone field kept, and plans nothing more', async () => {
     await applyCommitted(ORG, admin, committed);
     const counts = await observer.query<{ tracks: string; blocks: string; sessions: string; templates: string; items: string }>(
       `select (select count(*) from pilot.training_tracks where organization_id = $1 and track_id = any($2::text[])) as tracks,
@@ -299,7 +300,8 @@ describe('the amateur and pro content added to a gym that has everything before 
     // 625 items after lane WORKOUTS-2 (2026-12-28) did the same for the 7 Phase 1 Scenario A pages.
     // 681 items after lane WORKOUTS-3 (2026-12-29) did the same for the 7 Phase 3 camp-week pages.
     // 734 items after lane WORKOUTS-4 (2026-12-29) did the same for the 7 Phase 4 mid-camp pages.
-    expect(counts.rows[0]).toEqual({ tracks: '14', blocks: '16', sessions: '800', templates: '99', items: '734' });
+    // 113 templates, 841 items and 856 block sessions after lane WORKOUTS-5 (2026-12-29) added First 90 Days weeks 5 to 12.
+    expect(counts.rows[0]).toEqual({ tracks: '14', blocks: '16', sessions: '856', templates: '113', items: '841' });
 
     const files = new Map(rowsOf(committed[TRACKS_CSV]).filter(ofApTrack).map((row) => [row.track_id, JSON.parse(row.details || '{}')]));
     const stored = await observer.query<{ track_id: string; details: unknown }>(
