@@ -110,7 +110,8 @@ beforeEach(() => {
       if (sessionDown) throw new Error('offline');
       if (!pairedTv) return { ok: false, status: 401, json: async () => ({ error: 'TV_NOT_PAIRED' }) } as Response;
       const timer = serverView();
-      const session = { run_id: 'ssrun_1', timer };
+      // With no timer set, nothing was sent to this TV. A session without a timer is in wallSessionStrip.test.tsx.
+      const session = timer ? { run_id: 'ssrun_1', timer } : null;
       return { ok: true, status: 200, json: async () => ({ tv: { tv_name: 'Gym main' }, session, board: boardMiss ? null : board(), board_status: boardMiss ? 'unavailable' : 'ok' }) } as Response;
     }
     if (publicFails) return { ok: false, status: 503, json: async () => ({}) } as Response;

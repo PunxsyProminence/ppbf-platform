@@ -22,6 +22,7 @@ go-back-check.yml:check
 import-shadow-research.yml:import
 knowledge-ladder-save.yml:sweep
 load-licensed-excerpts.yml:load
+load-made-up-lesson-history.yml:load
 move-policy-shelf.yml:move
 redact-intake-file-name-copies.yml:report
 redact-intake-upload-audit.yml:redact

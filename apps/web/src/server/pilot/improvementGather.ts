@@ -112,7 +112,7 @@ export interface GatherInput {
   easierLinks: readonly GatherEasierLink[];
   templates: readonly GatherTemplate[];
   earlierWork: GatherEarlierWork;
-  /** This gym's current drills with no skill code and no secondary skill: they cannot be matched. */
+  /** This gym's current drills with no skill code and no secondary skill, hidden ones left out: they cannot be matched. */
   uncodedDrills: number;
 }
 
@@ -133,12 +133,15 @@ export type Mark = 'draft' | 'not_draft' | 'not_checked';
 /**
  * runs_this_version: a live drill of the gym pins exactly this version. runs_another_version: its live drill pins
  * another. retired_by_gym: the gym holds the lineage and runs none of it. not_in_gym_drills_yet: a current version
- * the gym does not hold. cannot_be_picked: a version that is not current, of a lineage the gym holds no drill of.
+ * the gym does not hold. cannot_be_picked: a version that is not current, of a lineage the gym holds no drill of; for a
+ * hidden drill (DrillFacts.hidden), any version the gym holds no drill of.
  */
 export type GymStanding = 'runs_this_version' | 'runs_another_version' | 'retired_by_gym' | 'not_in_gym_drills_yet' | 'cannot_be_picked';
 
 export interface DrillFacts {
   gym: GymStanding;
+  /** Hidden from the library (parkedDrills.ts): a null currentVersion and cannot_be_picked then mean hidden, not "no current version". */
+  hidden: boolean;
   /** The newest version of this lineage the gym runs, or null. */
   gymVersion: number | null;
   /**
@@ -180,7 +183,7 @@ export interface GatheredOption {
   key: string;
   identity: OptionIdentity;
   name: string;
-  /** The lineage's current version; another number means this one is older. */
+  /** The lineage's current version; another number means this one is older. Also null for a hidden drill. */
   currentVersion: number | null;
   otherVersionsListed: number[];
   reasons: GatherReason[];
@@ -195,12 +198,18 @@ export type GatherNote =
   | { note: 'energy_has_no_skill_code' }
   | { note: 'uncoded_drills'; count: number }
   | { note: 'linked_drill_has_no_current_version'; lineage: string }
+  /** A link names a hidden drill: the link does not bring it in. Earlier work may still list it, marked hidden. */
+  | { note: 'linked_drill_hidden'; lineage: string }
   | { note: 'no_demand_level_above'; demandLevel: ScaleLevel }
   | { note: 'next_demand_level_not_on_drill'; lineage: string; version: number; demandLevel: ScaleLevel }
+  /** The next level is on the drill asked about, which is hidden: not brought in as a harder option. Earlier work may still list it, marked hidden. */
+  | { note: 'next_demand_level_hidden'; lineage: string; version: number; demandLevel: ScaleLevel }
   | { note: 'earlier_work_not_read_yet' }
   | { note: 'earlier_work_cannot_be_identified' }
   | { note: 'earlier_work_names_no_option'; count: number }
   | { note: 'earlier_work_no_current_version'; count: number }
+  /** Work on a hidden drill version the gym does not run: counted here, never as no current version. */
+  | { note: 'earlier_work_hidden_drill'; count: number }
   /** Rows that name an option only; a row naming none is counted in earlier_work_names_no_option. */
   | { note: 'earlier_work_planned_or_not_delivered'; count: number }
   /** Rows naming a drill or workout version the gym no longer holds, or a level a drill version held no longer has (C-11):
@@ -327,8 +336,8 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
   const linked = (lineage: string, reason: GatherReason, lineages: Set<string>) => {
     const head = drillHeads.get(lineage);
     if (!suppliedLineages.has(lineage)) throw new Error('linked_drill_not_supplied');
-    // Hidden, which is not the same as having no current version: no note.
-    if (isParked(lineage)) return;
+    // Hidden, which is not the same as having no current version: its own note.
+    if (isParked(lineage)) { notes.push({ note: 'linked_drill_hidden', lineage }); return; }
     if (!head) notes.push({ note: 'linked_drill_has_no_current_version', lineage });
     else { addDrill(head, reason); lineages.add(lineage); }
   };
@@ -357,7 +366,8 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
       if (!current.scale_levels.some((row) => row.scale_level === next)) {
         notes.push({ note: 'next_demand_level_not_on_drill', lineage: current.lineage_id, version: current.version, demandLevel: next });
       }
-      else if (!isParked(current.lineage_id)) { addDrill(current, { via: 'next_demand_level' }, [next]); atNextLevel.add(JSON.stringify([current.version, next])); }
+      else if (isParked(current.lineage_id)) notes.push({ note: 'next_demand_level_hidden', lineage: current.lineage_id, version: current.version, demandLevel: next });
+      else { addDrill(current, { via: 'next_demand_level' }, [next]); atNextLevel.add(JSON.stringify([current.version, next])); }
       if (head && head.version !== current.version && newer(head, next)) atNextLevel.add(JSON.stringify([head.version, next]));
     }
   } else {
@@ -402,6 +412,7 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
     notes.push({ note: earlier.state === 'not_read_yet' ? 'earlier_work_not_read_yet' : 'earlier_work_cannot_be_identified' });
   } else {
     let noCurrentVersion = 0;
+    let hiddenDrill = 0;
     let notDone = 0;
     let noLongerHeld = 0;
     for (const { option, delivery } of earlier.executions) {
@@ -443,7 +454,11 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
       }
       const head = (drill ? drillHeads : templateHeads).get(option.lineage);
       const gymRuns = drill && input.gymDrills.some((row) => row.active === true && row.reference_lineage_id === option.lineage && row.reference_version === option.version);
-      if (!head && !gymRuns) { noCurrentVersion += 1; continue; }
+      if (!head && !gymRuns) {
+        if (drill && isParked(option.lineage)) hiddenDrill += 1;
+        else noCurrentVersion += 1;
+        continue;
+      }
       add(identity, { via: 'earlier_work' });
       if (head && head.version !== option.version) {
         if (drill) newer(head as GatherDrill, identity.demandLevel);
@@ -452,6 +467,7 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
     }
     if (namesNoOption > 0) notes.push({ note: 'earlier_work_names_no_option', count: namesNoOption });
     if (noCurrentVersion > 0) notes.push({ note: 'earlier_work_no_current_version', count: noCurrentVersion });
+    if (hiddenDrill > 0) notes.push({ note: 'earlier_work_hidden_drill', count: hiddenDrill });
     if (notDone > 0) notes.push({ note: 'earlier_work_planned_or_not_delivered', count: notDone });
     if (noLongerHeld > 0) notes.push({ note: 'earlier_work_option_no_longer_held', count: noLongerHeld });
     if (stepInWords > 0) notes.push({ note: 'earlier_work_step_in_words', count: stepInWords });
@@ -467,7 +483,7 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
       : drillHeads.get(drill.lineage_id)?.version === drill.version ? 'not_in_gym_drills_yet' : 'cannot_be_picked';
     const needsCue = breaksCueRule({ conditioning, cues: own ? own.cues ?? [] : drill.cues });
     return {
-      gym, gymVersion: live.length > 0 ? Math.max(...live.map((row) => row.reference_version)) : null,
+      gym, hidden: isParked(drill.lineage_id), gymVersion: live.length > 0 ? Math.max(...live.map((row) => row.reference_version)) : null,
       needsCue, assignable: gym === 'runs_this_version' && !needsCue,
       skillCode: { primary: drill.skill_id, primaryMark: mark(drill.field_drafts?.skill_id), secondary: drill.secondary_skills.map((row) => row.skill_id) },
       levelMarks: marksAt.map((l) => ({

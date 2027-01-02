@@ -24,6 +24,10 @@ jest.mock('@/components/RoleStandaloneView', () => ({
 let mockSession = { role: 'organization_admin', loading: false };
 jest.mock('@/components/usePilotSession', () => ({ ...jest.requireActual('@/components/usePilotSession'), usePilotSession: () => mockSession }));
 
+// IMPORT is hidden on the real page (importOffered.ts). It is on here so the handler stays proved for the day it is
+// offered again; the hidden state is tested in page.test.tsx.
+jest.mock('./importOffered', () => ({ INTAKE_IMPORT_OFFERED: true }));
+
 const AT = '2026-07-30T12:00:00.000Z';
 const METRICS = { metrics: { period: 'x', effectiveness: { unavailableReasons: {}, avgRecommendationScore: 72 }, growth: { unavailableReasons: {}, totalInteractions: 88, filterRate: 0.125, avgSatisfaction: null, reviewedOutcomes: 3, researchRequirementsCreated: 2, researchRequirementsClosed: 1, newLibrarySources: 0 } } };
 const item = (feedback_id: number, more: object = {}) => ({ feedback_id, account_id: 'a', role: 'athlete', helpful: false, rating: 2, comment: `Words of ${feedback_id}.`, outcome_signal: 'negative', correlation_type: 'shadow_message', correlation_id: 'm', verification_state: 'durable_client', human_review_required: true, created_at: AT, ...more });
