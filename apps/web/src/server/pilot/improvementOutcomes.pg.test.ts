@@ -357,7 +357,8 @@ describe('once', () => {
 
   test('any second outcome is a conflict that names the one stored', async () => {
     const [none, other, taken] = [await listFor(), await listFor(), await listFor()];
-    const sent = request(none);
+    // With a reason, which a conflict does not tell.
+    const sent = request(none, { reason: 'not_right_now' });
     const first = await outcomes.closeImprovementDraft(coach, sent);
     expect(await answer(outcomes.closeImprovementDraft(coach, { ...sent, closedAs: 'something_else' }))).toEqual(already(CLOSED_NONE, first.outcomeId));
     expect(await answer(close(coach, none))).toEqual(already(CLOSED_NONE, first.outcomeId));
