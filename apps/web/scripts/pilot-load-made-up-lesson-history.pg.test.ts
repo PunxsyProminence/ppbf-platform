@@ -39,6 +39,9 @@ jest.mock('../src/server/pilot/patterns/fromStore', () => {
   return { ...actual, evaluateStoredPatternStanding: jest.fn(actual.evaluateStoredPatternStanding) };
 });
 const evaluate = jest.mocked(store.evaluateStoredPatternStanding);
+// The one thing in the app that holds lesson rows (lessonRowsHeld.ts), replaced, so that one test can look past it.
+const mockHold = { held: true };
+jest.mock('../src/server/pilot/lessonRowsHeld', () => ({ get LESSON_ROWS_HELD() { return mockHold.held; } }));
 
 const DATA_DIR = path.join(os.tmpdir(), `ppbf-made-up-history-pg-test-${Date.now()}`);
 const SERVER_SCRIPT_PATH = path.resolve(__dirname, 'test-embedded-pg-server.mjs');
@@ -526,5 +529,31 @@ describe('the five sessions after a lesson', () => {
       await shift(1);
     }
     expect(await judged(1)).toEqual([[], 'improved_after']);
+  });
+
+  test('the nightly job finds and judges both by itself: held while lesson rows are, and each saved once when they are not', async () => {
+    // Reviewed in time for the last day that is over.
+    await byHand('update pilot.intervention_outcome_reviews set reviewed_at = $2 where organization_id = $1', [LESSONS, at(15, '12:00:00')]);
+    const night = async (apply: boolean) => {
+      const { failed, lessons } = await runKnowledgeLadderSweep({ apply, now, env: { PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER: 'true' } });
+      expect({ failed, lessons }).toMatchObject({ failed: 0, lessons: { pairs: 3, answers: { looked: 2 }, failed: 0, out_of_time: 0, not_reached: { with_a_standing_label: 0, others: 0 } } });
+      // The gym's other athlete has a lesson too, and it stands on no standing.
+      expect(lessons.outcomes.nothing_to_save).toBe(1);
+      return Object.entries({ ...lessons.outcomes, rows: lessons.rows }).filter(([name, count]) => name !== 'nothing_to_save' && count > 0);
+    };
+    const saved = () => rows(`select athlete_id, lesson_label from pilot.knowledge_ladder_snapshots where policy_kind = 'athlete_lesson' order by athlete_id`);
+    for (const apply of [false, true]) expect(await night(apply)).toEqual([['held', 2], ['rows', 2]]);
+    expect(await saved()).toEqual([]);
+    await db.query('alter table pilot.knowledge_ladder_snapshots drop constraint pilot_knowledge_ladder_snapshots_lesson_hold_check');
+    mockHold.held = false;
+    try {
+      expect(await night(false)).toEqual([['would_write', 2], ['rows', 2]]);
+      expect(await saved()).toEqual([]);
+      expect(await night(true)).toEqual([['written', 2], ['rows', 2]]);
+      expect(await night(true)).toEqual([['unchanged', 2]]);
+      expect(await saved()).toEqual([1, 2].map((number) => ({ athlete_id: madeUpAthlete(number).id, lesson_label: 'improved_after' })));
+    } finally {
+      mockHold.held = true;
+    }
   });
 });
