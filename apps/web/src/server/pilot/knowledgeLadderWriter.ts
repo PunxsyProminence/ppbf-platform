@@ -57,13 +57,15 @@
 // Stored provenance (the calibration inputs, a stored mark) is a later decision, item 16's or a migration's; none is stored
 // here.
 //
-// LESSON ROWS ARE REFUSED HERE (D2, D5; OD-2026-12-20-001). Until item 15 ratifies the v2 lesson bar, this writer saves no
-// athlete_lesson row at all, not even the unlabelled, abstaining one the database's lesson hold would take.
+// LESSON ROWS ARE REFUSED HERE while lessonRowsHeld.ts holds them (D2, D5; OD-2026-12-20-001): no athlete_lesson row at all, not
+// even the unlabelled, abstaining one the database's lesson hold would take. What one would hold is lessonRow.ts's; the checks of
+// it below run only when that module is replaced, which only a database test does.
 //
 // `evaluation` HOLDS IDS, REASON CODES AND YES/NO FLAGS ONLY (#2967 release gate 1): the per-tier shortfall codes, the withheld
 // codes, the single-observer flag and the observation ids the engine listed for a person to look at. Never a number, a name, an
 // account id (an account id can be an email), a note, a lesson label or a component "effect"; every id one of the snapshot's
-// admitted reports. Checked on the JSON exactly as it is stored, before every insert.
+// admitted reports. Checked on the JSON exactly as it is stored, before every insert. A lesson's holds times and one kind of number
+// as well (assertLessonEvaluation).
 
 import type { PoolClient } from 'pg';
 
@@ -71,7 +73,9 @@ import { addGymDays, gymDayIso, parseInstantAsGymTime } from '../../lib/gymTime'
 import { readBehaviourReadingsForEvaluation } from './behaviourObservations';
 import { query, readOnClient, withPoolClient, withTransaction } from './db';
 import { ConflictError } from './errors';
-import { listActiveLearningPolicies, PATTERN_TIERS, type PatternTier } from './learningPolicies';
+import { LESSON_LABELS, listActiveLearningPolicies, PATTERN_TIERS, type PatternTier } from './learningPolicies';
+import { LESSON_ROW_CODES, type LessonColumns, type LessonRowEvaluation } from './lessonRow';
+import { LESSON_ROWS_HELD } from './lessonRowsHeld';
 import { admitObservations } from './patterns/evidence';
 import { evaluateStoredPatternStanding, observationFromStored, standingBars, type NotEvaluatedReason } from './patterns/fromStore';
 import type { PatternTierEvaluation, TierShortfall } from './patterns/tiers';
@@ -167,6 +171,77 @@ export function assertLadderEvaluation(value: unknown, admittedObservationIds: r
   if (!ok) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
 }
 
+const SAID_KEYS = ['standing', 'datesMoved', 'reasons', 'about', 'steps', 'takenBack', 'watchEnded', 'relapsed'] as const;
+const LESSON_KEYS = [...SAID_KEYS, 'look', 'judgedUnder', 'labelled', 'patternEstablishedWhenBegun', 'alsoWithheld', 'takeBacks'] as const;
+const oneOf = (...words: string[]) => (value: unknown) => typeof value === 'string' && words.includes(value);
+const isUuid = (value: unknown) => typeof value === 'string' && UUID.test(value);
+const isId = (value: unknown) => typeof value === 'string' && /^\S+$/.test(value);
+const isCode = (value: unknown) => typeof value === 'string' && LESSON_ROW_CODES.has(value);
+/** A full instant in the one spelling toISOString gives, so no other text passes for a time. */
+const isTime = (value: unknown) => typeof value === 'string' && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value;
+/** Exactly these fields, and `datesMoved` only as the mark it is. */
+const marked = (value: unknown, keys: readonly string[]): value is Record<string, unknown> => (
+  exactly(value, keys) || (exactly(value, [...keys, 'datesMoved']) && value.datesMoved === true));
+const isTakeBack = (value: unknown, ...more: string[]): value is Record<string, unknown> => marked(value, ['rule', 'week', 'at', 'sessionId', ...more])
+  && (value.rule === 'FAULTS_IN_A_ROW' ? value.week === null : value.rule === 'EFFECT_RULE_FAILS' && Number.isInteger(value.week) && Number(value.week) > 0)
+  && isTime(value.at) && isId(value.sessionId);
+const isSaid = (value: Record<string, unknown>) => oneOf('standing', 'no_label', 'taken_back', 'watch_ended', 'refused', 'not_answered')(value.standing)
+  && typeof value.datesMoved === 'boolean' && listOf(value.reasons, isCode) && listOf(value.about, isId) && listOf(value.relapsed, isId)
+  && listOf(value.steps, (step) => exactly(step, ['state', 'demonstrations', 'reasons']) && oneOf('reached', 'not_enough_yet', 'not_reached')(step.state)
+    && listOf(step.demonstrations, isId) && listOf(step.reasons, isCode))
+  && [0, LESSON_LABELS.length].includes((value.steps as unknown[]).length)
+  && listOf(value.takenBack, (each) => isTakeBack(each))
+  && (value.watchEnded === null || (exactly(value.watchEnded, ['reason', 'at'])
+    && (value.watchEnded.reason === 'WATCH_ENDED_BY_NEXT_LESSON' ? isTime(value.watchEnded.at)
+      : value.watchEnded.reason === 'OTHER_LESSON_START_UNKNOWN' && value.watchEnded.at === null)));
+
+/**
+ * The same restriction for a lesson's row: exactly the shape lessonRow.ts gives, every string a known code, a time or an id, and one
+ * kind of number, the follow-up week a take-back was read at (Q7 A). No rate, p-value, name, note or label word. Whether the ids are
+ * this athlete's own is the database's to say (LESSON_NAMES_OTHERS).
+ */
+export function assertLessonEvaluation(value: unknown): asserts value is LessonRowEvaluation {
+  const ok = exactly(value, LESSON_KEYS) && isSaid(value) && typeof value.labelled === 'boolean' && typeof value.patternEstablishedWhenBegun === 'boolean'
+    && (value.look === null || (exactly(value.look, ['at', 'baselineFrom']) && isTime(value.look.at) && isTime(value.look.baselineFrom)))
+    && exactly(value.judgedUnder, ['lesson', 'pattern', 'calibration']) && isUuid(value.judgedUnder.lesson)
+    && [value.judgedUnder.pattern, value.judgedUnder.calibration].every((id) => id === null || isUuid(id))
+    && listOf(value.alsoWithheld, (each) => exactly(each, SAID_KEYS) && isSaid(each))
+    && listOf(value.takeBacks, (each) => isTakeBack(each, 'restedOn') && listOf(each.restedOn, (one) => marked(one, ['observationId', 'sessionId', 'counted'])
+      && isUuid(one.observationId) && isId(one.sessionId) && typeof one.counted === 'boolean'));
+  if (!ok) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
+}
+
+// Whether a lesson's evaluation names anything that is not this athlete's own: a report of the behaviour under another session, a
+// session none of them is of, another's lesson, or a bar of another gym. A take-back keeps the reports it rested on, so one revised
+// since is named too (F3, #3005 comment 8149339760), and so is one de-identified since, which is nobody's (N1, 8150056638): the
+// table's own check of the admitted ids would refuse both.
+const LESSON_NAMES_OTHERS = `with own as (select o.observation_id, o.session_key from pilot.behaviour_observations o
+    where o.organization_id = $1 and (o.athlete_id = $2 or o.deidentified_at is not null) and o.behaviour_key = $3)
+  select exists (select 1 from unnest($4::uuid[], $5::text[]) as named(observation_id, session_key)
+                  where not exists (select 1 from own where own.observation_id = named.observation_id and own.session_key = named.session_key))
+      or exists (select 1 from unnest($6::text[]) as named(session_key) where named.session_key not in (select own.session_key from own))
+      or exists (select 1 from unnest($7::text[]) as named(execution_id) where not exists (select 1 from pilot.intervention_executions e
+                  where e.organization_id = $1 and e.athlete_id = $2 and e.execution_id = named.execution_id))
+      or exists (select 1 from unnest($8::uuid[]) as named(policy_id) where named.policy_id is not null and not exists (select 1 from pilot.learning_policies p
+                  where p.organization_id = $1 and p.policy_id = named.policy_id)) as others`;
+
+/** Refuses a lesson row that says more than its answer, or names what is not this athlete's. */
+async function assertLessonRow(client: Pick<PoolClient, 'query'>, row: LadderSnapshotRow, lesson: LessonColumns, evaluation: unknown): Promise<void> {
+  assertLessonEvaluation(evaluation);
+  const { judgedUnder: bars, takeBacks, labelled, standing } = evaluation;
+  const answers = [evaluation, ...evaluation.alsoWithheld];
+  const readings = new Map(takeBacks.flatMap((each) => each.restedOn).map((one) => [JSON.stringify([one.observationId, one.sessionId]), one]));
+  const [{ others }] = (await client.query<{ others: boolean }>(LESSON_NAMES_OTHERS, [
+    row.organizationId, row.athleteId, row.behaviourKey, [...readings.values()].map((one) => one.observationId), [...readings.values()].map((one) => one.sessionId),
+    [...takeBacks, ...answers.flatMap((each) => each.takenBack)].map((each) => each.sessionId),
+    answers.flatMap((each) => [...each.about, ...each.relapsed, ...each.steps.flatMap((step) => step.demonstrations)]),
+    [bars.lesson, bars.pattern, bars.calibration],
+  ])).rows;
+  // A label only while it stands, and only under the bars the row's own columns name (F2; 8300803865). The pattern's is the table's to check.
+  const unearned = lesson.label !== null && !(standing === 'standing' && labelled && bars.lesson === row.policyId && bars.calibration === row.calibrationPolicyId);
+  if (others || unearned) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROW_NOT_ITS_ANSWER');
+}
+
 /** One row of pilot.knowledge_ladder_snapshots, every column the writer may set. */
 export interface LadderSnapshotRow {
   readonly organizationId: string;
@@ -181,14 +256,8 @@ export interface LadderSnapshotRow {
   readonly algorithmVersion: string;
   readonly admittedObservationIds: readonly string[];
   readonly tier: PatternTier | null;
-  /** A lesson's columns: always refused until item 15 (see insertLadderSnapshot). */
-  readonly lesson: null | {
-    readonly interventionId: string;
-    readonly outcomeId: string | null;
-    readonly patternSnapshotId: string | null;
-    readonly label: string | null;
-    readonly verdicts: null | { readonly rulingC: string; readonly mannWhitneyNap: string; readonly dualCriterion: string };
-  };
+  /** A lesson's columns: refused while lesson rows are held (see insertLadderSnapshot). */
+  readonly lesson: LessonColumns | null;
   readonly evaluation: unknown;
 }
 
@@ -201,21 +270,22 @@ const INSERT_SNAPSHOT = `insert into pilot.knowledge_ladder_snapshots (organizat
 
 /**
  * Inserts one snapshot on a client already inside the ladder transaction, and returns the id the database gave it. Refused
- * before any SQL: every lesson row (the lesson hold, D2 and D5: no v2 lesson bar is ratified, so verdict test C abstains and
- * nothing about a lesson is saved, including the component verdicts the database's hold does not check on their own), and an
- * evaluation that is not ids and codes only. The evaluation is serialized once and the check reads that JSON back, so what is
- * checked is what is stored (a toJSON or a hole cannot slip past it).
+ * before any SQL: every lesson row while lesson rows are held (lessonRowsHeld.ts, D2 and D5: nothing about a lesson is saved,
+ * including the component verdicts the database's hold does not check on their own), and an evaluation that is not ids and codes
+ * only. The evaluation is serialized once and the check reads that JSON back, so what is checked is what is stored (a toJSON or a
+ * hole cannot slip past it).
  */
 export async function insertLadderSnapshot(client: Pick<PoolClient, 'query'>, row: LadderSnapshotRow): Promise<string> {
-  if (row.policyKind !== 'pattern_formation' || row.lesson !== null) {
+  const { lesson } = row;
+  // This refusal is the writer's own: without it the database's hold would take an unlabelled lesson row whose ruling C verdict
+  // abstains (#2967, the lesson hold).
+  if (LESSON_ROWS_HELD && (row.policyKind !== 'pattern_formation' || lesson !== null)) {
     throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROWS_HELD');
   }
   const json: unknown = JSON.stringify(row.evaluation);
   if (typeof json !== 'string') throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
-  assertLadderEvaluation(JSON.parse(json), row.admittedObservationIds);
-  // Every column is bound, lesson ones included, so the refusal above is this writer's own: without it the database's hold
-  // would take an unlabelled lesson row whose ruling C verdict abstains (#2967, the lesson hold). Item 15 replaces it.
-  const lesson = row.lesson as LadderSnapshotRow['lesson'];
+  if (lesson) await assertLessonRow(client, row, lesson, JSON.parse(json));
+  else assertLadderEvaluation(JSON.parse(json), row.admittedObservationIds);
   const result = await client.query<{ snapshot_id: string }>(INSERT_SNAPSHOT, [
     row.organizationId, row.athleteId, row.behaviourKey, row.policyKind, row.policyId, row.policyVersion, row.calibrationPolicyId,
     row.calibrationPolicyVersion, row.evidenceCutoff, row.algorithmVersion, [...row.admittedObservationIds], row.tier,
@@ -393,6 +463,17 @@ export const PATTERN_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Obj
 export const PATTERN_ENGINE_VERSION = 'tiers@5';
 export const PATTERN_ALGORITHM_VERSION = `${PATTERN_ENGINE_VERSION}+${PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION].slice(0, 12)}`;
 
+/**
+ * The same for the lesson judging and the reads that feed it (L4, #3005 comment 8149984042; design section 8d): every file
+ * lessonJudgement.ts and lessonLedgerInputs.ts reach, the reads in lessonEvaluator.ts, and the parts of the shared files named in
+ * knowledgeLadderWriter.test.ts, which computes it. APPEND-ONLY, as above.
+ */
+export const LESSON_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
+  'lessons@1': '1c37d9786d013aaf2ac0ae8c1590adc54f1118a7c0327b03d1c2dc16f2159b6f',
+});
+export const LESSON_ENGINE_VERSION = 'lessons@1';
+export const LESSON_ALGORITHM_VERSION = `${LESSON_ENGINE_VERSION}+${LESSON_ENGINE_FINGERPRINTS[LESSON_ENGINE_VERSION].slice(0, 12)}`;
+
 // A connection lost while it is borrowed is an 'error' event on the client, and unheard that ends the process (gapStartDay.ts
 // settledTransaction). Heard here, the statement fails instead, so the nightly job loses one athlete and behaviour, not the run.
 async function hearing<T>(borrow: typeof withPoolClient, fn: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -425,10 +506,14 @@ async function readGym(subject: Subject, cutoff: string, key: string, attempt: n
   });
 }
 
+/**
+ * The cutoff of a row judged as of `asOf`, a millisecond. A stored report time can carry microseconds the engine's read drops, so the
+ * cutoff runs to the end of asOf's millisecond: every report the engine admitted is at or before it, as the guard checks.
+ */
+export const ladderCutoff = (asOf: string): string => new Date(asOf).toISOString().replace(/Z$/, '999Z');
+
 async function attemptSubject(subject: Subject, attempt: number, options: LadderWriterOptions): Promise<LadderWrite | { notEvaluated: NotEvaluatedReason }> {
-  // asOf is a millisecond; a stored report time can carry microseconds the engine's read drops. The cutoff runs to the end of
-  // asOf's millisecond, so every report the engine admitted is at or before it, as the guard checks.
-  const cutoff = new Date(subject.asOf).toISOString().replace(/Z$/, '999Z');
+  const cutoff = ladderCutoff(subject.asOf);
   const markParams = [subject.organizationId, subject.behaviourKey, cutoff];
   const key = JSON.stringify(markParams);
   const held = attempt === 1 ? options.shared?.read : null;
