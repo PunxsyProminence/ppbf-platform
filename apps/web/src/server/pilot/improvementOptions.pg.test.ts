@@ -110,12 +110,12 @@ async function addGap(athlete: string, status = 'identified'): Promise<string> {
 
 const ask = (athleteId: string, over: Body = {}): Body => ({ athleteId, target: { kind: 'behaviour', behaviourKey: KEY }, gapId: null, harderThan: null, requestKey: `ask-${randomUUID()}`, ...over });
 interface Answer { status: number; cache: string | null; body: Body }
-const signedIn = (person: Person | null) => (person ? { cookie: `${PILOT_SESSION_COOKIE}=session-${person.replaceAll(' ', '-')}` } : {});
+const signedIn = (person: Person | null): Record<string, string> => (person ? { cookie: `${PILOT_SESSION_COOKIE}=session-${person.replaceAll(' ', '-')}` } : {});
 const answerOf = async (response: Response): Promise<Answer> => ({ status: response.status, cache: response.headers.get('cache-control'), body: await response.json() as Body });
 const URL_OF = 'http://localhost/api/pilot/shadow/options';
 const post = async (person: Person | null, body: unknown) => answerOf(await route.POST(new NextRequest(URL_OF, {
   method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body), headers: { 'content-type': 'application/json', ...signedIn(person) } })));
-const open = async (person: Person | null, draftId?: unknown) => answerOf(await route.GET(new NextRequest(draftId === undefined ? URL_OF : `${URL_OF}?draftId=${encodeURIComponent(String(draftId))}`, { headers: signedIn(person) as Record<string, string> })));
+const open = async (person: Person | null, draftId?: unknown) => answerOf(await route.GET(new NextRequest(draftId === undefined ? URL_OF : `${URL_OF}?draftId=${encodeURIComponent(String(draftId))}`, { headers: signedIn(person) })));
 
 const NO_STORE = 'private, no-store';
 const NOT_FOUND = { status: 404, cache: NO_STORE, body: { error: 'Not found' } };
