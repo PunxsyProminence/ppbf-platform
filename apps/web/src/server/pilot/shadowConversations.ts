@@ -5,7 +5,7 @@ import type { PoolClient } from 'pg';
 import { assertActorCanAccessAthlete, isOrganizationAdminRole, type ActorIdentity } from './access';
 import { writePilotAuditEvent } from './audit';
 import type { PilotRole } from './contracts';
-import { query, withTransaction } from './db';
+import { query, readOnClient, withTransaction } from './db';
 import { SERVABLE_GYM_WIDE_LIBRARY_DOCUMENT_SQL, SERVABLE_LIBRARY_SOURCE_SQL } from './libraryServability';
 import { PASSAGE_DISPLAY_RIGHTS, replayCitedPassage } from './shadowEvidence';
 import { describeFactSupport, type FactSupport } from './shadowPersonalizationGate';
@@ -261,10 +261,10 @@ export async function appendConversationExchange(input: {
     availability: 'available' | 'unavailable';
     citationIds: string[];
   };
-}): Promise<string> {
+}, onClient?: PoolClient): Promise<string> {
   requireTenantOwner(input.actor);
 
-  return withTransaction(async (client) => {
+  const write = async (client: PoolClient) => {
     const owned = await client.query<{ conversation_id: string }>(
       `select conversation_id
        from pilot.shadow_chat_sessions
@@ -322,6 +322,77 @@ export async function appendConversationExchange(input: {
       });
     }
     return assistantMessageId;
+  };
+  // In the caller's transaction when it has one (storeExchangeInTime), else in its own.
+  return onClient ? write(onClient) : withTransaction(write);
+}
+
+const STORE_LIMIT_MS = 2_000;
+
+/**
+ * Stores a message and a fixed answer that must go out whatever the database
+ * does: the emergency line for a message that is also a disclosure (the chat
+ * route). A new chat and its two messages are one transaction. Never throws:
+ * null means nothing is stored, and the review row then names no message.
+ *
+ * It waits two seconds, the wait for a free connection included. What comes
+ * through later undoes itself, as no review row names it: before the COMMIT by
+ * rolling back, and when the COMMIT was already under way by taking it out again.
+ */
+export async function storeExchangeInTime(
+  input: Omit<Parameters<typeof appendConversationExchange>[0], 'conversationId' | 'evidence'>
+    & { conversationId?: string; athleteId?: string },
+): Promise<{ conversationId: string; assistantMessageId: string } | null> {
+  let late = false;
+  let written: { conversationId: string; assistantMessageId: string } | undefined;
+  const storing = withTransaction(async (client) => {
+    // So that one that waits for a lock gives its connection back.
+    await client.query(`set local statement_timeout = ${STORE_LIMIT_MS}`);
+    const conversationId = await readOnClient(client, () => resolveConversation({ ...input, firstMessage: input.userMessage }));
+    const assistantMessageId = await appendConversationExchange({ ...input, conversationId }, client);
+    if (late) throw new Error('SHADOW_EXCHANGE_LATE');
+    written = { conversationId, assistantMessageId };
+    return written;
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stored = await Promise.race([
+    storing,
+    new Promise<null>((resolve) => {
+      timer = setTimeout(() => { late = true; resolve(null); }, STORE_LIMIT_MS);
+    }),
+  ]).catch(() => null);
+  clearTimeout(timer);
+  if (!stored) {
+    console.error('SHADOW exchange not stored', { reason: late ? 'late' : 'failed' });
+    // Not waited for. Only what reached its COMMIT can stand, a failed one too (the connection lost on the way back).
+    void storing.catch(() => null)
+      .then(() => (written ? removeExchange(written, !input.conversationId) : undefined))
+      .catch(() => console.error('SHADOW late exchange could not be taken out'));
+  }
+  return stored;
+}
+
+/** The answer, its question (the 'user' row one microsecond earlier), and a chat opened for them that holds nothing else. */
+async function removeExchange(
+  stored: { conversationId: string; assistantMessageId: string },
+  newChat: boolean,
+): Promise<void> {
+  await withTransaction(async (client) => {
+    await client.query(
+      `delete from pilot.shadow_chat_messages m
+       using pilot.shadow_chat_messages a
+       where a.message_id = $1
+         and m.conversation_id = a.conversation_id
+         and m.created_at between a.created_at - interval '1 microsecond' and a.created_at`,
+      [stored.assistantMessageId],
+    );
+    if (!newChat) return;
+    await client.query(
+      `delete from pilot.shadow_chat_sessions s
+       where s.conversation_id = $1
+         and not exists (select 1 from pilot.shadow_chat_messages m where m.conversation_id = s.conversation_id)`,
+      [stored.conversationId],
+    );
   });
 }
 
