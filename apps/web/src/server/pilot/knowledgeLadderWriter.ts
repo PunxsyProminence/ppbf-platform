@@ -499,8 +499,8 @@ export const PATTERN_ALGORITHM_VERSION = `${PATTERN_ENGINE_VERSION}+${PATTERN_EN
  */
 export const LESSON_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
   'lessons@1': '2a0e69b1e5daf5c1f5780b964d849f7ef840cfcdbca38ad6f9c30b74c98645ce',
-  // The same answers; a judging can be stopped, and a row can say that it was (TIME_LIMIT).
-  'lessons@2': '6e728a8a75692a17f1d010eeaaa5df5b1ac251710628c642205ebff11d9e5320',
+  // A judging can be stopped, and a row can say that it was (TIME_LIMIT). A lesson once given a label is watched on while its review is missing.
+  'lessons@2': '81ae6b7af3379d6f3e91fe8caac4f35521b6c4b8dea1eeb74fc5252070b4cdee',
 });
 export const LESSON_ENGINE_VERSION = 'lessons@2';
 export const LESSON_ALGORITHM_VERSION = `${LESSON_ENGINE_VERSION}+${LESSON_ENGINE_FINGERPRINTS[LESSON_ENGINE_VERSION].slice(0, 12)}`;
