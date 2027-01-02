@@ -978,6 +978,20 @@ describe('the add-athlete form', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Add Athlete$/i }));
   }
 
+  test('says every coach sees every athlete, and that no screen takes a verified contact', async () => {
+    global.fetch = fetchMock({ members: [guardianMember({ account_id: 'coach-1', login_email: 'coach@example.com', role: 'coach' })], guardianLinks: [], roster: ROSTER }) as never;
+    render(<PeopleConsolePage />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Add Athlete$/i }));
+
+    expect(await screen.findByText('Every coach in your gym can see every athlete. An athlete record still has to name one, so pick whoever will be working with them.')).toBeTruthy();
+    expect(screen.getByText('Who to call, and the number. Required. This is a note. The app has no screen yet to enter a verified contact record.')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/only sees the athletes assigned|through intake review/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add Coach, Staff Or Guardian' }));
+    expect(screen.getByText('Can see every athlete in the gym, assigned or not.')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('Works with assigned athletes');
+  });
+
   test('the submit button promises the one-time code the server mints', async () => {
     await openAddAthlete();
 

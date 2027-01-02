@@ -23,7 +23,7 @@ import {
   NUTRITION_CARD_TITLE,
   SAVE_LABEL,
 } from '@/src/shared/nutritionLogLines';
-import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
+import { RECOVERY_SEEN_BY_FOOD_LINE } from '@/src/shared/recoverySeenByLines';
 
 import AthleteNutritionLog from './AthleteNutritionLog';
 
@@ -106,10 +106,13 @@ test('the "who can see this" line: for an athlete not known to be an adult, once
   await screen.findByTestId('supplements-part');
   const lines = youth.container.querySelectorAll('[data-seen-by-line]');
   expect([...lines].map((line) => line.getAttribute('data-seen-by-line'))).toEqual(['food_log', 'body_mass_note', 'supplements']);
-  for (const line of lines) expect(line.textContent).toBe(RECOVERY_SEEN_BY_CARD_LINE);
+  for (const line of lines) expect(line.textContent).toBe(RECOVERY_SEEN_BY_FOOD_LINE);
+  // The words, typed here: no parent screen reads these entries, so none may be promised one.
+  expect(youth.container.textContent).toContain('A parent cannot see it in the app yet.');
+  expect(youth.container.textContent).not.toContain('a parent linked to your account');
   // The second sits in the same block as the body-mass note's box, right after it.
   const noteBlock = screen.getByLabelText(BODY_MASS_NOTE_LABEL).closest('div') as HTMLElement;
-  expect(within(noteBlock).getByText(RECOVERY_SEEN_BY_CARD_LINE)).toBeTruthy();
+  expect(within(noteBlock).getByText(RECOVERY_SEEN_BY_FOOD_LINE)).toBeTruthy();
   youth.unmount();
   const adult = await ready(<AthleteNutritionLog isAdult />);
   await screen.findByTestId('supplements-part');

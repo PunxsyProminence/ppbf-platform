@@ -377,19 +377,20 @@ export interface FileShadowDisclosureParams {
  * admin-only: "my coach yells at me" followed by "he touched me" must not
  * reach the coach on the second message.
  *
- * Any other admin-only SHADOW-chat alert keeps all of this athlete's later ones
- * admin-only until an admin resolves it, whichever chat it is from (App
- * Overwatch, 2027-01-02, issue #3013), as for the notes on a pain report
- * (painReportNotes.ts). The next message after "my coach hits me" must not go to
- * that coach either, and the chat alone does not tell: the "Ask SHADOW" tab opens
- * a new one for every message, and a first message that is stopped, gets the
- * emergency answer or gets no answer has no conversation id.
+ * Any other admin-only alert keeps all of this athlete's later ones admin-only
+ * until an admin resolves it, whether it is from another chat, the Tell us box or
+ * a note on a pain report (App Overwatch, 2027-01-02, issue #3013), as for those
+ * notes (painReportNotes.ts). The box does not say whether staff were named, so
+ * one about somebody at home holds the coaches back too. The next message after
+ * "my coach hits me" must not go to that coach either, and the chat alone does
+ * not tell: the "Ask SHADOW" tab opens a new one for every message, and a first
+ * message that is stopped, gets the emergency answer or gets no answer has no
+ * conversation id.
  */
 async function conversationAlreadyNamedStaff(params: FileShadowDisclosureParams): Promise<boolean> {
   const row = await queryOne<{ found: boolean }>(
     `select true as found from pilot.safety_escalations
      where organization_id = $1 and athlete_id = $2 and source_type = 'athlete_voice'
-       and metadata->>'channel' = 'shadow_chat'
        and (metadata->>'conversation_id' = $3
          or status <> 'resolved')
      limit 1`,
