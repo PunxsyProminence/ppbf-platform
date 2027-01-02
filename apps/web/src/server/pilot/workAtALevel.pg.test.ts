@@ -300,6 +300,24 @@ describe('a workout\'s step', () => {
     }
   });
 
+  test('each step is judged at its own level, one drill twice and a drill the issue brings in included', async () => {
+    await addWorkout('jab', 'A');
+    await sql(`insert into pilot.workout_template_items (organization_id, item_id, template_id, ordinal, block, drill_id, scale_level, duration_minutes, contact_level)
+      values ($1, 'wti-second', 'wt-jab-A', 2, 'technical', 'lib-jab', 'C', 10, 'none')`, [GYM]);
+    await addDrill('new', 'light_technical', { A: 'none', B: 'controlled_sparring', C: 'controlled_sparring' });
+    await sql(`delete from pilot.drills where organization_id = $1 and drill_id = 'gym-new'`, [GYM]);
+    await sql(`insert into pilot.drill_cues (organization_id, cue_id, drill_id, cue_text, cue_family, focus_type, evidence_note, source_ref)
+      values ($1, 'cue-new', 'lib-new', 'Made-up cue', 'guard', 'external', 'note', 'test')`, [GYM]);
+    await sql(`insert into pilot.drill_stop_rules (organization_id, stop_rule_id, drill_id, ordinal, condition_text, scope, rule_kind)
+      values ($1, 'stop-new', 'lib-new', 1, 'Stop when the guard drops.', 'universal', 'safety')`, [GYM]);
+    await addWorkout('new', 'B');
+    await addWorkout('new', 'A');
+    for (const [template, adopted, notes] of [['wt-jab-A', 0, true], ['wt-new-B', 1, true], ['wt-new-A', 0, false]] as const) {
+      const { status, body } = await send('workouts', 'coach', '', { template_id: template, athlete_id: await addAthlete() });
+      expect([template, status, body.error, (body.created as Row | undefined)?.adopted_drills, 'app_notes' in body]).toEqual([template, 201, undefined, adopted, notes]);
+    }
+  });
+
   test('at a level the drill does not have is issued as today', async () => {
     const athlete = await addAthlete();
     await restrict(athlete);
