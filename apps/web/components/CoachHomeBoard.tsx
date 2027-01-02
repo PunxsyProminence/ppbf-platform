@@ -80,17 +80,18 @@ function ClockWaiting() {
 }
 
 /**
- * Here, or not here: nothing else. A hold is NOT on a tag, as it is not on the old board's. This page reads open
- * notices, and one that is acknowledged leaves them while the hold still stands, so a tag that showed some holds
- * would clear a held athlete. The strip over the tags says where holds are.
+ * Here or not here, then a training hold or a medical restriction: that there is one, never why. They come from the
+ * holds themselves (useSafetyTags.ts), not from this page's open notices, which an acknowledged one leaves while the
+ * hold still stands. One that could not be read says so, and the strip over the tags says when they were checked.
  */
 function Tag({ tag, onPress }: { readonly tag: HomeTag; readonly onPress: () => void }) {
   const words = [tag.here ? W.here : W.away[tag.away], tag.lastKnown ? W.lastKnownShort : ''].filter(Boolean);
-  const label = [tag.name, ...words].join(', ');
+  const label = [tag.name, ...words, ...tag.safety.map(({ word }) => word)].join(', ');
   const face = (
     <span className={s.face} aria-hidden="true">
       <b>{tag.name}</b>
       {words.map((word) => <small key={word}>{word}</small>)}
+      {tag.safety.map(({ glyph, word }) => <small key={word} className={s.flag}>{`${glyph}\u00a0${word}`}</small>)}
     </span>
   );
   const kind = `${s.tag} ${tag.here ? s.here : s.out}`;
@@ -315,7 +316,7 @@ export default function CoachHomeBoard({ floor, counts }: CoachHomeBoardProps) {
       <section aria-labelledby="coach-home-here" className={s.rack} data-own>
         <h2 id="coach-home-here">{W.whosHere}: {board.hereCount !== null ? W.hereNow(board.hereCount) : board.hereLoading ? W.dialLoading : W.dialNotRead}</h2>
         <p role="group" aria-label={W.safetyGroup} className={s.strip}>
-          <span>{HOME.safety} <Link href={SAFETY_HREF}>{HOME.safetyLink}</Link>.</span>
+          <span role={board.safetyLine.failed ? 'alert' : undefined}>{board.safetyLine.text} <Link href={SAFETY_HREF}>{HOME.safetyLink}</Link>.</span>
         </p>
         {athletesState === 'loading' && <p>Loading the roster...</p>}
         {athletesState === 'error' && (

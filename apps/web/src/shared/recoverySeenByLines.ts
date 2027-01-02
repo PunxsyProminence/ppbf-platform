@@ -14,6 +14,14 @@ export const RECOVERY_SEEN_BY_CARD_LINE =
   'Your coaches and gym staff, and a parent linked to your account, can see what you save here.';
 
 /**
+ * On the food log, the body-mass note and the supplements part. No parent screen or route reads any of these yet,
+ * so the card line above (still true of the after-training answers) would promise a parent's view that is not
+ * there. When a parent can read them, these go back to the card line.
+ */
+export const RECOVERY_SEEN_BY_FOOD_LINE =
+  'Your coaches and the gym office can read what you save here. A parent cannot see it in the app yet.';
+
+/**
  * At check-out, directly ABOVE the first of the three after-training questions and naming them. The same block holds
  * effort, minutes, the session note, the session type and enjoyment, which a parent does not read (enjoyment is
  * explicitly withheld from family reads), so the line must not sit among them or over them.

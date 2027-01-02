@@ -631,9 +631,9 @@ describe('with both holds out of the way: what is saved, and the next night from
     const another = JSON.stringify({ ...evaluationOf(row), judgedUnder: { ...bars, pattern: null } });
     await copied(of, { evaluation: another, athlete_id: TEAMMATE });
     await copied(of, { evaluation: another, behaviour_key: 'another_behaviour' });
-    // The other gym has the same athlete id, behaviour and lineage.
+    // The other gym has the same athlete id, behaviour and lineage, and its lesson ended on another day.
     const there = { ...of, organizationId: elsewhere.org };
-    await execution(there, 'lesson-elsewhere', { lineage_id: `lineage-${lessonOf(of)}` });
+    await execution(there, 'lesson-elsewhere', { lineage_id: `lineage-${lessonOf(of)}`, actual_end: at(33) });
     await copied(of, { evaluation: another, organization_id: elsewhere.org, intervention_id: 'lesson-elsewhere' });
     expect((await recordOf(of)).saved).toEqual([{
       executionId: lessonOf(of), onThisBehaviour: true, labelled: true, labelledEnd: at(32, '18:30:00'), judgedUnder: bars, patternEstablishedWhenBegun: true, takeBacks: [], current: [expect.objectContaining({ later: false })],
