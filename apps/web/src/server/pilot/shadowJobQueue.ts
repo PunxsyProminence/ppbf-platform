@@ -35,7 +35,7 @@ import type { ShadowSessionType } from './shadowRouter';
  * cannot see a job enqueued a second later; this makes the guarantee a
  * property of the payload instead of a property of timing.
  */
-export const SHADOW_CONTEXT_CONTRACT_VERSION = 59;
+export const SHADOW_CONTEXT_CONTRACT_VERSION = 60;
 // 5: #1176 -- Film Study analysis now also checks every tagged athlete's
 // consent before enqueueing (shadow/video-analysis route).
 // 6: Film Study's consent check moved to filmStudyConsent.ts: photo-only and
@@ -229,6 +229,9 @@ export const SHADOW_CONTEXT_CONTRACT_VERSION = 59;
 // documents filed against an athlete, and it gains the lookup the evidence review route uses. What goes into
 // authorizedContext is unchanged; bumped because a listed file moved. A v58 job still queued at deploy is
 // refused as STALE.
+// 60 (2027-01-02, opening T2-after part 3, OD-2026-10-01-008 section 2): shadowChat.ts answers a message that
+// says too many pills or poison were swallowed with the emergency line. What goes into authorizedContext is
+// unchanged; bumped because a listed file moved. A v59 job still queued at deploy is refused as STALE.
 // 3: the first bump made by the fingerprint below -- #1133, #1132 and
 // others changed watched files after v2 was recorded.
 // 2 was BUMPED for the near-miss
@@ -349,6 +352,7 @@ export const SHADOW_CONTEXT_CONTRACT_FINGERPRINTS: readonly { version: number; s
   { version: 57, sha256: '3fa94fbd8a2e665cd26082f12b235642f1beebd52be187a00ed1ce960d458044' },
   { version: 58, sha256: '152f9d25c58ff01c025db54fa009f6c483c6a8d81d6950163bf9180c5ac4e278' },
   { version: 59, sha256: 'afd84d3b970d7149605b3f4aed80098139a45257b4b3ee2d292b71fa01d52694' },
+  { version: 60, sha256: 'cc6346708c2cf6a6ab1c1657ed2f1446c927a436448d060d99fd9359338d6a62' },
 ];
 
 export type JobStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';

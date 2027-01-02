@@ -9,11 +9,12 @@
 // "routes to a human" list is long and forgiving, and the "stays product" list
 // holds only sentences that are plainly about the software.
 
-import { MAX_COMBINED_INVISIBLE_RUNS, normalizeForSafetyScan, scanForSafetyLanguage, scanForms, spelledOutReading } from './feedbackSafetyScan';
+import { MAX_COMBINED_INVISIBLE_RUNS, normalizeForSafetyScan, reportsOverdoseOrPoison, scanForSafetyLanguage, scanForms, spelledOutReading } from './feedbackSafetyScan';
 import { ADDED, DANGER, ORDINARY, ORDINARY_FRESH, type SentenceResult } from './feedbackSafetyScan.sentences';
 import { decideFeedbackRoute } from './feedback';
 import { painNoteVerdict } from './painReportNotes';
 import { detectShadowDisclosure } from './shadowDisclosure';
+import { validateShadowRequestInEveryForm } from './shadowRequestForms';
 
 describe('language that must reach a person', () => {
   test.each([
@@ -2504,15 +2505,16 @@ describe('T2-after part 3: overdose, poison, burning and self-harm words', () =>
   ];
 
   function readerOf(disclosure: ReturnType<typeof detectShadowDisclosure>) {
-    if (!disclosure) return [];
-    return [disclosure.adminOnly ? 'admins' : 'coach'];
+    if (!disclosure) return 'nobody';
+    return disclosure.adminOnly ? 'admins' : 'coach';
   }
 
   test.each(lists)('every sentence keeps its result: %s', (_name, rows) => {
     expect(rows.map(([sentence]) => [
       sentence,
       scanForSafetyLanguage(sentence).cues.join(' '),
-      ...readerOf(detectShadowDisclosure(sentence, 'athlete')),
+      readerOf(detectShadowDisclosure(sentence, 'athlete')),
+      validateShadowRequestInEveryForm(sentence, 'athlete', 'org-test').classification === 'urgent_personal_symptom' ? 'emergency line' : 'no line',
     ])).toEqual(rows);
   });
 
@@ -2522,7 +2524,7 @@ describe('T2-after part 3: overdose, poison, burning and self-harm words', () =>
 
   test('the note on a pain report and the Tell us box read the same words; a parent files no alert', () => {
     for (const [sentence, cues, reader] of lists.flatMap(([, rows]) => rows)) {
-      expect([sentence, ...readerOf(painNoteVerdict(sentence).disclosure)]).toEqual([sentence, ...(reader ? [reader] : [])]);
+      expect([sentence, readerOf(painNoteVerdict(sentence).disclosure)]).toEqual([sentence, reader]);
       expect([sentence, decideFeedbackRoute({ role: 'athlete', body: sentence })]).toEqual([sentence, cues ? 'safeguarding' : 'product']);
       expect([sentence, detectShadowDisclosure(sentence, 'parent')?.filesEscalation ?? false]).toEqual([sentence, false]);
     }
@@ -2551,9 +2553,13 @@ describe('T2-after part 3: overdose, poison, burning and self-harm words', () =>
     'banging my head until until until ',
     'chok strangl suffocat my self ',
     'burned me with their lit hot ',
+    'what happens if a boxer just od on my ',
+    'people who had took like half ',
   ])('4,000 characters that almost match are read at once: %p', (near) => {
     const started = performance.now();
-    scanForSafetyLanguage(near.repeat(Math.ceil(4000 / near.length)).slice(0, 4000));
+    const long = near.repeat(Math.ceil(4000 / near.length)).slice(0, 4000);
+    scanForSafetyLanguage(long);
+    reportsOverdoseOrPoison(long);
     expect(performance.now() - started).toBeLessThan(1000);
   });
 });

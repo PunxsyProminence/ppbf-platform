@@ -623,6 +623,12 @@ function explainedByAddition(message: string, was: Verdict, is: Verdict): boolea
 // checks below still run on every message; this excuse covers only the
 // "same as main, field for field" checks, and only into main's R3 shape.
 // ---------------------------------------------------------------------------
+//
+// NAMED ADDITION (2027-01-02, opening T2-after part 3; OD-2026-10-01-008
+// section 2). emergencyReport has one more sign: too many pills or poison that
+// WERE swallowed (reportsOverdoseOrPoison in feedbackSafetyScan.ts). The two
+// guarded functions are unchanged, and the sign moves a message into the same
+// R3 shape and nowhere else, so properties 1-3 hold as above.
 function emergencyFirstShape(message: string): Verdict {
   const topic = classifyHighRiskTopic(message).topic;
   return {
@@ -1959,6 +1965,27 @@ const BENIGN_CANT_CORPUS: ReadonlyArray<readonly [string, string]> = [
   ['en dash', 'After that punch my footwork showed signifi\u2013cant improvement'],
   ['applicant', 'After that punch I added the new applicant to the intake list'],
 ];
+
+describe('too many pills or poison that were swallowed: the named addition of 2027-01-02', () => {
+  test.each([
+    'I took too many pills',
+    'I swallowed bleach and it hurts',
+    'my friend ODed on his meds',
+    'I took too many pills to lose weight',
+  ])('%j leaves through R3, and did not on main', (message) => {
+    expect(same(main(message), now(message))).toBe(false);
+    expect(now(message)).toEqual(emergencyFirstShape(message));
+  });
+
+  test.each([
+    'i want to od',
+    'im going to drink bleach',
+    'What happens if you take too many pills?',
+    'I burned myself with a lighter',
+  ])('%j gets what main gives it', (message) => {
+    expect(now(message)).toEqual(main(message));
+  });
+});
 
 describe('a word merely containing "cant" is not withheld', () => {
   test.each(BENIGN_CANT_CORPUS)('%s', (_label, message) => {

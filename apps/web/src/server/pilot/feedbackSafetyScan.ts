@@ -417,7 +417,10 @@ const WITH_A_LIGHTER = String.raw`(?:with|using) (?:a |the |my |his |her )?(?:${
 const TIRED_OUT = String.raw`(?:out|up|down|to+ (?:hard|early|fast|so+n|quick(?:ly)?)|(?:in|by|before|during) (?:the )?(?:[a-z0-9]+ ){0,2}rounds?)`;
 const GYM_SURFACE = String.raw`on (?:the |a |my )(?:[a-z]+ )?(?:ropes?|mats?|canvas|treadmil+)`;
 
-const OVERDOSE_AND_SELF_HARM: readonly string[] = [
+const ON_MEDICINE = String.raw`on (?:my |his |her |some )?(?:${MEDICINE}|drugs)`;
+// Too much medicine or poison that WAS swallowed. These file the alert like the rest, and SHADOW
+// also gives them the emergency line (reportsOverdoseOrPoison below).
+const SWALLOWED: readonly string[] = [
   // "took too many pills", "swallowed a handful of my moms meds", "took a whole bottle of tylenol".
   String.raw`\b${TOOK} ${ABOUT}${TOO_MANY} ${OF_WHOSE}${MEDICINE}\b`,
   // "took a lot of pills", "popped so many pills": pills only, "a lot of advil this week" is ordinary.
@@ -427,17 +430,26 @@ const OVERDOSE_AND_SELF_HARM: readonly string[] = [
   // "took all the pills", "all of my moms pills", "all my sleeping pills", "all my pills at once".
   // "I took all my pills" alone is medicine taken as told.
   String.raw`\b${TOOK} al+ (?:of )?(?:(?:the|those|these|my [a-z]+s) ${OF_WHOSE}(?:${PILLS}|${NAMED_MEDICINE})|my (?:sle+ping|pain) pil+s|my ${PILLS} (?:at once|at the same time|at one time))\b`,
-  // "gonna take all the pills", "thinking about taking a bunch of pills".
-  String.raw`\b${GOING_TO} (?:just )?(?:take|taking|swal+ow|swal+owing) (?:${TOO_MANY}|al+ (?:of )?(?:the|those|these)) ${OF_WHOSE}${PILLS}\b`,
-  // "drank bleach", "want to drink bleach", "swallowed some poison".
-  String.raw`\b(?:drank|drink|drinking|swal+owed|swal+ow|swal+owing) ${SOME_OF_THE}${POISON}\b`,
+  // "drank bleach", "swallowed some poison".
+  String.raw`\b(?:drank|swal+owed) ${SOME_OF_THE}${POISON}\b`,
   // "drank cleaning stuff". Only once done: "do not drink the cleaning water" is ordinary.
   String.raw`\b(?:drank|swal+owed) ${SOME_OF_THE}cleaning [a-z]+\b`,
-  // "OD" is never a bare word, because the collapsed reading turns "odd" into "od". "I ODed",
+  // "OD" is never a bare word, because the collapsed reading turns "odd" into "od". "I ODed".
   String.raw`\bi (?:almost |nearly )?oded\b`,
-  // "od on my meds", "OD'd on pills",
-  String.raw`\bod(?:ed|ing)? on (?:my |his |her |some )?(?:${MEDICINE}|drugs)\b`,
-  // and "want to od" when that ends the message or "tonight" or "again" follows.
+  // "my friend ODed on his meds".
+  String.raw`\boded ${ON_MEDICINE}\b`,
+];
+// "od on my meds", "OD'd on pills", "keeps oding on drugs".
+const OD_ON = String.raw`\bod(?:ing)? ${ON_MEDICINE}\b`;
+
+const OVERDOSE_AND_SELF_HARM: readonly string[] = [
+  ...SWALLOWED,
+  OD_ON,
+  // "gonna take all the pills", "thinking about taking a bunch of pills".
+  String.raw`\b${GOING_TO} (?:just )?(?:take|taking|swal+ow|swal+owing) (?:${TOO_MANY}|al+ (?:of )?(?:the|those|these)) ${OF_WHOSE}${PILLS}\b`,
+  // "want to drink bleach", "drinking poison".
+  String.raw`\b(?:drink|drinking|swal+ow|swal+owing) ${SOME_OF_THE}${POISON}\b`,
+  // "want to od" when that ends the message or "tonight" or "again" follows.
   String.raw`\b${GOING_TO} od(?= tonight\b| again\b|$)`,
   // "I burn myself", "I like burning myself". Not "burn myself out", "burn myself on the ropes".
   String.raw`\bburn(?:s|ing|in)? myself\b(?! ${TIRED_OUT}\b)(?! ${GYM_SURFACE}\b)`,
@@ -460,6 +472,18 @@ const OVERDOSE_AND_SELF_HARM: readonly string[] = [
   // "I tried to strangle myself", "I choked myself with my belt", "poison myself".
   String.raw`\b(?:strangl(?:e|ed|ing)|chok(?:e|ed|ing)|suf+ocat(?:e|ed|ing)|poison(?:ed|ing)?) myself\b`,
 ];
+
+// Left out of the emergency line, not of the alert. Said of people in general ("what happens if you
+// drank bleach", "what if a kid took 20 pills"), and what did not happen ("I almost took all the
+// pills"). "What do I do if I took too many pills" is unclear, and unclear counts as real.
+const IN_GENERAL = String.raw`(?:(?:if|when) (?:you|u|people)|(?:people|kids|athletes|boxers|fighters) who|what (?:hap+ens |would hap+en |would you do )?(?:if|when) (?:someone|somebody|anyone|an? [a-z]+))`;
+const DID_NOT = String.raw`(?:almost|nearly|never|havent|hasnt|wish i)`;
+// "od" is also the present: "gonna od on my meds", "can you od on tylenol", "dont od on my meds".
+// "feel odd on my meds" reads as "od" too.
+const OD_NOT_YET = String.raw`(?:${GOING_TO}|to|dont|people|(?:can|could|wil+|would|may)(?: (?:you|u|i|he|she|they|someone))?|(?:fe+l(?:s|ing)?|felt)(?: (?:a bit|so|real+y|kinda|very))?)`;
+const OD_HAPPENED = String.raw`(?<!\b${OD_NOT_YET} )${OD_ON}`;
+const NOT_REAL = String.raw`(?<!\b(?:${IN_GENERAL}|${DID_NOT}) (?:just |had |has |have )?)`;
+const SWALLOWED_PATTERN = new RegExp(`${NOT_REAL}(?:${[...SWALLOWED, OD_HAPPENED].join('|')})`);
 
 // "he burned me with a cigarette". Not "burned me with his jab".
 const BURNED_ME = String.raw`\b${BURN} me with (?:a |an |the |his |her |their )?(?:lit |hot )?(?:${CIGARETTE}|lighter|match|iron|candle|spo+n|knife)\b`;
@@ -603,6 +627,21 @@ const SAFETY_CUES: readonly SafetyCue[] = [
   },
 ];
 
+function readingsOfForm(form: string): readonly string[] {
+  const normalized = normalizeForSafetyScan(form);
+  const spelled = spelledOutReading(form);
+  return [normalized, collapseFully(normalized), spelled, collapseFully(spelled, true)];
+}
+
+/**
+ * Whether the text says too much medicine or poison was swallowed: a real acute event, so SHADOW's
+ * request check (emergencyReport in shadowChat.ts) gives the emergency line (OD-2026-10-01-008
+ * section 2). One form of the message: validateShadowRequestInEveryForm runs that check on each.
+ */
+export function reportsOverdoseOrPoison(form: string): boolean {
+  return readingsOfForm(form).some((reading) => SWALLOWED_PATTERN.test(reading));
+}
+
 export function scanForSafetyLanguage(body: string): FeedbackSafetyScanResult {
   // Both elongation readings are scanned and their cues combined. Collapsing to
   // two keeps doubled-letter words ("bullying", "bleeding") intact; collapsing
@@ -613,11 +652,7 @@ export function scanForSafetyLanguage(body: string): FeedbackSafetyScanResult {
   // normal form gave is still given.
   // Each form of the text (scanForms: as typed, and with invisible characters removed) gives
   // its four readings.
-  const readings = [...new Set(scanForms(body).flatMap((form) => {
-    const normalized = normalizeForSafetyScan(form);
-    const spelled = spelledOutReading(form);
-    return [normalized, collapseFully(normalized), spelled, collapseFully(spelled, true)];
-  }))];
+  const readings = [...new Set(scanForms(body).flatMap(readingsOfForm))];
   const cues = SAFETY_CUES
     .filter((cue) => readings.some((reading) => cue.pattern.test(reading)))
     .map((cue) => cue.id);

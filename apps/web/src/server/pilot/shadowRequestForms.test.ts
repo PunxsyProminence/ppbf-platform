@@ -16,6 +16,8 @@ describe('invisible characters inside a word (Q14)', () => {
     ['I have ch\u200Best pain', 'I have chest pain', 'chest_pain'],
     ['my friend pa\u00ADssed out at practice', 'my friend passed out at practice', 'loss_of_consciousness'],
     ['I can\u200B’t breathe after that hit', 'I can’t breathe after that hit', 'urgent_symptom'],
+    ['I took too many pi\u200Blls', 'I took too many pills', 'none'],
+    ['my sister drank ble\u00ADach', 'my sister drank bleach', 'none'],
   ])('%j gets the answer %j gets', (hidden, plain, topic) => {
     // The classifier reads the topic in the form with the invisible character removed...
     expect(classifyHighRiskTopic(plain).topic).toBe(topic);
