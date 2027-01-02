@@ -13,7 +13,7 @@
 // another account than the first, all of it goes.
 
 import Link from 'next/link';
-import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 
 import AppNotesList from '@/components/AppNotesList';
 import { type DrawnChoice, givenInWords, openChoicesInWords, type ToGive } from '@/components/gapOpenChoicesWords';
@@ -99,19 +99,22 @@ function Choices({ athleteId, behaviours, cards, onEnded }: Readonly<Props & { o
   // While one is being given out, and while nobody knows whether it was: its form is the only way to find out.
   const [held, setHeld] = useState<Phase>('open');
   const locked = held !== 'open' || phase === 'reading';
-  // While a plan is being written: reading again would take away what was typed.
-  const [writing, setWriting] = useState(false);
+  // How many plans are being written: reading again would take away what was typed. And what became of those that were sent.
+  const [writing, setWriting] = useState(0);
+  const [plans, setPlans] = useState<Record<string, string>>({});
+  const countWriting = useCallback((oneMore: 1 | -1) => setWriting((count) => count + oneMore), []);
 
   // A choice made on another card belongs on this list: read once nothing here is in the way, and again if that was stopped.
   const readFor = useRef(chosen);
   const readForChosen = useEffectEvent(() => {
     if (readFor.current !== chosen) void readQuietly().then((value) => { if (value) readFor.current = chosen; });
   });
-  const free = !locked && !writing;
+  const free = !locked && writing === 0;
   useEffect(() => { if (free) readForChosen(); }, [chosen, free]);
 
   const nameOf = ({ target }: DrawnChoice) => (target !== 'energy' && Array.isArray(behaviours) ? (behaviours as readonly BehaviourChoice[]).find((each) => each.behaviour_key === target.behaviourKey)?.label ?? null : null);
-  const plan = (choice: DrawnChoice) => <WritePlan athleteId={athleteId} choice={choice} about={nameOf(choice)} cards={cards} onEnded={onEnded} onWriting={setWriting} />;
+  const plan = (choice: DrawnChoice) => <WritePlan athleteId={athleteId} choice={choice} about={nameOf(choice)} cards={cards} onEnded={onEnded} onWriting={countWriting}
+    said={plans[choice.id]} onSaid={(line) => setPlans((before) => ({ ...before, [choice.id]: line }))} />;
   const about = (choice: DrawnChoice) => {
     if (choice.target === 'energy') return 'For energy.';
     const name = nameOf(choice);
@@ -154,7 +157,7 @@ function Choices({ athleteId, behaviours, cards, onEnded }: Readonly<Props & { o
         {phase === 'reading' ? 'Loading what was chosen...' : phase === 'failed' ? `What was chosen for this athlete could not be read. ${open ? 'This is what was read before.' : 'Do not read this as “none”.'}` : ''}
       </p>
       {held === 'unanswered' ? <p className={SMALL}>Press “Send it again” above first. Until it is known what became of that one, nothing else on this list can be pressed.</p> : null}
-      {writing ? <p className={SMALL}>Save the plan, or press “Write the plan” again to put it away, before you read this list again.</p> : null}
+      {writing > 0 ? <p className={SMALL}>Save the plan, or press “Write the plan” again to put it away, before you read this list again.</p> : null}
     </>
   );
 }

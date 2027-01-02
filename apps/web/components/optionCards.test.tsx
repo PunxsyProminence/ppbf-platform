@@ -283,6 +283,29 @@ describe('the plan', () => {
     expect(screen.getByRole('link', { name: `Open the plans: ${TITLE}` })).toHaveAttribute('href', '/coach/intervention-protocols');
   });
 
+  test.each<[string, (ask: Asked) => Promise<void>, string]>([
+    ['one nobody knows of', (ask) => ask.lose(), LOOK], ['one that is written', (ask) => ask.reply(200, { item: {} }), 'The plan is written: Able, Standard (B), for Slips the jab.'],
+  ])('%s: reading the list again does not offer a second', async (_name, answer, words) => {
+    await writing();
+    await sending();
+    await answer(at(PLAN));
+    await tap(RELOAD);
+    await at(CHOICES).reply(200, open([], [choice(), choice({ acceptanceId: 'acc-2', name: 'Zig' })]));
+    expect([screen.getByText(words), screen.queryByRole('button', { name: WRITE }), screen.getByRole('button', { name: 'Write the plan: Zig, Standard (B)' })]).toEqual([expect.anything(), null, expect.anything()]);
+  });
+
+  test('two being written: putting one away leaves the list waiting for the other', async () => {
+    await page(open([], [choice(), choice({ acceptanceId: 'acc-2', name: 'Zig' })]));
+    await tap(WRITE);
+    await tap('Write the plan: Zig, Standard (B)');
+    await tap(WRITE);
+    await tap(RELOAD);
+    expect(asked).toEqual([]);
+    await tap('Write the plan: Zig, Standard (B)');
+    await tap(RELOAD);
+    expect(sent()).toEqual([`GET ${CHOICES}ath-1`]);
+  });
+
   test('another coach signed in meanwhile: no plan is written as them, and everything goes', async () => {
     await writing();
     await write('Why you think this will help', 'Made-up reason');
