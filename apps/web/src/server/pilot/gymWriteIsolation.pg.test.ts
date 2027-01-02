@@ -172,6 +172,12 @@ const furtherStarters = (gym: Gym): Record<string, Body[]> => {
     'POST /api/pilot/coach/sparring-incidents': [{ action: 'follow_up', incident_id: id('incident_id'), time_loss_from: gymDay(86_400_000), fully_available_on: null, follow_up_note: TEXT }],
     'PATCH /api/pilot/coach/family-goals': ofEach((extra) => ({ action: 'done', goal_id: id('goal_id', 'uuid', extra) })),
     'POST /api/pilot/progression/gaps/status': ofEach((extra) => ({ action: 'reopen', gap_id: id('gap_id', 'text', extra), athlete_id: athleteOf(extra) })),
+    // Contact above 0 makes the answer to staff name the athlete's contact cap, and gym B holds the newest one for this
+    // athlete. Two days ago, because a medical restriction starts today in both gyms and refuses contact from then on.
+    'POST /api/pilot/shadow/formulas/observations': [{
+      athleteId: ATHLETE, contextId: 'sparring-sweep', idempotencyKey: 'sweep-contact', observedAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+      kind: 'contact_level', unit: 'level_0_3', value: 2,
+    }],
     'POST /api/pilot/video/capture-session': [
       { action: 'join', join_code: id('join_code', 'text') },
       { action: 'advance_take', recording_session_id: id('recording_session_id', 'text') },
@@ -219,9 +225,14 @@ const UNCHECKED_LINKS = new Set([
   'local_findings.related_claim_ids',
   // A label that groups observations, checked against fixed prefixes.
   'shadow_formula_observations.context_id',
+  // The same label, on the safety check of a contact entry (read in source, 2027-01-02).
+  'safety_gate_evaluations.context_id',
   // Names whatever its free-text source_entity_type says. The export looks it up among the gym's own rules.
   'shadow_research_requirements.source_entity_id',
 ]);
+
+/** The same label again, in the note of a contact entry's near miss. The other ids in that note are checked. */
+const labelIn = (table: string, value: unknown) => (table === 'shadow_near_misses' ? (value as { context_id?: unknown } | null)?.context_id : undefined);
 
 type Touch = { table: string; op: string; gyms: string[]; row: Record<string, unknown> | null; was: Record<string, unknown> | null };
 type Body = Record<string, unknown>;
@@ -455,7 +466,7 @@ function watch(route: WriteRoute, role: string, outcome: Outcome): void {
     const held = new Set(wordsIn(was?.[column]));
     const fresh = wordsIn(value).filter((word) => !held.has(word));
     // An audit row may name what was asked for; a record may not link to it.
-    const links = !HOUSEKEEPING.has(table) && !ownIds.has(`${table}.${column}`) && !UNCHECKED_LINKS.has(`${table}.${column}`) && fresh.some((word) => onlyInGymB.has(word));
+    const links = !HOUSEKEEPING.has(table) && !ownIds.has(`${table}.${column}`) && !UNCHECKED_LINKS.has(`${table}.${column}`) && fresh.some((word) => onlyInGymB.has(word) && word !== labelIn(table, value));
     // Gym B's words, which the request itself did not bring.
     const copied = fresh.flatMap((word) => word.match(new RegExp(`${MARK}:[\\w.]+`, 'g')) ?? []).filter((mark) => !outcome.sent.includes(mark));
     return [...(links ? [`gym A's ${table}.${column} now names a gym B row`] : []), ...copied.map((mark) => `gym A's ${table}.${column} now holds ${mark}`)];
