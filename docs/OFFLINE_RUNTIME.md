@@ -35,9 +35,10 @@ The dependencies must be installed in this checkout with `npm ci`; a
 ## The walk: does every job still work?
 
 `apps/web/e2e-walk/` walks the jobs that people do in the app (`jobs.ts`), on a
-fresh offline copy, on the real screens, with real server answers only. Each job
-saves, reads back what was saved, and ends as one line of a list: PASS, FAIL or
-CANNOT TEST HERE, with the reason and the names of its screenshots.
+fresh offline copy, on the real screens, with real server answers only. A job
+that saves something also reads back what was saved. Each ends as one line of a
+list: PASS, FAIL or CANNOT TEST HERE, with the reason and the names of its
+screenshots.
 
 ```text
 node apps/web/e2e-walk/run.mjs               every job
@@ -47,6 +48,8 @@ node apps/web/e2e-walk/run.mjs --keep AT3    leave the copy running, or use the 
 
 - It starts the copy, walks, and stops the copy. It ends with 1 when a job failed.
   As root on Linux it changes to another user number by itself.
+- A job that fails is tried once more. If it then passes it is listed PASS, with
+  "only on try 2" and why the first try failed. `WALK_RETRIES=0` turns that off.
 - It always starts from `--reset`, so it discards this checkout's offline data,
   except with `--keep` while a copy is running.
 - The screenshots and the list (`WALK_LIST.md`) are in `.ppbf-offline/walk/`.

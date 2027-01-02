@@ -144,6 +144,7 @@ job('T2', async (walk) => {
   });
 
   await step('the pain message reaches the coach', async () => {
+    walk.note('by an earlier ruling a message whose only cue is pain or a broken bone tells no coach (shadowDisclosure.ts, "item D"); the job text asks for it');
     walk.note(`after the pain message: escalations ${JSON.stringify(await filed())}; office review queue ${JSON.stringify(await reviews())}`);
     await expect.poll(async () => (await filed()).length, { timeout: 10_000, message: 'a new escalation for the coach from the pain message' }).toBeGreaterThan(before);
   });

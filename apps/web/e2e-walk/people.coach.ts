@@ -51,6 +51,21 @@ export async function recordsInjury(page: Page, name: string, staffNote: string)
   await expect(page.getByRole('region', { name: /^injuries$/i }).getByText(/knee/i).first()).toBeVisible();
 }
 
+/** A staff member records a medical restriction on Athlete Safety: no sparring for the next month. */
+export async function recordsRestriction(page: Page, name: string): Promise<void> {
+  await page.goto('/coach/athlete-safety');
+  await page.getByRole('combobox', { name: /^athlete$/i }).selectOption({ label: name });
+  const panel = page.getByRole('region', { name: /^medical restrictions$/i });
+  await panel.getByRole('button', { name: /record a restriction/i }).click();
+  await panel.getByRole('combobox', { name: /^source$/i }).selectOption({ index: 1 });
+  await panel.getByRole('combobox', { name: /loss of consciousness/i }).selectOption('none');
+  await panel.getByLabel(/start date/i).fill(gymDay());
+  await panel.getByLabel(/minimum end date/i).fill(gymDay(30));
+  await aMoment(page);
+  await panel.getByRole('button', { name: /save restriction/i }).click();
+  await expect(panel.getByRole('list', { name: /on file/i }).getByRole('listitem')).toHaveCount(1);
+}
+
 /** A gym drill with a coaching cue, which the gym would already have: the offline copy starts with none. */
 export async function makeDrill(): Promise<string> {
   const name = `Walk jab drill ${ending()}`;

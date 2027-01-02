@@ -1,7 +1,7 @@
 import { aMoment, DESK, expect, job, leavesSignIn, step, TABLET } from './walk';
 import { sql } from './offlineCopy';
 import { emailedSignInLink, gymDay, makeAdmin, makeAthlete, makeClassToday, makeCoach, makeParent, ORG, registerForClass } from './people';
-import { makeClearanceType, makeDrill, makeWorkoutTemplate, placesHold, recordsInjury, reportsPain } from './people.coach';
+import { makeClearanceType, makeDrill, makeWorkoutTemplate, placesHold, recordsInjury, recordsRestriction, reportsPain } from './people.coach';
 
 /* CO: a coach, on a tablet. */
 
@@ -19,14 +19,19 @@ job('CO1', async (walk) => {
     await leavesSignIn(page);
   });
 
-  await step('the coach home names the athlete who needs me', async () => {
-    await expect(page.getByText(hurt.name).first()).toBeVisible();
-    await expect(page.getByText(/loading/i)).toHaveCount(0);
-  });
+  // The home also carries a tag for every athlete, so the name alone proves nothing: it has to be in the pain list.
+  const pain = page.locator('section').filter({ has: page.getByRole('heading', { name: /pain reports/i }) }).last();
+  const namesThem = async () => {
+    await expect(pain).toContainText(hurt.name);
+    await expect(pain).toContainText(/neck/i);
+  };
+
+  await step('the coach home names the athlete who needs me, and why', namesThem);
 
   await step('the home still names them after a reload', async () => {
     await page.reload();
-    await expect(page.getByText(hurt.name).first()).toBeVisible();
+    await namesThem();
+    await walk.shot(page, 'who needs me');
   });
 
   await step('the pain report is saved against this athlete', async () => {
@@ -102,15 +107,17 @@ job('CO3', async (walk) => {
   const otherCoach = await makeCoach('Coach Drew');
   const held = await makeAthlete({ coach: otherCoach, first: 'Held Hollis' });
   const injured = await makeAthlete({ coach, first: 'Knee Noel' });
+  const limited = await makeAthlete({ coach, first: 'Limited Lane' });
   const clear = await makeAthlete({ coach, first: 'Clear Cleo' });
   const explanation = `No training for ${held.name} until the doctor says so.`;
   const gymClass = await makeClassToday({ coach });
-  for (const athlete of [held, injured, clear]) await registerForClass({ gymClass, athlete });
+  for (const athlete of [held, injured, limited, clear]) await registerForClass({ gymClass, athlete });
 
-  await step('another coach places a hold and records an injury', async () => {
+  await step('another coach places a hold, records an injury and records a medical restriction', async () => {
     const other = await walk.signIn(otherCoach);
     await placesHold(other, held.name, explanation, 'A note from the doctor.');
     await recordsInjury(other, injured.name, 'Made-up note: rolled the knee in drills.');
+    await recordsRestriction(other, limited.name);
   });
 
   const page = await walk.signIn(coach);
@@ -126,19 +133,23 @@ job('CO3', async (walk) => {
     await expect(page.getByRole('button', { name: /lift this hold/i })).toHaveCount(0);
   });
 
-  await step('Athlete Safety shows the injury after choosing the athlete, and nothing for the clear one', async () => {
+  await step('Athlete Safety shows the injury and the restriction on the right athletes, and nothing for the clear one', async () => {
     await page.goto('/coach/athlete-safety');
     const picker = page.getByRole('combobox', { name: /^athlete$/i });
     await picker.selectOption({ label: injured.name });
     const injuries = page.getByRole('region', { name: /^injuries$/i });
     await expect(injuries.getByText(/knee/i).first()).toBeVisible();
     await walk.shot(page, 'athlete safety injured');
+    const restrictions = page.getByRole('region', { name: /^medical restrictions$/i });
+    await picker.selectOption({ label: limited.name });
+    await expect(restrictions.getByRole('list', { name: /on file/i }).getByRole('listitem')).toHaveCount(1);
     await picker.selectOption({ label: clear.name });
-    await expect(injuries.getByText(/knee/i)).toHaveCount(0);
     await expect(injuries.getByText(/no injur/i)).toBeVisible();
+    await expect(injuries.getByText(/knee/i)).toHaveCount(0);
+    await expect(restrictions.getByText(/no medical restriction/i)).toBeVisible();
   });
 
-  await step('the class screen tags the held athlete before anyone is marked here', async () => {
+  await step('the class screen tags the held and the restricted athlete before anyone is marked here', async () => {
     await page.goto('/coach/class');
     await page.getByRole('radio', { name: new RegExp(gymClass.title, 'i') }).check();
     await aMoment(page);
@@ -147,6 +158,9 @@ job('CO3', async (walk) => {
     const row = page.getByRole('list', { name: /athletes of this gym/i }).getByRole('listitem').filter({ hasText: held.name });
     await expect(row.getByText(/hold/i).first()).toBeVisible();
     await walk.shot(page, 'class screen hold tag');
+    await page.getByRole('textbox', { name: /find an athlete/i }).fill(limited.name);
+    const kept = page.getByRole('list', { name: /athletes of this gym/i }).getByRole('listitem').filter({ hasText: limited.name });
+    await expect(kept.getByRole('group', { name: /no sparring|restrict/i })).toBeVisible();
     await page.getByRole('textbox', { name: /find an athlete/i }).fill(injured.name);
     const hurt = page.getByRole('list', { name: /athletes of this gym/i }).getByRole('listitem').filter({ hasText: injured.name });
     await expect(hurt.getByRole('button')).toBeVisible();
@@ -161,6 +175,7 @@ job('CO3', async (walk) => {
   });
 
   await step('the coach home shows who is held or hurt before any tap', async () => {
+    walk.note('the coach home says itself "Holds and restrictions are not on this board yet" and links to Athlete Safety: a choice in the code (CoachHomeBoard.tsx), against the job text, which names the coach home');
     await page.goto('/coach/environment/intake-router');
     await expect(page.getByText(gymClass.title).first()).toBeVisible();
     await expect(page.getByText(/loading/i)).toHaveCount(0);

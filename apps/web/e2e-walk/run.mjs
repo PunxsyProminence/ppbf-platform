@@ -48,7 +48,7 @@ const state = () => {
     return null;
   }
 };
-const isUp = async () => state() !== null && answers(`http://127.0.0.1:${state().appPort}/login`);
+const isUp = async (launchedBy) => state() !== null && (!launchedBy || state().launcherPid === launchedBy) && answers(`http://127.0.0.1:${state().appPort}/login`);
 
 /** The copy this run started, to be stopped by this run. Null when it found one running. */
 let copy = null;
@@ -59,7 +59,8 @@ async function start() {
   const log = fs.openSync(logFile, 'w');
   copy = spawn(process.execPath, [launcher, '--reset', '--port', port], { cwd: web, stdio: ['ignore', log, log], detached: keep });
   for (let second = 0; second < 180 && copy.exitCode === null; second += 1) {
-    if (await isUp()) {
+    // Only the copy just started: the state file of an older one can still be there for a moment.
+    if (await isUp(copy.pid)) {
       console.log(`The offline copy is ready after ${second} s on port ${port}. Its log: ${logFile}`);
       if (keep) copy.unref();
       return;

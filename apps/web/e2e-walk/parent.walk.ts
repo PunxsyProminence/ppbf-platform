@@ -62,18 +62,19 @@ job('PA2', async (walk) => {
   const mine = await makeAthlete({ coach, minor: true, first: 'Mine Mina' });
   const theirs = await makeAthlete({ coach, minor: true, first: 'Other Otto' });
   const parent = await makeParent({ children: [mine] });
-  await makeParent({ children: [theirs], first: 'Parent Quinn' });
-  const my = await makeChildRecords({ child: mine, coach, word: 'amber' });
-  const other = await makeChildRecords({ child: theirs, coach, word: 'violet' });
+  const otherParent = await makeParent({ children: [theirs], first: 'Parent Quinn' });
+  const my = await makeChildRecords({ child: mine, coach, parent, word: 'amber' });
+  const other = await makeChildRecords({ child: theirs, coach, parent: otherParent, word: 'violet' });
 
   const page = await walk.signIn(parent);
   await expect(page.getByRole('heading', { name: /parent hub/i })).toBeVisible();
 
   // What of this family's own each tab must show. Nothing of the other family may show on any of them.
   const own: Record<string, readonly string[]> = {
-    Overview: [mine.name], Messages: [mine.name, my.note], Attendance: [my.classTitle], Progress: [my.goal, '1 on record'],
+    Overview: [mine.name], 'Parent Floor': [my.task], Observations: [my.seen], 'Family Goals': [my.familyGoal],
+    Messages: [mine.name, my.note], Attendance: [my.classTitle], Progress: [my.goal, '1 on record'],
   };
-  const others = [theirs.name, other.classTitle, other.note, other.goal];
+  const others = [theirs.name, other.classTitle, other.note, other.goal, other.task, other.seen, other.familyGoal];
   for (const tab of ['Overview', 'Parent Floor', 'Assignments', 'Observations', 'Family Goals', 'Messages', 'Attendance', 'Progress', 'Resources', 'SHADOW Intel']) {
     await step(`the ${tab} tab shows my child and not the other family's`, async () => {
       await page.getByRole('button', { name: new RegExp(`^${tab}$`, 'i') }).and(page.locator('[aria-pressed]')).click();
@@ -248,9 +249,9 @@ job('PA5', async (walk) => {
   });
 
   await step('read the waivers: one signed, others missing', async () => {
-    await expect(card).toContainText(/signed/i);
-    await expect(card).toContainText(/not on file/i);
-    await expect(card).toContainText(/medical release/i);
+    const waiver = (type: string) => card.locator(`[data-waiver-type="${type}"]`).locator('.badge');
+    await expect(waiver('general')).toHaveText(/signed/i);
+    await expect(waiver('medical_release')).toHaveText(/not on file/i);
   });
 
   await step("nothing of the other family's child shows", async () => {

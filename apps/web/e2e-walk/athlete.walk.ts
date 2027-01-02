@@ -236,7 +236,7 @@ job('AT8', async (walk) => {
 
   await step('report progress on it', async () => {
     await report.selectOption('40');
-    await expect.poll(async () => (await sql(`select strpos(to_jsonb(g)::text, '40') > 0 as forty from pilot.goals g where athlete_id = $1 and strpos(to_jsonb(g)::text, $2) > 0`, [athlete.athleteId, measured]))[0]?.forty).toBe(true);
+    await expect.poll(async () => (await sql(`select progress_percent::int as n from pilot.goals where athlete_id = $1 and strpos(title, $2) > 0`, [athlete.athleteId, measured]))[0]?.n).toBe(40);
     await page.reload();
     await toGoals();
     await expect(report).toHaveValue('40');

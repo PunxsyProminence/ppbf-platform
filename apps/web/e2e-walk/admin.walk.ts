@@ -423,7 +423,21 @@ job('AD5', async (walk) => {
 
   await step('the photo and video consent list names the child whose guardian has not answered', async () => {
     await page.goto('/admin/athlete-consent');
-    await expect(page.getByText(child.name).first()).toBeVisible();
+    await expect(row(child.name)).toBeVisible();
+  });
+
+  await step("record the guardian's signed photo consent there", async () => {
+    await row(child.name).getByRole('button', { name: /^record$/i }).click();
+    await expect(page.getByRole('combobox', { name: /^decision$/i })).toHaveValue('grant');
+    await page.getByLabel(/date on the form/i).fill(gymDay(-1));
+    await aMoment(page);
+    await page.getByRole('button', { name: /^record$/i }).last().click();
+    const signed = () => sql(`select status from pilot.waivers where athlete_id = $1 and waiver_type = 'photo_media'`, [child.athleteId]);
+    await expect.poll(signed).toEqual([{ status: 'signed' }]);
+    await page.reload();
+    await page.getByRole('button', { name: /^consent on file$/i }).click();
+    await expect(row(child.name)).toContainText('1/1');
+    await walk.shot(page, 'photo consent recorded');
   });
 });
 
@@ -431,7 +445,7 @@ job('AD8', async (walk) => {
   const coach = await makeCoach();
   const child = await makeAthlete({ coach, minor: true, first: 'Marked May' });
   const parent = await makeParent({ children: [child] });
-  await makeChildRecords({ child, coach, word: 'office' });
+  await makeChildRecords({ child, coach, parent, word: 'office' });
   const { page } = await walk.signInOffice();
   const notice = `Walk notice ${ending()}: the gym opens at five.`;
 
