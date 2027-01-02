@@ -13,7 +13,7 @@
  * So two outcomes for one draft come one after the other, and the second sees the first. When the database ends one, for
  * the time limit or a deadlock, nothing of it is written and the person is told to try again. The final purge wants the
  * drafts only of an athlete already marked deleted, and the table refuses that athlete without waiting, so the two do not
- * deadlock over an athlete. One may wait for the other, and when the purge is done no row with the athlete's id is left.
+ * deadlock over an athlete. One may wait for the other, and when the purge is done no list or outcome names the athlete.
  *
  * WHAT IS STORED. Which of the two ways it was closed, who closed it, when, and the request's key. No words and no
  * limit: closing checks none. One audit row names the draft and the way, never the athlete, a limit or the key: a kept
