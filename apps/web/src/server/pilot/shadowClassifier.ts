@@ -243,6 +243,8 @@ export function classifyRequest(
     reasoning += 'Straightforward query, lightweight context sufficient.';
   } else if (tier === 'heavy_bag') {
     reasoning += 'Complex query requiring full context and deep reasoning.';
+  } else if (complexity >= heavyThreshold) {
+    reasoning += 'An athlete or a parent stays on Quick Round.';
   } else {
     reasoning += 'Boundary case. Quick Round default with escalation available.';
   }

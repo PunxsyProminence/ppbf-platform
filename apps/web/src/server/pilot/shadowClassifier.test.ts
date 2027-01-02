@@ -322,7 +322,7 @@ describe('who is moved up to Heavy Bag by a high-risk word', () => {
       expect(result.tier).toBe('quick_round');
       expect(result.suggestedContextDepth).toBe('lightweight');
       expect(result.requiresManualOverride).toBe(false);
-      expect(result.reasoning).toContain('Quick Round default');
+      expect(result.reasoning).toContain('An athlete or a parent stays on Quick Round.');
       expect(result.reasoning).not.toContain('deep reasoning');
     });
 

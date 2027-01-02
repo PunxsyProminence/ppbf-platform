@@ -2052,9 +2052,10 @@ describe('POST /api/pilot/shadow/chat trust boundary', () => {
     );
   });
 
-  // OD-2026-11-21-004, Q-CHAT-1: an athlete is not moved up by a word, so does not spend the cap.
+  // OD-2026-11-21-004, Q-CHAT-1: a word does not move an athlete or a parent up, so neither spends the cap.
   test.each([
     ['athlete', 0],
+    ['parent', 0],
     ['coach', 1],
   ] as const)('eleven "I feel suicidal" in an hour from a %s: %i refused for Heavy Bag', async (role, refusals) => {
     const stub = mockClassifyRequest.getMockImplementation()!;
