@@ -4025,13 +4025,28 @@ export default function AthleteWorkspace() {
   }, [activeTab, landOnPainReport]);
   /* "Tell my coach" on the SHADOW page lands on the same card. The link opens
      the Dashboard (`?tab=`) and carries a mark, taken out of the address before
-     anything else, so it lands once (painReportLink.ts). */
+     anything else, so it lands once (painReportLink.ts). The page is still
+     being read then, and each card that arrives above pushes the report down,
+     out of sight on a phone: so it is held in view until the athlete touches
+     anything or the cursor leaves it. */
   useEffect(() => {
     const here = new URL(window.location.href);
     if (!here.searchParams.has(PAIN_REPORT_MARK)) return;
     here.searchParams.delete(PAIN_REPORT_MARK);
     replaceAddress(here.href);
-    landOnPainReport();
+    if (!landOnPainReport() || typeof ResizeObserver === 'undefined') return;
+    const picker = document.activeElement;
+    const touches = ['pointerdown', 'touchstart', 'wheel', 'keydown'] as const;
+    const held = new ResizeObserver(() => {
+      if (picker && document.activeElement === picker) picker.scrollIntoView({ behavior: 'instant', block: 'center' });
+      else letGo();
+    });
+    const letGo = () => {
+      held.disconnect();
+      touches.forEach((touch) => window.removeEventListener(touch, letGo));
+    };
+    touches.forEach((touch) => window.addEventListener(touch, letGo, { passive: true }));
+    held.observe(document.body);
   }, [landOnPainReport]);
 
   /* END TRAINING WHERE THE ATHLETE IS (lane U3 B4, #2006). The Session Log's

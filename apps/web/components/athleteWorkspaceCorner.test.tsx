@@ -337,6 +337,51 @@ describe('the link from SHADOW to the pain report', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  /* Seen in a browser: the cards read after the landing pushed the report two screens down. */
+  describe('while the page above the report is still being read', () => {
+    let grow: () => void;
+    let watching: boolean;
+    const real = window.ResizeObserver;
+    beforeEach(() => {
+      watching = false;
+      window.ResizeObserver = class {
+        constructor(tell: () => void) { grow = () => { if (watching) tell(); }; }
+        observe(what: Element) { watching = what === document.body; }
+        unobserve() {}
+        disconnect() { watching = false; }
+      } as unknown as typeof ResizeObserver;
+    });
+    afterEach(() => { window.ResizeObserver = real; });
+    const scrolls = () => (Element.prototype.scrollIntoView as jest.Mock).mock.calls.length;
+
+    test('the report is held in view', async () => {
+      await arrive();
+      const before = scrolls();
+      grow();
+      grow();
+      expect(scrolls()).toBe(before + 2);
+      expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ behavior: 'instant', block: 'center' });
+      expect((Element.prototype.scrollIntoView as jest.Mock).mock.contexts.at(-1)).toBe(screen.getByLabelText('Body location'));
+    });
+
+    test.each(['pointerdown', 'touchstart', 'wheel', 'keydown'])('until the athlete touches anything (%s)', async (touch) => {
+      await arrive();
+      const before = scrolls();
+      fireEvent(document.body, new Event(touch, { bubbles: true }));
+      grow();
+      expect(scrolls()).toBe(before);
+    });
+
+    test('until the cursor leaves it', async () => {
+      await arrive();
+      const before = scrolls();
+      (document.activeElement as HTMLElement).blur();
+      grow();
+      expect(scrolls()).toBe(before);
+      expect(watching).toBe(false);
+    });
+  });
+
   test('without the mark the Dashboard opens as before', async () => {
     window.history.replaceState(null, '', '/athlete/dashboard?tab=my-dashboard');
     const write = jest.spyOn(window.history, 'replaceState');

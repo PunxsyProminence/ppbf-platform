@@ -149,6 +149,9 @@ job('T2', async (walk) => {
     await talk.getByRole('link', { name: 'Tell my coach' }).click();
     const place = page.getByRole('combobox', { name: /body location/i });
     await expect(place).toBeFocused();
+    // The home goes on loading above it; the report must still be what the athlete sees.
+    await walk.answered(page);
+    await expect(place).toBeInViewport();
     await walk.shot(page, 'athlete at the pain report');
     expect(await savedPainReportWords(athlete.athleteId), 'no pain report before Save').toEqual([]);
     await place.selectOption('Knees');
