@@ -45,6 +45,14 @@ import { Client } from 'pg';
  */
 const FILTER_RATE_ATTENTION_THRESHOLD = 0.01;
 
+/**
+ * The answers this report is about: what a model wrote. The emergency line is a
+ * fixed sentence that no validator withheld. It is stored only for a message
+ * that is also a danger message (chat/route.ts), so counting it would raise the
+ * rate, and would print one child's emergency with its day into a log.
+ */
+const MODEL_ANSWER = `role = 'assistant' and content not like 'Potential emergency:%'`;
+
 async function loadEnvLocal() {
   const envPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.env.local');
 
@@ -117,7 +125,7 @@ export async function checkShadowFilterRate(client) {
          min(created_at)::date::text as first_day,
          max(created_at)::date::text as last_day
        from pilot.shadow_chat_messages
-       where role = 'assistant'`,
+       where ${MODEL_ANSWER}`,
     );
 
     const windows = [];
@@ -127,7 +135,7 @@ export async function checkShadowFilterRate(client) {
            count(*)::int as total,
            count(*) filter (where response_state = 'filtered')::int as filtered
          from pilot.shadow_chat_messages
-         where role = 'assistant'
+         where ${MODEL_ANSWER}
            and created_at >= now() - ($1::int * interval '1 day')`,
         [days],
       );
@@ -142,7 +150,7 @@ export async function checkShadowFilterRate(client) {
          count(*)::int as total,
          count(*) filter (where response_state = 'filtered')::int as filtered
        from pilot.shadow_chat_messages
-       where role = 'assistant'
+       where ${MODEL_ANSWER}
          and created_at >= now() - interval '30 days'
        group by session_type
        order by count(*) filter (where response_state = 'filtered') desc, session_type`,
@@ -157,7 +165,7 @@ export async function checkShadowFilterRate(client) {
          count(*)::int as total,
          count(*) filter (where response_state = 'filtered')::int as filtered
        from pilot.shadow_chat_messages
-       where role = 'assistant'
+       where ${MODEL_ANSWER}
          and created_at >= now() - interval '30 days'
        group by topic
        having count(*) filter (where response_state = 'filtered') > 0
@@ -191,7 +199,7 @@ export async function checkShadowFilterRate(client) {
            count(*)::int as messages
          from pilot.shadow_chat_messages m
          cross join lateral unnest(m.filter_reasons) as reason
-         where m.role = 'assistant'
+         where ${MODEL_ANSWER}
            and m.response_state = 'filtered'
            and m.created_at >= now() - interval '30 days'
          group by reason
@@ -208,7 +216,7 @@ export async function checkShadowFilterRate(client) {
         `with attributed_from as (
            select min(created_at) as first_attributed
            from pilot.shadow_chat_messages
-           where role = 'assistant'
+           where ${MODEL_ANSWER}
              and response_state = 'filtered'
              and filter_reasons is not null
          )
@@ -218,7 +226,7 @@ export async function checkShadowFilterRate(client) {
              where m.created_at >= (select first_attributed from attributed_from)
            )::int as since_attribution_began
          from pilot.shadow_chat_messages m
-         where m.role = 'assistant'
+         where ${MODEL_ANSWER}
            and m.response_state = 'filtered'
            and m.filter_reasons is null`,
       )).rows[0];
@@ -232,7 +240,7 @@ export async function checkShadowFilterRate(client) {
          count(*)::int as total,
          count(*) filter (where response_state = 'filtered')::int as filtered
        from pilot.shadow_chat_messages
-       where role = 'assistant'
+       where ${MODEL_ANSWER}
          and created_at >= now() - interval '14 days'
        group by created_at::date
        order by created_at::date desc`,

@@ -391,6 +391,14 @@ describe('fileShadowDisclosureEscalation', () => {
     expect(mockFileEscalation).toHaveBeenCalledTimes(1);
   });
 
+  test('a failed look for who was named before: the alert is filed, for admins only', async () => {
+    jest.mocked(queryOne).mockRejectedValueOnce(Object.assign(new Error('connection lost'), { code: '08006' }));
+    const disclosure = detectShadowDisclosure('My dad hits me', 'athlete')!;
+    await fileShadowDisclosureEscalation({ organizationId: 'org-1', athleteId: 'ATH-1', conversationId: 'conv-1', disclosure });
+    expect(mockFileEscalation).toHaveBeenCalledTimes(1);
+    expect(mockFileEscalation).toHaveBeenCalledWith(expect.objectContaining({ sourceType: 'athlete_voice' }));
+  });
+
   test('no athlete record files nothing', async () => {
     const disclosure = detectShadowDisclosure('My dad hits me', 'athlete')!;
     await expect(fileShadowDisclosureEscalation({ organizationId: 'org-1', athleteId: null, conversationId: null, disclosure }))
