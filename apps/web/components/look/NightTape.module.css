@@ -1,0 +1,16 @@
+/* Strips of athletic tape stuck to the wall (NightTape.tsx), in the new look only. */
+.wall { min-width: 0; padding: 4px 2px 10px; }
+.wall .name { margin: 0; color: #f6f1e2; font: 400 28px/1.1 var(--head, var(--font-display)); text-transform: uppercase; text-shadow: 0 2px 3px #000, 0 0 12px #000; }
+.wall .about { margin: 4px 0 12px; max-width: 46ch; color: #f6f1e2; font: 600 var(--t-md)/1.35 var(--font-body); text-shadow: 0 1px 2px #000, 0 0 9px #000; }
+.strips { display: flex; flex-wrap: wrap; gap: 10px 8px; margin: 0; padding: 0; list-style: none; }
+.strips li { position: relative; display: grid; place-items: center; min-width: 128px; min-height: 46px; padding: 5px 24px 4px; background: url('/look/tape.webp') center / 100% 100% no-repeat; filter: drop-shadow(0 3px 3px rgb(0 0 0 / .55)); rotate: -1.2deg; }
+.strips li:nth-child(3n + 2) { rotate: 1.6deg; translate: 0 3px; }
+.strips li:nth-child(3n) { rotate: -2.4deg; translate: 0 -2px; }
+.strips li:nth-child(4n) { min-width: 142px; }
+.strips time { color: #17120e; font: 700 24px/1 var(--marker); white-space: nowrap; }
+/* They get dirtier as they hang. The writing stays dark on all of them. */
+.strips li:nth-child(n + 5) { filter: drop-shadow(0 2px 2px rgb(0 0 0 / .55)) brightness(.93) sepia(.12); }
+.strips li:nth-child(n + 10) { filter: drop-shadow(0 2px 2px rgb(0 0 0 / .55)) brightness(.86) sepia(.25); }
+/* A screen that shows pages in its own colours has no tape to write on. */
+@media (forced-colors: active) { .strips li { border: 1px solid; } .strips time, .wall .name, .wall .about { color: CanvasText; text-shadow: none; } }
+@media (max-width: 480px) { .strips li, .strips li:nth-child(4n) { min-width: 108px; padding-inline: 16px; } .strips time { font-size: 21px; } }

@@ -317,7 +317,11 @@ describe('the plate', () => {
   };
   async function press(answers: Server, draw: (floor: CoachFloorFocusProps) => React.ReactElement) {
     const asked: string[] = [];
-    global.fetch = jest.fn(async (url: unknown, init?: RequestInit) => { asked.push(`${init?.method ?? 'GET'} ${String(url)} ${String(init?.body ?? '')}`); return answers(String(url), init); }) as unknown as typeof fetch;
+    global.fetch = jest.fn(async (url: unknown, init?: RequestInit) => {
+      if (String(url).endsWith('/good-nights')) return json({ days: [] }); // the tape on the wall, which the old board never had
+      asked.push(`${init?.method ?? 'GET'} ${String(url)} ${String(init?.body ?? '')}`);
+      return answers(String(url), init);
+    }) as unknown as typeof fetch;
     const went: string[] = [];
     const { container, unmount } = render(draw(base({ onGoToSessions: () => went.push('sessions'), onGoToClass: (restored) => went.push(`class ${restored}`) })));
     const plate = screen.getByRole('button', { name: 'Start or pick a session' });
@@ -336,4 +340,18 @@ describe('the plate', () => {
     expect(after).toEqual(before);
     expect(after.went.length + after.alert.length).toBeGreaterThan(0);
   });
+});
+
+it('hangs a strip of tape for each good night, its date alone, and no wall for them where there are none', async () => {
+  const draw = async (days: string[]) => {
+    global.fetch = jest.fn(async () => ({ ok: true, status: 200, json: async () => ({ days }) })) as unknown as typeof fetch;
+    const { unmount } = render(room(base()));
+    await act(async () => {});
+    return unmount;
+  };
+  const unmount = await draw(['2027-01-02', '2026-12-29']);
+  expect(within(screen.getByRole('region', { name: 'Good nights' })).getAllByRole('listitem').map((one) => one.textContent)).toEqual(['Jan 2', 'Dec 29']);
+  unmount();
+  await draw([]);
+  expect(screen.queryByText('Good nights')).toBeNull();
 });

@@ -16,12 +16,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import AthleteEarnedPage from './page';
 import { BUILDING } from '@/components/buildingMap';
 import { EARNED_PAGE_NAME, EARNED_PAGE_SLUG } from '@/components/EarnedItemsCard';
+import { LOOK_KEY } from '@/components/look/looks';
 
 jest.mock('@/components/RoleStandaloneView', () => ({
   __esModule: true,
@@ -47,9 +48,10 @@ function json(status: number, body: unknown) {
 
 let fetchMock: jest.Mock;
 
-function stub({ session = { authenticated: true, athlete_id: 'ath-own' }, earnedStatus = 200, earned = EARNED } = {}) {
+function stub({ session = { authenticated: true, athlete_id: 'ath-own' }, earnedStatus = 200, earned = EARNED, days = [] as string[] } = {}) {
   fetchMock = jest.fn(async (url: string) => {
     if (url.endsWith('/api/pilot/auth/session')) return json(200, session);
+    if (url.endsWith('/api/pilot/good-nights')) return json(200, { days });
     if (url.includes('/api/pilot/earned/athlete')) return json(earnedStatus, earnedStatus === 200 ? earned : { ok: false });
     throw new Error(`unexpected ${url}`);
   });
@@ -175,6 +177,19 @@ describe('REREAD-4 PR b: the athlete\'s Locker on return', () => {
     expect(screen.queryByText(/could not be read right now/)).toBeNull();
   });
 
+  test("their own good nights hang in the new look's Locker; the old look asks for none", async () => {
+    stub({ days: ['2026-12-29'] });
+    await renderPage();
+    expect(screen.getByRole('region', { name: 'Good nights' }).textContent).toContain('Dec 29');
+    cleanup();
+    window.localStorage.setItem(LOOK_KEY, 'old');
+    stub({ days: ['2026-12-29'] });
+    await renderPage();
+    window.localStorage.removeItem(LOOK_KEY);
+    expect(screen.queryByText('Good nights')).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('good-nights'))).toEqual([]);
+  });
+
   test('an older answer never replaces a newer one', async () => {
     stub();
     await renderPage();
@@ -182,6 +197,7 @@ describe('REREAD-4 PR b: the athlete\'s Locker on return', () => {
     const bodies: unknown[] = [];
     fetchMock.mockImplementation(async (url: string) => {
       if (url.endsWith('/api/pilot/auth/session')) return json(200, { authenticated: true, athlete_id: 'ath-own' });
+      if (url.endsWith('/api/pilot/good-nights')) return json(200, { days: [] });
       await new Promise<void>((resolve) => { releases.push(resolve); });
       return json(200, bodies[releases.length - 1] ?? EARNED);
     });

@@ -12,6 +12,7 @@ import EarnedItemsCard, {
 } from '@/components/EarnedItemsCard';
 import { EarnedReadError, readEarnedFor, wasRefused } from '@/components/earnedRead';
 import b from '@/components/KitBench.module.css';
+import NightTape from '@/components/look/NightTape';
 import { useRoomLook } from '@/components/look/roomLook';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
@@ -231,6 +232,9 @@ export default function AthleteEarnedPage() {
             What you have earned here, and what earned it.
           </p>
         </header>
+
+        {/* PROPOSED wording. */}
+        {newLook && <NightTape name="Good nights" about="You beat your best, or your coach marked a milestone." />}
 
         <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', b.place)}>
           {/* Only the status lines are announced, not the whole card when it lands. PROPOSED wording. */}
