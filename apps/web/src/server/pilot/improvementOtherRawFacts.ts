@@ -1,8 +1,9 @@
 /**
  * The reads behind "Other raw facts" (docs/current/SHADOW_IMPROVE_DESIGN.md 3.1 and 7.2; ALGO-IMPROVE slice 15a, GO on issue 3005,
- * comment 8305699818 for the PLAN 8304731565 and 8304862796). For every standing piece of work of one athlete, newest first: the tier
- * change, the test-day changes, and the load with check-in flags. The three pure modules (improvementRawFacts2.ts `tierMove`,
- * improvementTestDayAndLoad.ts) decide everything that is said; this reads the rows they ask for and passes their answers on.
+ * comment 8305699818 for the PLAN 8304731565 and 8304862796). For every standing piece of work of one athlete, the last recorded first
+ * (a correction is a new record): the tier change, the test-day changes, and the load with check-in flags. The three pure modules
+ * (improvementRawFacts2.ts `tierMove`, improvementTestDayAndLoad.ts) decide everything that is said; this reads the rows they ask for
+ * and passes their answers on.
  *
  * ONE SNAPSHOT: every read is in one REPEATABLE READ, read-only transaction, and every statement names the caller's gym. It writes
  * nothing. ACCESS IS THE CALLER'S: the route admits staff only and asks for the athlete first. Heights have a rule of their own
@@ -276,6 +277,8 @@ export async function readOtherRawFacts(actor: ActorIdentity, athleteId: string)
         if (lastDay !== undefined && !loads.has(lastDay)) loads.set(lastDay, await readLoadEndingOn(org, athleteId, lastDay, asOf));
         pieces.push({
           execution_id: row.execution_id,
+          // Work still in progress can get a later day, and then its "after" moves.
+          status: row.status,
           behaviour_key: behaviourKey,
           tier: tierFact(work, behaviourKey, tiers, asOf),
           test_days: testDayFact(work, tests, asOf),

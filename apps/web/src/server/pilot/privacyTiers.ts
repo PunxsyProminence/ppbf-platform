@@ -486,11 +486,11 @@ const KNOWLEDGE_LADDER_TIER: FieldTierEntry = {
   ],
   note:
     'A child\'s saved pattern and lesson evaluations: ids, tiers, verdicts and reason codes, no free text (#2967 release gate (a)). '
-    + 'STAFF ONLY, by two readers: both refuse all but coach and organization admin before they read, take the gym from the session, and '
-    + 'leave out a soft-deleted athlete; athletes, guardians, the board and platform_owner are refused. knowledgeLadderReader.ts (item 16) '
-    + 'returns states and reason codes only. improvementOtherRawFacts.ts (ALGO-IMPROVE slice 15a) reads pattern rows only, and returns the '
-    + 'tier, its codes and the two dates of the save before and the save after a piece of work, and yes or no for what differs between '
-    + 'them. Neither returns the lesson label, ruling C\'s or either test\'s verdict, the evaluation JSON, the admitted report ids or '
+    + 'STAFF ONLY, by two readers: all but coach and organization admin are refused before either reads, the gym is the session\'s, and '
+    + 'a soft-deleted athlete is left out; athletes, guardians, the board and platform_owner are refused. knowledgeLadderReader.ts (item 16) '
+    + 'asks that itself and returns states and reason codes only. improvementOtherRawFacts.ts (ALGO-IMPROVE slice 15a), whose route asks it, '
+    + 'reads pattern rows only, and returns the tier, its codes, whether one coach saw it and the two dates of the save before and the save '
+    + 'after a piece of work, with yes or no for what differs between them. Neither returns the lesson label, ruling C\'s or either test\'s verdict, the evaluation JSON, the admitted report ids or '
     + 'the bar ids. Both behind PPBF_KNOWLEDGE_LADDER_READER_ENABLED, off by default. Append-only; deleted with the '
     + 'athlete (ON DELETE CASCADE), not de-identified. The public-surface denylist entry pilot.knowledge_ladder stays.',
 };

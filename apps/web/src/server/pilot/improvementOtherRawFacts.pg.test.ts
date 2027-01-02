@@ -32,7 +32,7 @@ import { NextRequest } from 'next/server';
 
 import { GET } from '../../../app/api/pilot/progression/raw-facts/route';
 import { parseInstantAsGymTime } from '../../lib/gymTime';
-import { HISTORY_LIMIT, skillRubricProtocolId } from './assessmentResults';
+import { HISTORY_LIMIT, skillRubricProtocolId, SHUTTLE_4X10_PROTOCOL_ID, SPRINT_10M_PROTOCOL_ID } from './assessmentResults';
 import type { PilotPrincipal } from './auth';
 import { databaseNow } from './databaseClock';
 import { closePool } from './db';
@@ -296,6 +296,7 @@ describe('the answer', () => {
     ];
     for (const day of ['2026-03-10', '2026-03-12', '2026-03-14', '2026-03-05']) await session(id, day);
     await session(id, '2026-02-26', false);
+    await insert('athlete_rest_marks', { organization_id: GYM, mark_id: randomUUID(), athlete_id: id, kind: 'rest', first_day: '2026-02-16', last_day: '2026-02-18', marked_by_account_id: COACH(GYM), marked_by_role: 'coach' });
     for (const [day, energy] of [['2026-03-09', 2], ['2026-03-13', 2], ['2026-02-20', 4], ['2026-02-24', 4]] as const) await checkIn(id, day, energy, null);
     const read = await answer(id);
     const standing = (tier: string, shortfalls: string[] = []) => ({ tier, met: shortfalls.length === 0, shortfalls });
@@ -304,6 +305,7 @@ describe('the answer', () => {
       tests_left_out: [{ protocol_id: 'PP-T17', test_name: 'Skinfold sum', results: 1 }],
       pieces: [{
         execution_id: execution,
+        status: 'completed',
         behaviour_key: KEY,
         tier: {
           state: 'stated',
@@ -338,7 +340,7 @@ describe('the answer', () => {
             { from_day: '2026-03-08', to_day: '2026-03-14', attended: 3, rated: 3, marked_days: 0, status: 'fully_rated', load: 1080 },
             { from_day: '2026-03-01', to_day: '2026-03-07', attended: 1, rated: 1, marked_days: 0, status: 'fully_rated', load: 360 },
             { from_day: '2026-02-22', to_day: '2026-02-28', attended: 1, rated: 0, marked_days: 0, status: 'not_fully_rated', load: null },
-            { from_day: '2026-02-15', to_day: '2026-02-21', attended: 0, rated: 0, marked_days: 0, status: 'not_logged', load: null },
+            { from_day: '2026-02-15', to_day: '2026-02-21', attended: 0, rated: 0, marked_days: 3, status: 'not_logged', load: null },
             { from_day: '2026-02-08', to_day: '2026-02-14', attended: 0, rated: 0, marked_days: 0, status: 'not_logged', load: null },
           ],
           check_ins: [
@@ -368,7 +370,7 @@ describe('the answer', () => {
     });
   });
 
-  test('the standing version of each piece is listed, the newest first, each with its own behaviour', async () => {
+  test('the standing version of each piece is listed, the last recorded first, each with its own behaviour', async () => {
     const id = await athlete();
     const first = await work(id, DAYS, { status: 'superseded' });
     const corrected = await work(id, ['2026-03-12'], { lineage_id: first, version: 2, supersedes_execution_id: first, correction_reason: 'Made-up correction' });
@@ -376,6 +378,13 @@ describe('the answer', () => {
     await work(TEAMMATE, DAYS);
     const { pieces } = await answer(id);
     expect(pieces.map((piece) => [piece.execution_id, piece.behaviour_key])).toEqual([[other, OTHER_KEY], [corrected, KEY]]);
+  });
+
+  test('work still in progress is listed and says so, and so does work that was stopped', async () => {
+    const id = await athlete();
+    await work(id, DAYS, { status: 'in_progress', adherence: 'unknown' });
+    await work(id, DAYS, { status: 'stopped', stop_change_reason: 'Made up' });
+    expect((await answer(id)).pieces).toMatchObject([{ status: 'stopped', test_days: { state: 'read' } }, { status: 'in_progress', test_days: { state: 'read' } }]);
   });
 
   test('a day in the year 26, which the form and the table take, is refused by its code, and the athlete\'s other piece still answers', async () => {
@@ -486,6 +495,40 @@ describe('the tier', () => {
     expect(await tierOf(id)).toMatchObject({ before: { tier: 'emerging' }, after: { tier: 'pattern' } });
   });
 
+  /** What can differ between two saves, and the save before and after that differ in it alone. Both have the one report. */
+  const REPORT = randomUUID();
+  const listed = (list: string): Partial<Save> => ({ evaluation: { [`${list}ObservationIds`]: [REPORT] } });
+  const between: readonly [string, Partial<Save>, Partial<Save>][] = [
+    ['reports_left', { reports: [REPORT, randomUUID()] }, {}],
+    ['reports_joined', {}, { reports: [REPORT, randomUUID()] }],
+    ...([['disputed', 'disputed'], ['uncounted_dissent', 'uncountedDissent'], ['held_for_ruling_conflict', 'heldForRulingConflict'], ['unverified', 'unverified']] as const)
+      .flatMap(([name, list]): [string, Partial<Save>, Partial<Save>][] => [[`newly_${name}`, {}, listed(list)], [`no_longer_${name}`, listed(list), {}]]),
+    ['pattern_bar_changed', {}, { over: { policy_id: randomUUID() } }],
+    ['calibration_bar_changed', {}, { over: { calibration_policy_version: 2 } }],
+    ['engine_changed', {}, { over: { algorithm_version: 'tiers@6+def' } }],
+  ];
+  test.each(between)('of all that can differ between the two saves, only %s is said when only that does', async (name, was, now) => {
+    const id = await athlete();
+    await work(id, DAYS);
+    await save(id, '2026-03-11', { tier: 'none', reports: [REPORT], ...was });
+    await save(id, '2026-03-14', { tier: 'none', reports: [REPORT], ...now });
+    const fact = await tierOf(id);
+    if (fact.state !== 'stated') throw new Error(`expected a stated move, got ${JSON.stringify(fact)}`);
+    expect(Object.keys(fact.between).sort()).toEqual(between.map(([each]) => each).sort());
+    expect(Object.entries(fact.between).filter(([, said]) => said)).toEqual([[name, true]]);
+  });
+
+  test('a tier lost only to the latest chances says so, and a standing that was withheld says by what', async () => {
+    const [lapsed, withheld] = [await athlete(), await athlete()];
+    for (const id of [lapsed, withheld]) await work(id, DAYS);
+    await save(lapsed, '2026-03-11', { tier: 'established', reports: [REPORT] });
+    await save(lapsed, '2026-03-14', { tier: 'pattern', code: 'lapsed', reports: [REPORT, randomUUID()] });
+    expect(await tierOf(lapsed)).toMatchObject({ changes: [{ tier: 'established', change: 'lost', lost_because: 'latest_chances_misses' }] });
+    await save(withheld, '2026-03-11', { tier: 'none' });
+    await save(withheld, '2026-03-14', { tier: 'none', evaluation: { withheld: ['VIDEO_CONTRADICTS_OBSERVER'] } });
+    expect(await tierOf(withheld)).toMatchObject({ before: { withheld: [] }, after: { withheld: ['VIDEO_CONTRADICTS_OBSERVER'] } });
+  });
+
   test('two pieces on two behaviours each read their own saves and their own direction', async () => {
     const id = await athlete();
     await work(id, DAYS);
@@ -541,6 +584,9 @@ describe('the test days', () => {
       await result(id, day, SHUTTLE, { level: 5 + better, shuttle: 3, unit: 'ignored' });
       await result(id, day, TURN, { value: 2.61 - better * 0.1, side: 'left', method: 'gates', best_of: 3 });
       await result(id, day, KNEE, { value: 9 + better, unit: 'cm', side: 'right', method: 'tape', device: 'd' });
+      await result(id, day, 'ppbf-mobility-hip-ir', { value: 35 + better, unit: 'deg', side: 'left', method: 'inclinometer' });
+      await result(id, day, 'ppbf-jump-broad-distance', { value: 180 + better, unit: 'cm' });
+      for (const timed of [SPRINT_10M_PROTOCOL_ID, SHUTTLE_4X10_PROTOCOL_ID]) await result(id, day, timed, { value: 10 - better, method: 'stopwatch' });
       for (const other of ['PP-T17', 'PP-T22']) await result(id, day, other, { value: 9 });
     }
     const tests = await daysOf(id);
@@ -549,8 +595,11 @@ describe('the test days', () => {
       [SHUTTLE, 'shuttle', 'none', [[5, 3, 'level', null, null]], [[6, 3, 'level', null, null]]],
       [TURN, 'timed', 'left', [[2.61, null, 's', 'gates', null]], [[2.51, null, 's', 'gates', null]]],
       [KNEE, 'mobility', 'right', [[9, null, 'cm', 'tape', null]], [[10, null, 'cm', 'tape', null]]],
+      ['ppbf-mobility-hip-ir', 'mobility', 'left', [[35, null, 'deg', 'inclinometer', null]], [[36, null, 'deg', 'inclinometer', null]]],
+      ['ppbf-jump-broad-distance', 'jump', 'none', [[180, null, 'cm', null, null]], [[181, null, 'cm', null, null]]],
+      ...[SPRINT_10M_PROTOCOL_ID, SHUTTLE_4X10_PROTOCOL_ID].map((timed) => [timed, 'timed', 'none', [[10, null, 's', 'stopwatch', null]], [[9, null, 's', 'stopwatch', null]]]),
     ]));
-    expect(tests).toHaveLength(3);
+    expect(tests).toHaveLength(7);
     // A test with no row of its own in the gym's list is named by its id.
     expect((await answer(id)).tests_left_out).toEqual([{ protocol_id: 'PP-T17', test_name: 'Skinfold sum', results: 2 }, { protocol_id: 'PP-T22', test_name: 'PP-T22', results: 2 }]);
   });
@@ -569,6 +618,25 @@ describe('the test days', () => {
     expect(await daysOf(id)).toMatchObject([{
       before: [{ day: '2026-03-02', value: 31, protocol_version: 1, height: { height_cm: 150 } }], after: [{ value: 33, protocol_version: 2 }], difference: null, reasons: ['VERSIONS_DIFFER'],
     }]);
+  });
+
+  test('a test with two versions is counted once for each result, under the name its newest result has', async () => {
+    const id = await athlete();
+    const test = `PP-MADE-${next()}`;
+    for (const [version, name] of [[1, 'Old name'], [2, 'New name']] as const) {
+      await insert('assessment_protocols', { organization_id: GYM, protocol_id: test, protocol_version: version, name, measure_kind: 'physical_test', quality_measured: 'q', protocol_summary: 's' });
+      await result(id, `2026-03-0${version}`, test, { value: 9 }, { protocol_version: version });
+    }
+    expect((await answer(id)).tests_left_out).toEqual([{ protocol_id: test, test_name: 'New name', results: 2 }]);
+  });
+
+  test('a height corrected to another day is beside the results as corrected, and the wrong one beside none', async () => {
+    const id = await athlete();
+    await work(id, DAYS);
+    await result(id, '2026-03-02', JUMP, { value: 31, unit: 'cm' });
+    const wrong = await height(id, '2026-03-01', 150);
+    await height(id, '2026-02-01', 152, { supersedes_height_id: wrong, recorded_at: at('2026-03-03') });
+    expect(await daysOf(id)).toMatchObject([{ before: [{ height: { height_cm: 152, measured_on: '2026-02-01' } }] }]);
   });
 
   test('a number that is not stored is refused for the test days alone, and is never a zero', async () => {
@@ -672,6 +740,10 @@ describe('the load with check-in flags', () => {
     await work(open, ['2026-03-12']);
     await session(open, '2026-03-12', false, { completed_flag: false });
     expect(await loadOf(open)).toEqual({ state: 'not_stated', reasons: ['SESSION_OPEN'] });
+    // One left open on an earlier day is none of the last day's.
+    await work(open, ['2026-03-13']);
+    await session(open, '2026-03-13');
+    expect((await answer(open)).pieces[0].load).toMatchObject({ state: 'read', last_session_day: '2026-03-13' });
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
     await work(running, [today]);
     await session(running, today);

@@ -491,7 +491,7 @@ describe('who was in a session, and notes on a run, are reached only from staff 
     ]) expect(WRITER_IMPORT.test(line)).toBe(true);
     expect(WRITER_IMPORT.test("import { x } from './knowledgeLadderWriterNotes';")).toBe(false);
     // Four modules import it: the staff route; the nightly job, which nothing under app, components or src imports; and the
-    // raw-facts module and the lesson evaluator, each held below to the writer's pure pieces and to having no importer.
+    // raw-facts module and the lesson evaluator, each held below to the writer's pure pieces and to the importers it names.
     expect(ALL_SOURCE.filter((file) => /\bknowledgeLadderWriter(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative))
       .toEqual(['app/api/pilot/coach/knowledge-ladder/route.ts', 'src/server/pilot/improvementRawFacts2.ts', 'src/server/pilot/knowledgeLadderSweep.ts',
         'src/server/pilot/lessonEvaluator.ts']);
