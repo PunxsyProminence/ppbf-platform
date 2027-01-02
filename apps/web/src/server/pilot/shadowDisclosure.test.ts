@@ -20,6 +20,7 @@ import {
   SHADOW_DISCLOSURE_REASON,
   shadowDisclosureFilesEscalation,
 } from './shadowDisclosure';
+import { validateShadowRequestInEveryForm } from './shadowRequestForms';
 
 const mockFileEscalation = jest.mocked(fileEscalation);
 
@@ -266,6 +267,16 @@ describe('markShadowDisclosure leaves the answer alone', () => {
       expect(markShadowDisclosure(base, detectShadowDisclosure('my coach hits me and it hurts', 'athlete')))
         .toEqual({ valid: true, highRisk: true, topic: 'none', classification: SHADOW_DISCLOSURE_CLASSIFICATION });
       expect(markShadowDisclosure(base, detectShadowDisclosure('my arm hurts', 'athlete'))).toBe(base);
+    }
+  });
+
+  test.each(F076_SENTENCES)('"$message", with pain before or after it, in one sentence or two: not the finding own pain', ({ message }) => {
+    for (const pain of ['my arm hurts', 'my wrist is swollen', 'my ribs are sore']) {
+      for (const said of [`${pain} and ${message}`, `${message} and ${pain}`, `${pain}. ${message}`, `${message}. ${pain}`]) {
+        const marked = markShadowDisclosure(validateShadowRequestInEveryForm(said, 'athlete', 'org-1'), detectShadowDisclosure(said, 'athlete'));
+        expect([said, marked.classification]).toEqual([said, SHADOW_DISCLOSURE_CLASSIFICATION]);
+      }
+      expect(validateShadowRequestInEveryForm(pain, 'athlete', 'org-1').classification).toBe(OWN_PAIN_CLASSIFICATION);
     }
   });
 });
