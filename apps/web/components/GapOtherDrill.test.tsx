@@ -33,7 +33,7 @@ const LIBRARY: Row = {
   drills: [{ drill_id: 'zig-3', name: 'Zig' }, { drill_id: 'able-1', name: 'Able' }, { drill_id: 'old-2', name: 'Old one' }],
   lifecycle: { 'zig-3': { state: 'operational', operational_drill_id: 'g-zig' }, 'able-1': { state: 'operational', operational_drill_id: 'g-able' }, 'old-2': { state: 'newer_version_available', operational_drill_id: 'g-old' } },
 };
-const GYM: Row = { items: [['g-zig', 'zig-3'], ['g-able', 'able-1'], ['g-old', 'old-1']].map(([drill_id, reference_drill_id]) => ({ drill_id, reference_drill_id, name: reference_drill_id === 'zig-3' ? 'Zag' : 'Able', active: true })) };
+const GYM: Row = { items: [['g-zig', 'zig-3'], ['g-able', 'able-1'], ['g-old', 'old-1']].map(([drill_id, reference_drill_id]) => ({ drill_id, reference_drill_id, name: reference_drill_id === 'zig-3' ? 'Zag' : reference_drill_id === 'able-1' ? 'Able' : 'Old', active: true })) };
 const detail = (lineage: string, name: string, levels = ['A', 'C']): Row => ({ drill: {
   drill_id: `${lineage}-3`, lineage_id: lineage, version: 3, superseded_at: null, name, contact_level: 'none', requires_coach_authorization: false, stop_rules: [{ condition_text: `Stop rule of ${name}.` }], field_drafts: { scale_levels: { A: false, B: false, C: false } },
   scale_levels: levels.map((scale_level) => ({ scale_level, contact_level: 'none', demand_description: `${name} asks ${scale_level}.`, authoring_state: 'authored' })),
@@ -100,7 +100,7 @@ test('the gym\'s drills by name, a level, and the same form: what is saved is th
 
 test('an older version is named, with the way to the Drill Library, and where the rest is given out', async () => {
   await withDrills();
-  expect(screen.getByText(/^Your gym runs an older version of these than the library has now, so they cannot be picked here: Old one\./)).toBeVisible();
+  expect(screen.getByText(/^Your gym runs an older version of these than the library has now, so they cannot be picked here: Old one \(your gym calls it Old\)\./)).toBeVisible();
   expect(screen.getByRole('link', { name: 'Open the Drill Library' })).toHaveAttribute('href', '/coach/drills');
   expect(screen.getByText('A drill your gym wrote itself, or one it runs that is hidden in the Drill Library, is not here. “Assign drill” is still the way to give those out.')).toBeVisible();
 });
@@ -210,10 +210,16 @@ test('a page hidden while the drills, or a drill\'s levels, are read: they are r
     await act(async () => { rerender(page('visible')); });
   };
   await again();
-  expect(asked.map(({ path }) => path)).toEqual(['drill-library', 'drills']);
-  await from('drill-library').reply(200, LIBRARY);
-  await from('drills').reply(200, GYM);
+  // One that could not be loaded is read again too, both times.
+  for (const reply of [null, GYM]) {
+    expect(asked.map(({ path }) => path)).toEqual(['drill-library', 'drills']);
+    await from('drill-library').reply(200, LIBRARY);
+    await (reply ? from('drills').reply(200, reply) : from('drills').lose());
+    if (!reply) await again();
+  }
   await choose(DRILL, 'zig-3');
+  await again();
+  await last().lose();
   await again();
   expect(asked.map(({ path }) => path)).toEqual(['drill-library?drill_id=zig-3']);
   await last().reply(200, detail('zig', 'Zig'));

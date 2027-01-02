@@ -261,7 +261,7 @@ export function CloseForm({ list, side }: Readonly<{ list: Listed; side: CardSid
   return (
     <Form save={{ ...save, send: close }} presses={(Object.keys(CLOSED) as Array<keyof typeof CLOSED>).map((closedAs) => ({ words: CLOSED[closedAs], label: `Close this list: ${CLOSED[closedAs].toLowerCase()}`, onPress: () => void close({ closedAs, reason }) }))}>
       <Reasons words={CLOSE_REASONS} picked={reason} onPick={setReason} />
-      <p className={SMALL}>For a drill your gym runs, use “Pick another drill”. “Something else” is for other work. Closing ends this list.</p>
+      <p className={SMALL}>If “Pick another drill” has the drill you want, use that. “Something else” is for other work. Closing ends this list.</p>
     </Form>
   );
 }

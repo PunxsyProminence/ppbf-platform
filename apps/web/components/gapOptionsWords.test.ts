@@ -499,11 +499,11 @@ describe('a drill that is not on the list', () => {
 
   test('the gym\'s drills in the library\'s current version, by the library\'s name, with the gym\'s own where it is another; an older one beside them; the rest not at all', () => {
     const body = library(
-      libraryDrill('zig'), libraryDrill('able'), libraryDrill('old', 'newer_version_available', 'gym-old-v1'), libraryDrill('retired', 'retired'), libraryDrill('new', 'available', null),
+      libraryDrill('zig'), libraryDrill('able'), libraryDrill('old', 'newer_version_available', 'gym-old-v1'), libraryDrill('same', 'newer_version_available', 'gym-same-v1'), libraryDrill('retired', 'retired'), libraryDrill('new', 'available', null),
       libraryDrill('resting', 'newer_version_available', 'gym-resting-v1'),
     );
-    const gym = { items: [own('zig'), own('able', { needs_cue: true, name: 'Name able' }), own('old-v1'), own('retired', { active: false }), own('resting-v1', { active: false }), own('hidden'), { drill_id: 'typed', reference_drill_id: null, name: 'Typed', active: true }] };
-    expect(gymDrillsInWords(body, gym)).toEqual({ drills: [{ id: 'able', name: 'Name able', here: '', needsCue: true }, { id: 'zig', name: 'Name zig', here: 'The gym’s name', needsCue: false }], older: ['Name old'] });
+    const gym = { items: [own('zig'), own('able', { needs_cue: true, name: 'Name able' }), own('old-v1'), own('same-v1', { name: 'Name same' }), own('retired', { active: false }), own('resting-v1', { active: false }), own('hidden'), { drill_id: 'typed', reference_drill_id: null, name: 'Typed', active: true }] };
+    expect(gymDrillsInWords(body, gym)).toEqual({ drills: [{ id: 'able', name: 'Name able', here: '', needsCue: true }, { id: 'zig', name: 'Name zig', here: 'The gym’s name', needsCue: false }], older: ['Name old (your gym calls it The gym’s name)', 'Name same'] });
     expect(gymDrillsInWords({ drills: [], lifecycle: {} }, { items: [] })).toEqual({ drills: [], older: [] });
   });
 

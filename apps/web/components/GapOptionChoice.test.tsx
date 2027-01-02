@@ -679,7 +679,7 @@ describe('closing the list', () => {
     await withList();
     await tap(CLOSE);
     expect(Object.values(CLOSE_REASONS).map((name) => screen.getByRole('button', { name }).getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false']);
-    expect(screen.getByText('For a drill your gym runs, use “Pick another drill”. “Something else” is for other work. Closing ends this list.')).toBeVisible();
+    expect(screen.getByText('If “Pick another drill” has the drill you want, use that. “Something else” is for other work. Closing ends this list.')).toBeVisible();
     await tap(CLOSE_REASONS.not_right_now);
     await tap(`Close this list: ${words}`);
     expect(screen.getByText(button)).toBeVisible();

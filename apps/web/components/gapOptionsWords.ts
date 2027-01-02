@@ -417,7 +417,7 @@ export function gymDrillsInWords(library: Row, gym: Row): GymDrills | null {
       drills: named.filter(({ own }) => own.length > 0).map(({ id, name, own }) => ({
         id, name, here: [...new Set(own.map((each) => text(each.name)))].filter((here) => here !== name).join('; '), needsCue: own.every((each) => each.needs_cue === true),
       })),
-      older: named.filter(({ own, now }) => own.length === 0 && now.state === 'newer_version_available' && running.some((each) => each.drill_id === now.operational_drill_id)).map(({ name }) => name),
+      older: named.filter(({ own, now }) => own.length === 0 && now.state === 'newer_version_available').flatMap(({ name, now }) => running.filter((each) => each.drill_id === now.operational_drill_id).map((each) => (text(each.name) === name ? name : `${name} (your gym calls it ${text(each.name)})`))),
     };
   } catch {
     return null;

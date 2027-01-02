@@ -756,7 +756,7 @@ describe('a choice made from the answer', () => {
     const [drillRoute, libraryRoute] = [await import('@/app/api/pilot/drills/route'), await import('@/app/api/pilot/drill-library/route')];
     const read = async (handler: { GET: (request: NextRequest) => Promise<Response> }, at: string) => await (await handler.GET(new NextRequest(`http://localhost/api/pilot/${at}`, { headers: signedIn('coach') }))).json() as Body;
     const gym = gymDrillsInWords(await read(libraryRoute, 'drill-library'), await read(drillRoute, 'drills'));
-    expect(gym).toEqual({ drills: [{ id: 'no-cue', name: 'Drill no-cue', here: 'gym-no-cue', needsCue: true }, { id: 'pick', name: 'Picked drill', here: 'gym-pick', needsCue: false }], older: ['Drill older'] });
+    expect(gym).toEqual({ drills: [{ id: 'no-cue', name: 'Drill no-cue', here: 'gym-no-cue', needsCue: true }, { id: 'pick', name: 'Picked drill', here: 'gym-pick', needsCue: false }], older: ['Drill older (your gym calls it gym-older)'] });
 
     const athlete = await addAthlete('ath-op-other-drill');
     await setCap(athlete, 'conditioned', null);
