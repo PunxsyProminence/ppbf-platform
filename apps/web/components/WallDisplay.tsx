@@ -305,6 +305,9 @@ export function pickLiveSession(session: PairedResponse['session']): WallLiveSes
   };
 }
 
+/** Whether the paired read has a session on this TV, with steps to show or without (a plain session, issue #1523). */
+const isSent = (session: PairedResponse['session']): boolean => typeof session?.run_id === 'string';
+
 /**
  * Thrown by readBoard when the paired read worked but its board did not (the server's best-effort
  * miss). The round timer and session in that same answer are good and are kept: a coach's Pause or
@@ -313,11 +316,13 @@ export function pickLiveSession(session: PairedResponse['session']): WallLiveSes
 export class BoardMissError extends Error {
   readonly timer: WallRoundTimer | null;
   readonly live: WallLiveSession | null;
-  constructor(timer: WallRoundTimer | null, live: WallLiveSession | null = null) {
+  readonly sent: boolean;
+  constructor(timer: WallRoundTimer | null, live: WallLiveSession | null = null, sent = false) {
     super('unavailable');
     this.name = 'BoardMissError';
     this.timer = timer;
     this.live = live;
+    this.sent = sent;
   }
 }
 
@@ -367,6 +372,7 @@ export async function readBoard(base: string): Promise<{
   paired: boolean;
   timer: WallRoundTimer | null;
   live: WallLiveSession | null;
+  sent: boolean;
   quotes: LibraryQuote[] | null;
 }> {
   const paired = await fetch(`${base}/api/pilot/tv/session`, {
@@ -383,12 +389,13 @@ export async function readBoard(base: string): Promise<{
     const session = payload.session;
     const timer = session?.timer && session.run_id ? { runId: session.run_id, view: session.timer } : null;
     const live = pickLiveSession(session);
-    if (!payload.board) throw new BoardMissError(timer, live);
+    if (!payload.board) throw new BoardMissError(timer, live, isSent(session));
     return {
       board: payload.board,
       paired: true,
       timer,
       live,
+      sent: isSent(session),
       quotes: Array.isArray(payload.quotes) ? payload.quotes : null,
     };
   }
@@ -415,7 +422,7 @@ export async function readBoard(base: string): Promise<{
   }
   if (!payload.ok || !payload.board || payload.board.scope !== 'public') throw new UnpairedReadError();
   // The public board carries no quotes (OD-2026-10-07-008): an unpaired wall says the gym's own lines.
-  return { board: publicToBoard(payload.board), paired: false, timer: null, live: null, quotes: [] };
+  return { board: publicToBoard(payload.board), paired: false, timer: null, live: null, sent: false, quotes: [] };
 }
 
 export default function WallDisplay() {
@@ -447,6 +454,8 @@ export default function WallDisplay() {
   const setEpoch = useRef(0);
   // The shown live session from the last paired read that carried one, and when it was read.
   const [live, setLive] = useState<ShownSession | null>(null);
+  // Whether the last paired read had a session on this TV at all: a plain one has no steps, so `live` is null for it.
+  const [sent, setSent] = useState(false);
 
   /* The clock is read from the browser, not from the payload and not from the
      server. The television is in the room; its clock is the gym's clock, and it
@@ -487,12 +496,13 @@ export default function WallDisplay() {
       if (inFlight) return;
       inFlight = true;
       try {
-        const { board: next, paired: isPaired, timer: nextTimer, live: nextLive, quotes: library } = await readBoard(apiBase());
+        const { board: next, paired: isPaired, timer: nextTimer, live: nextLive, sent: nextSent, quotes: library } = await readBoard(apiBase());
         if (!mounted.current) return;
 
         failures = 0;
         roundsLive = roundsAreLive(nextTimer) || nextLive !== null;
         setLive(nextLive ? { ...nextLive, readAt: Date.now() } : null);
+        setSent(nextSent);
         setBoard(next);
         if (library !== null) {
           quotesRef.current = library;
@@ -520,6 +530,7 @@ export default function WallDisplay() {
           roundsLive = roundsAreLive(error.timer) || error.live !== null;
           setRoundTimer(error.timer ? { ...error.timer, readAt: Date.now() } : null);
           setLive(error.live ? { ...error.live, readAt: Date.now() } : null);
+          setSent(error.sent);
         }
         if (!(error instanceof UnpairedReadError) && quotesRef.current.length > 0 && quotesReadAtRef.current !== null) {
           // The whole read failed, so the quotes were not re-read either: dated, not fresh (12A-F8).
@@ -532,6 +543,7 @@ export default function WallDisplay() {
         if (error instanceof UnpairedReadError) {
           setRoundTimer(null);
           setLive(null);
+          setSent(false);
           setPaired(false);
           setBoard((previous) => (previous ? withoutPeople(previous) : previous));
           quotesRef.current = [];
@@ -632,8 +644,10 @@ export default function WallDisplay() {
   // the floor and today's classes -- until a coach sends a session. A session that went stale was
   // sent, so it is not "waiting", and a board that is not fresh claims nothing. The unpaired public
   // wall keeps its approved look.
+  // A plain session has no steps and is on the TV all the same (gymTvs.ts): it was sent, so the panel
+  // says so in place of "Waiting for coach", with no time, until the coach sets a round clock.
   const ready = paired === true && live === null && health === 'fresh';
-  const face = roundTimer && roundReading ? roundPanelText(roundReading, roundTimer.view.round_seconds) : ready ? WALL_READY_FACE : null;
+  const face = roundTimer && roundReading ? roundPanelText(roundReading, roundTimer.view.round_seconds) : ready ? (sent ? WALL_SENT_FACE : WALL_READY_FACE) : null;
   // THE TV CLOCKS (U2-6d; Jason, OD-2026-11-19-009: "A: round clock biggest; time of day small;
   // block countdown hidden in the round"). While the round clock shows a time -- a set at Ready, a
   // round, rest, paused, or the waiting board's READY -- the time of day drops to the date's size
@@ -685,6 +699,9 @@ function RoundPanel({ label, time }: { label: string; time: string }) {
 
 /** The round clock on a paired TV with nothing sent: Jason's words in the ruling, READY beside them. */
 export const WALL_READY_FACE = { label: 'Waiting for coach', time: 'Ready' } as const;
+
+/** The same panel once a session without steps is on the TV. "Session", not "class": it can be open gym. */
+export const WALL_SENT_FACE = { label: 'Session is on', time: '' } as const;
 
 /* ------------------------------------------------------------- pair box --- */
 
