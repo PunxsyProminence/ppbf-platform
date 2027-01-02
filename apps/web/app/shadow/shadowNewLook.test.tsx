@@ -259,19 +259,33 @@ describe('an answer that hands somebody over to a person, or that was not given'
   it.each([
     ['live', ...live({ state: 'filtered', response: LONG, handoff: HAND })],
     ['reopened', ...reopened({ responseState: 'filtered', handoff: HAND })],
-  ])('%s, with no answer given: the page goes to the top of the card, where that part now stands, and the box lets go', async (_how, server, then) => {
+    ['the line for an emergency', ...live({ state: 'filtered', response: `Potential emergency: ${LONG}`, handoff: HAND })],
+  ])('%s, with no answer given: the page goes to the top of the card, where that part now stands, and the box lets go', async (how, server, then) => {
     tall = { row: 2000, part: 200 };
     await open('new', server);
     await then();
     expect(went()).toMatchObject({ part: false, block: 'start' });
     expect(went().says).toContain(HAND);
-    inOrder('Talk to someone about this', HAND, 'A long answer.', 'Not answered');
+    if (how === 'the line for an emergency') inOrder('Potential emergency', 'Not answered', 'Talk to someone about this', HAND);
+    else inOrder('Talk to someone about this', HAND, 'A long answer.', 'Not answered');
     expect(stool()).toBe('stool letGo');
     // And it is brought back there when the app's bar comes or goes.
     const { times } = went();
     document.documentElement.setAttribute('data-bar-away', '');
     await settle();
     expect(went()).toMatchObject({ part: false, block: 'start', times: times + 1 });
+  });
+
+  it.each(['old', 'new'] as const)('in the %s look is gone to again when the same chat is opened a second time', async (look) => {
+    await open(look, { open: [TALK[0], said('last', URGENT, { responseState: 'filtered', handoff: HAND })] });
+    await press(/^Where my jab goes/);
+    expect(went().says).toContain(HAND);
+    await press(/^New chat/);
+    expect(screen.queryByText(HAND)).toBeNull();
+    const { times } = went();
+    await press(/^Where my jab goes/);
+    expect(went().times).toBeGreaterThan(times);
+    expect(went().says).toContain(HAND);
   });
 
   it('is shown whole when it fits, and from its first line when even that part does not', async () => {

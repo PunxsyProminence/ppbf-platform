@@ -895,10 +895,11 @@ function ShadowChatPageContent() {
     if (!newLook) {
       const end = messagesEndRef.current;
       const card = end?.previousElementSibling as HTMLElement | null | undefined;
+      const nothingNew = said === lastSaidRef.current;
+      lastSaidRef.current = said;
       if (toTheTop && card) {
-        // Once: a rating changes this message and says nothing new, and then the page stays where the reader is.
-        if (said === lastSaidRef.current) return;
-        lastSaidRef.current = said;
+        // A rating changes this message and says nothing new: then the page stays where the reader is.
+        if (nothingNew) return;
         // Clear of the app's bar, which stays over the top of this look and grows as the phone gets narrower.
         card.style.scrollMarginTop = `${(document.querySelector<HTMLElement>('header[data-session-bar]')?.offsetHeight ?? 0) + 14}px`;
         card.scrollIntoView({ behavior: 'smooth', block: 'start' });
