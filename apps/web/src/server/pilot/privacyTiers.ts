@@ -482,13 +482,16 @@ const KNOWLEDGE_LADDER_TIER: FieldTierEntry = {
     'knowledgeLadderReader.ts#readKnowledgeLadderStates',
     'knowledgeLadderReader.ts#KNOWLEDGE_LADDER_READ_ROLES',
     '../../../app/api/pilot/shadow/knowledge-projection/route.ts#isKnowledgeLadderReader',
+    '../../../app/api/pilot/progression/raw-facts/route.ts#DECISION_LOOP_ROLES',
   ],
   note:
     'A child\'s saved pattern and lesson evaluations: ids, tiers, verdicts and reason codes, no free text (#2967 release gate (a)). '
-    + 'STAFF ONLY: the one reader (knowledgeLadderReader.ts, item 16) refuses all but coach and organization admin before it reads, '
-    + 'takes the gym from the session, and leaves out a soft-deleted athlete; athletes, guardians, the board and platform_owner are refused. '
-    + 'It returns states and reason codes only: never the lesson label, ruling C\'s or either test\'s verdict, the evaluation JSON, '
-    + 'the admitted report ids or the bar ids. Behind PPBF_KNOWLEDGE_LADDER_READER_ENABLED, off by default. Append-only; deleted with the '
+    + 'STAFF ONLY, by two readers: both refuse all but coach and organization admin before they read, take the gym from the session, and '
+    + 'leave out a soft-deleted athlete; athletes, guardians, the board and platform_owner are refused. knowledgeLadderReader.ts (item 16) '
+    + 'returns states and reason codes only. improvementOtherRawFacts.ts (ALGO-IMPROVE slice 15a) reads pattern rows only, and returns the '
+    + 'tier, its codes and the two dates of the save before and the save after a piece of work, and yes or no for what differs between '
+    + 'them. Neither returns the lesson label, ruling C\'s or either test\'s verdict, the evaluation JSON, the admitted report ids or '
+    + 'the bar ids. Both behind PPBF_KNOWLEDGE_LADDER_READER_ENABLED, off by default. Append-only; deleted with the '
     + 'athlete (ON DELETE CASCADE), not de-identified. The public-surface denylist entry pilot.knowledge_ladder stays.',
 };
 
@@ -1011,10 +1014,14 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
   },
   'athlete_heights.height_cm': {
     tier: 'organization',
-    enforcedBy: ['athleteHeights.ts#assertHeightAccess', '../../../app/api/pilot/coach/athlete-height/route.ts#HEIGHT_ROLES'],
+    enforcedBy: [
+      'athleteHeights.ts#assertHeightAccess', '../../../app/api/pilot/coach/athlete-height/route.ts#HEIGHT_ROLES',
+      'improvementOtherRawFacts.ts#heightAccessibleAthleteIds',
+    ],
     note:
-      "A child's standing height, entered by a coach, used only for a growth rate in cm per year "
-      + '(OD-2026-10-17-026 (b); no maturity labels). Coach-only: an active coach or admin membership here AND '
+      "A child's standing height, entered by a coach, used for a growth rate in cm per year "
+      + '(OD-2026-10-17-026 (b); no maturity labels) and shown to a coach, with its date, beside the results of a '
+      + 'test day (SHADOW_IMPROVE_DESIGN.md 3.1). Coach-only: an active coach or admin membership here AND '
       + 'assertActorCanAccessAthlete for that athlete, run with the membership role; athletes, guardians, board '
       + 'and platform_owner are refused, and the database guard requires the recorder to hold a staff seat in '
       + 'the gym. No athlete or family screen reads it.',

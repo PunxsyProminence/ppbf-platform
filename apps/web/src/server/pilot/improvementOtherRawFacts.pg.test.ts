@@ -270,7 +270,7 @@ describe('the refusals that need a database (design 7.2)', () => {
 
   test('an organization admin may read it, and an athlete with no work has no pieces', async () => {
     as('organization_admin', GYM, `acct-${GYM}-office`);
-    expect(await answer(TEAMMATE)).toEqual({ read_at: expect.any(String), heights: 'read', tests_left_out: [], pieces: [] });
+    expect(await answer(TEAMMATE)).toEqual({ heights: 'read', tests_left_out: [], pieces: [] });
   });
 });
 
@@ -300,7 +300,6 @@ describe('the answer', () => {
     const read = await answer(id);
     const standing = (tier: string, shortfalls: string[] = []) => ({ tier, met: shortfalls.length === 0, shortfalls });
     expect(read).toEqual({
-      read_at: expect.any(String),
       heights: 'read',
       tests_left_out: [{ protocol_id: 'PP-T17', test_name: 'Skinfold sum', results: 1 }],
       pieces: [{

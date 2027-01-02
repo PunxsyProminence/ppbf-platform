@@ -498,7 +498,7 @@ describe('who was in a session, and notes on a run, are reached only from staff 
     expect(ALL_SOURCE.filter((file) => /\bknowledgeLadderSweep(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative)).toEqual([]);
   });
 
-  it('the raw-facts module takes only the writer\'s pure pieces and passes none on, and nothing imports it (SHADOW_IMPROVE slice 7)', () => {
+  it('the raw-facts module takes only the writer\'s pure pieces and passes none on, and only its loader imports it (SHADOW_IMPROVE slices 7 and 15a)', () => {
     const text = source(path.join(PILOT_DIR, 'improvementRawFacts2.ts'));
     // Its whole import list, by source, so nothing reaches the writer through another file (a relay in scripts/ is not swept
     // as a writer importer), and no module is loaded any other way: no import() or require(), whatever the quotes (#3218 review).
@@ -518,10 +518,30 @@ describe('who was in a session, and notes on a run, are reached only from staff 
     expect(exportLines.filter((line) => !/^export (?:type|interface) /.test(line))).toEqual([
       'export const TIER_REFUSALS = [', 'export const TIER_MOVE_REASONS = [', 'export function tierMove(input: {',
     ]);
-    // Whoever adds its caller declares it here, as for the lesson evaluator: scripts and the app's root files are swept too.
+    // Its one caller is declared here, as for the lesson evaluator: scripts and the app's root files are swept too.
     const everywhere = [...ALL_SOURCE, ...filesUnder(path.join(WEB_DIR, 'scripts'), isSource),
       ...fs.readdirSync(WEB_DIR).map((name) => path.join(WEB_DIR, name)).filter((file) => fs.statSync(file).isFile() && isSource(file))];
-    expect(everywhere.filter((file) => /\bimprovementRawFacts2(\.[cm]?[jt]sx?)?['"`]/.test(source(file))).map(relative)).toEqual([]);
+    expect(everywhere.filter((file) => /\bimprovementRawFacts2(\.[cm]?[jt]sx?)?['"`]/.test(source(file))).map(relative)).toEqual(['src/server/pilot/improvementOtherRawFacts.ts']);
+  });
+
+  it('the other raw facts loader reads no report and no writer, and only the staff raw-facts route imports it (SHADOW_IMPROVE slice 15a)', () => {
+    const text = source(path.join(PILOT_DIR, 'improvementOtherRawFacts.ts'));
+    expect(text.split('\n').filter((line) => WRITER_IMPORT.test(line))).toEqual([]);
+    expect(text).not.toMatch(/\b(?:import|require)\s*\(/);
+    expect(text).not.toMatch(/knowledgeLadderWriter|behaviour_observations/);
+    // Every export but a type: this one.
+    expect(Array.from(text.matchAll(/^\s*export\b(?!\s+(?:interface|type)\s).*$/gm), (match) => match[0].trim()))
+      .toEqual(['export async function readOtherRawFacts(actor: ActorIdentity, athleteId: string) {']);
+    // Its one importer anywhere, scripts and root files included, is the route; its one handler holds one role gate, the three staff roles.
+    const everywhere = [...ALL_SOURCE, ...filesUnder(path.join(WEB_DIR, 'scripts'), isSource),
+      ...fs.readdirSync(WEB_DIR).map((name) => path.join(WEB_DIR, name)).filter((file) => fs.statSync(file).isFile() && isSource(file))];
+    const route = 'app/api/pilot/progression/raw-facts/route.ts';
+    expect(everywhere.filter((file) => /\bimprovementOtherRawFacts(\.[cm]?[jt]sx?)?['"`]/.test(source(file))).map(relative)).toEqual([route]);
+    const handler = source(path.join(WEB_DIR, route));
+    expect(handler).not.toMatch(/^export\s*(\{|\*)/m);
+    expect(Array.from(handler.matchAll(HANDLER), (match) => match[1])).toEqual(['GET']);
+    expect(Array.from(handler.matchAll(/requireRole\(\s*principal\s*,\s*\[\.\.\.([A-Z_]+)\]\s*\)/g), (match) => match[1])).toEqual(['DECISION_LOOP_ROLES']);
+    expect(handler).toContain("import { DECISION_LOOP_ROLES } from '@/src/server/pilot/shadowRoleSets';");
   });
 
   it('the work readings loader takes one read of the reports, and only the staff work-readings route imports it (SHADOW_IMPROVE slice 8)', () => {

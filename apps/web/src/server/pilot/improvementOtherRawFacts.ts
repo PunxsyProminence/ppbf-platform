@@ -278,7 +278,7 @@ export async function readOtherRawFacts(actor: ActorIdentity, athleteId: string)
           load: loadFact(work, lastDay === undefined ? null : loads.get(lastDay)!),
         });
       }
-      return { read_at: asOf, heights: tests.permitted ? 'read' as const : 'HEIGHT_NOT_PERMITTED' as const, tests_left_out: tests.leftOut, pieces };
+      return { heights: tests.permitted ? 'read' as const : 'HEIGHT_NOT_PERMITTED' as const, tests_left_out: tests.leftOut, pieces };
     });
   });
 }

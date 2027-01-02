@@ -469,8 +469,8 @@ describe('the answer is the stored record, frozen, and the input is untouched', 
   });
 });
 
-describe('nothing in the app calls it yet', () => {
-  test('no file under apps/web but its two tests imports the module', () => {
+describe('who calls it', () => {
+  test('no file under apps/web but the loader of its route and its two tests imports the module', () => {
     const webRoot = path.resolve(__dirname, '../../..');
     const found: string[] = [];
     const walk = (folder: string) => {
@@ -484,6 +484,8 @@ describe('nothing in the app calls it yet', () => {
       }
     };
     walk('');
-    expect(found.sort()).toEqual(['src/server/pilot/improvementRawFacts2.test.ts', 'src/server/pilot/improvementRawFacts2Golden.test.ts']);
+    expect(found.sort()).toEqual([
+      'src/server/pilot/improvementOtherRawFacts.ts', 'src/server/pilot/improvementRawFacts2.test.ts', 'src/server/pilot/improvementRawFacts2Golden.test.ts',
+    ]);
   });
 });

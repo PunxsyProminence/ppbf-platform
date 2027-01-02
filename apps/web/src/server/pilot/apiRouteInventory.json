@@ -13680,6 +13680,36 @@
     }
   },
   {
+    "id": "app/api/pilot/progression/raw-facts/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/progression/raw-facts",
+    "gate": "requirePrincipal + requireRole(DECISION_LOOP_ROLES) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Staff-only raw facts around each standing piece of work of one athlete (ALGO-IMPROVE slice 15a, SHADOW_IMPROVE_DESIGN 3.1, 7.2): the stored tier before and after, the test days with heights, and the weekly load with check-in flags. Fields checked first, then the reach check; another gym's, a deleted or an unknown athlete gets one 404. One read-only REPEATABLE READ snapshot. Heights only for who athleteHeights.ts admits; the tier only while PPBF_KNOWLEDGE_LADDER_READER_ENABLED is true. No report, save, bar, result or height id is returned, and no score or ratio. DECISION_LOOP_ROLES = coach, organization_admin, admin (shadowRoleSets.ts).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "<[...DECISION_LOOP_ROLES]>"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/progression/suggestions/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/progression/suggestions",
