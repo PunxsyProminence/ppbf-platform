@@ -1,0 +1,390 @@
+// The words of "Show options" (slice 15c-1): every code the route's answer can hold has a sentence, an answer with anything
+// else in it is not drawn, and no sentence ranks an option or takes what was not read for none. The route's real answers
+// are put through the same words in improvementOptions.pg.test.ts.
+
+import type { Delivery, EarlierStanding, GatherNote, GatherReason, GymStanding, Mark } from '@/src/server/pilot/improvementGather';
+import { GATHER_WORDS } from '@/src/server/pilot/improvementGather';
+import { LIMIT_NAMES, type LimitName, type NotOrderedReason, type PastLimit, WHERE_LIMIT_IS_SET } from '@/src/server/pilot/improvementLimits';
+
+import { COPIED_WORDS, type DrawnAnswer, type DrawnOption, optionsInWords } from './gapOptionsWords';
+
+// The two modules' own words are read below; their database client is not.
+jest.mock('@/src/server/pilot/db', () => ({}));
+
+type Row = Record<string, unknown>;
+const READ_AT = new Date('2026-11-02T17:05:00Z');
+const facts = (over: Row = {}): Row => ({
+  gym: 'runs_this_version', hidden: false, gymVersion: 2, needsCue: false, assignable: true, requiresCoachAuthorization: false,
+  skillCode: { primary: 'SK-1', primaryMark: 'not_draft', secondary: [] }, levelMarks: [{ level: 'B', authoringState: 'authored', mark: 'not_draft' }], ...over,
+});
+const option = (over: Row = {}): Row => ({
+  key: 'slip-b', name: 'Slip and return', spars: false, identity: { kind: 'drill', lineage: 'slip', version: 2, demandLevel: 'B' }, currentVersion: 2, otherVersionsListed: [],
+  reasons: [{ via: 'skill_code', code: 'primary', mark: 'not_draft' }], earlier: { state: 'not_tried_yet' },
+  limits: { contactLevel: 'light_technical', status: 'clear', pastLimits: [], notOrdered: [], toConfirm: [] }, drill: facts(), workout: null, ...over,
+});
+const workout = (over: Row = {}): Row => option({
+  key: 'w', name: 'Made-up workout', identity: { kind: 'workout', lineage: 'w', version: 1, demandLevel: null }, currentVersion: 1, drill: null,
+  reasons: [{ via: 'workout_step', drillLineage: 'slip' }],
+  workout: { requiresCoachAuthorization: false, steps: [{ ordinal: 1, typed: false, drill: { lineage: 'slip', version: 2, demandLevel: 'B', ...facts() } }, { ordinal: 2, typed: true, drill: null }] }, ...over,
+});
+const held = (over: Row = {}): Row => ({
+  name: 'Slip and return', contactLevel: 'light_technical', atLevel: { asks: 'A partner throws one jab.', contactLevel: 'conditioned' }, stopRules: ['Stop if they turn away.'], gymStopRules: ['any'], ...over,
+});
+const limit = (name: LimitName, over: Row = {}): Row => ({ row: 'not_set', value: null, setOn: null, setByRole: null, whereSet: WHERE_LIMIT_IS_SET[name], ...over });
+const answer = (over: Row = {}): Row => ({
+  ok: true, listed: true, created: true, draftId: 'd', athleteId: 'ath-1', createdAt: '2026-11-02T17:04:00.000Z', askedOn: '2026-11-02', target: { kind: 'energy' }, gapId: null, harderThan: null,
+  ordering: 'unordered', athleteIsMinor: false, askFor: [], notes: [], options: [option()], pastALimit: [], limits: Object.fromEntries(LIMIT_NAMES.map((name) => [name, limit(name)])), changed: [],
+  drills: [{ lineage: 'slip', version: 2, level: 'B', held: held() }], gymStopRules: [{ id: 'any', text: 'Stop on any injury.' }, { id: 'other', text: 'Not for this drill.' }], hold: null, restriction: null, ...over,
+});
+type Listed = Extract<DrawnAnswer, { kind: 'listed' }>;
+function listed(over: Row = {}): Listed {
+  const drawn = optionsInWords(answer(over), READ_AT);
+  if (drawn?.kind !== 'listed') throw new Error('not a list');
+  return drawn;
+}
+const first = (over: Row = {}, rest: Row = {}): DrawnOption => listed({ options: [option(over)], ...rest }).options[0];
+/** Every sentence of a drawn answer. */
+const all = (value: unknown): string[] => (typeof value === 'string' ? [value] : typeof value === 'object' && value !== null ? Object.values(value).flatMap(all) : []);
+const limits = (over: Row) => ({ contactLevel: 'light_technical', status: 'clear', pastLimits: [], notOrdered: [], toConfirm: [], ...over });
+
+const NO_COUNTS = { delivered: 0, planned: 0, not_delivered: 0, unknown: 0 };
+const NOT_KNOWN = 'Whether it was done before is not known. ';
+// Each table is typed by the server's codes: one that is missing here does not compile.
+const REASONS: Record<GatherReason['via'], Array<[Row, string]>> = {
+  skill_code: [
+    [{ code: 'primary', mark: 'not_draft' }, 'Its skill matches what you are working on.'],
+    [{ code: 'primary', mark: 'draft' }, 'Its skill matches what you are working on. That skill: DRAFT, FOR COACH REVIEW.'],
+    [{ code: 'secondary', mark: 'not_checked' }, 'One of its other skills matches what you are working on. That skill: draft status not checked.'],
+  ],
+  easier_link: [[{ easierFor: 'slip' }, 'Recorded as an easier option for Slip and return.'], [{ easierFor: 'not-here' }, 'Recorded as an easier option for another drill.']],
+  harder_link: [[{}, 'The current drill is recorded as an easier option for this one.']],
+  next_demand_level: [[{}, 'The current drill at the next level up.']],
+  workout_step: [[{ drillLineage: 'slip' }, 'One of its steps is Slip and return.']],
+  earlier_work: [[{}, 'It is in this athlete’s earlier work on this.']],
+  newer_version: [[{}, 'The newer version of one that is in earlier work, or that is the current drill.']],
+};
+const EARLIER: Record<Extract<EarlierStanding, { state: 'not_known' }>['why'], string> = {
+  not_read_yet: 'Earlier work was not read.',
+  cannot_be_identified: 'Which work was done for this cannot be identified.',
+  some_work_names_no_option: 'Some earlier work does not say what was used.',
+  some_work_names_no_level: 'Some earlier work with it does not say the level.',
+  done_in_a_workout: 'It was a step of a workout that is in earlier work.',
+  done_at_a_level_no_longer_held: 'Earlier work with it was at a level it no longer has: 1 delivered.',
+  some_work_names_a_workout_no_longer_held: 'Some earlier work was a workout your gym no longer has, and this may have been in it.',
+  some_work_has_a_step_in_words: 'Some earlier work was a workout with a step typed in words, which may have been this.',
+};
+const DELIVERIES: Record<Delivery, string> = { delivered: '2 delivered', planned: '2 planned', not_delivered: '2 not delivered', unknown: '2 not known whether delivered' };
+const GYM: Record<GymStanding, string> = {
+  runs_this_version: 'Your gym runs it.', runs_another_version: 'Your gym runs version 1 of it, not this one.', retired_by_gym: 'Your gym has retired it.',
+  not_in_gym_drills_yet: 'Not in the gym\'s drills yet.', cannot_be_picked: 'Your gym does not run it, and it cannot be brought in, because it is not the current version.',
+};
+const MARKS: Record<Mark, string | null> = { draft: 'The text of Standard (B): DRAFT, FOR COACH REVIEW.', not_checked: 'The text of Standard (B): draft status not checked.', not_draft: null };
+const PAST: Record<PastLimit['limit'], [Row, string]> = {
+  highest_allowed_stage: [{ highestAllowedStage: 'light_technical', optionLevel: 'open_sparring' }, 'The highest stage set is “Light technical contact”. This is “Open sparring”.'],
+  max_hard_open_sessions_per_7_days: [{ most: 2 }, 'The limit is at most 2 hard or open sessions in any 7 days. With this, there would be more.'],
+  heat_exposure_minutes_per_session: [{ answer: 'does_not_fit' }, 'A coach said it does not fit “Heat exposure — minutes per session”.'],
+  supervision: [{ answer: 'does_not_fit' }, 'A coach said it does not fit “Supervision the coach requires”.'],
+};
+const NOT_CHECKED: Record<NotOrderedReason['reason'], [Row, string]> = {
+  limit_not_read: [{ limit: 'supervision' }, 'Not checked against “Supervision the coach requires”: that limit could not be read.'],
+  no_7_day_number: [{}, 'Not checked against hard or open sessions in any 7 days: no number is set for this athlete.'],
+  hard_open_days_not_counted: [{}, 'Not checked against hard or open sessions in any 7 days: this athlete’s hard and open days could not be counted.'],
+  contact_level_not_known: [{}, 'Not fully checked against the contact limits: a contact level in it is not known.'],
+  free_text_item: [{}, 'Not fully checked against the contact limits: a step is typed in words.'],
+};
+const SLIP_C = { lineage: 'slip', version: 2, demandLevel: 'C' };
+const NOTES: Record<GatherNote['note'], [Row, string]> = {
+  energy_has_no_skill_code: [{}, 'Energy has no skill to match, so only what is in this athlete’s earlier work on it is listed.'],
+  uncoded_drills: [{ count: 4 }, 'Drills in the library with no skill set, so they could not be matched: 4.'],
+  linked_drill_has_no_current_version: [{ lineage: 'x' }, 'One or more drills linked as an easier or harder option have no current version, so they were not brought in.'],
+  linked_drill_hidden: [{ lineage: 'x' }, 'One or more drills linked as an easier or harder option are hidden in the Drill Library, so they were not brought in.'],
+  no_demand_level_above: [{ demandLevel: 'C' }, 'There is no level above Harder (C).'],
+  next_demand_level_not_on_drill: [SLIP_C, 'The drill you picked, version 2, has no level Harder (C).'],
+  next_demand_level_hidden: [SLIP_C, 'The next level up, Harder (C), was not added: the drill you picked is hidden in the Drill Library.'],
+  earlier_work_not_read_yet: [{}, 'This athlete’s earlier work was not read.'],
+  earlier_work_cannot_be_identified: [{}, 'Which work was done for this cannot be identified.'],
+  earlier_work_names_no_option: [{ count: 1 }, '1 earlier record on this: what was used is not recorded.'],
+  earlier_work_no_current_version: [{ count: 2 }, '2 earlier records on this: of a drill or workout with no current version, so not listed for it.'],
+  earlier_work_hidden_drill: [{ count: 2 }, '2 earlier records on this: of a drill that is hidden in the Drill Library and that your gym does not run, so not listed for it.'],
+  earlier_work_planned_or_not_delivered: [{ count: 2 }, '2 earlier records on this: planned, or not delivered.'],
+  earlier_work_option_no_longer_held: [{ count: 2 }, '2 earlier records on this: of a version or level your gym no longer has.'],
+  earlier_work_step_in_words: [{ count: 2 }, '2 earlier records on this: of a workout with a step typed in words, which may have been any drill.'],
+  newer_version_level_not_on_drill: [SLIP_C, 'Version 2 of Slip and return has no level Harder (C), so nothing newer is listed for that.'],
+  harder_option_not_used_for_energy: [{}, 'The drill you picked for something harder was not used: energy has none.'],
+};
+const entries = <K extends string, V>(table: Record<K, V>) => Object.entries(table) as Array<[K, V]>;
+const why = (drawn: DrawnOption) => drawn.lines.find((line) => line.startsWith('Why it is here: '))?.slice('Why it is here: '.length);
+
+describe('each code in plain words', () => {
+  test.each(entries(REASONS).flatMap(([via, cases]) => cases.map(([row, words]): [string, Row, string] => [via, { via, ...row }, words])))('a reason: %s', (_via, reason, words) => {
+    expect(why(first({ reasons: [reason] }))).toBe(words);
+  });
+  test('two reasons, both', () => {
+    expect(why(first({ reasons: [{ via: 'earlier_work' }, { via: 'next_demand_level' }] }))).toBe('It is in this athlete’s earlier work on this. The current drill at the next level up.');
+  });
+  test.each(entries(EARLIER))('earlier work not known: %s', (code, words) => {
+    const last = (extra: Row = {}) => first({ earlier: { state: 'not_known', why: code, ...extra } }).lines.at(-1);
+    // Work at a level that is gone was done: that is never "not known".
+    if (code === 'done_at_a_level_no_longer_held') expect(last({ ...NO_COUNTS, delivered: 1 })).toBe(words);
+    else if (code === 'done_in_a_workout') expect(last({ ...NO_COUNTS, planned: 1 })).toBe(`${NOT_KNOWN}${words} Recorded for it by itself: 1 planned.`);
+    else expect(last()).toBe(`${NOT_KNOWN}${words}`);
+  });
+  test('earlier work recorded, each count that is not zero, and none tried', () => {
+    for (const [code, words] of entries(DELIVERIES)) expect(first({ earlier: { state: 'recorded', ...NO_COUNTS, [code]: 2 } }).lines.at(-1)).toBe(`Earlier work with it: ${words}.`);
+    expect(first({ earlier: { state: 'recorded', ...NO_COUNTS, delivered: 3, unknown: 1 } }).lines.at(-1)).toBe('Earlier work with it: 3 delivered, 1 not known whether delivered.');
+    expect(first().lines.at(-1)).toBe('Not tried yet.');
+    expect(first({ earlier: { state: 'not_known', why: 'done_in_a_workout', ...NO_COUNTS } }).lines.at(-1)).toBe(`${NOT_KNOWN}${EARLIER.done_in_a_workout}`);
+  });
+  test.each(entries(GYM))('the gym and the drill: %s', (gym, words) => {
+    expect(first({ drill: facts({ gym, gymVersion: 1 }) }).lines).toContain(words);
+  });
+  test.each(entries(MARKS))('the mark on a level\'s text: %s', (mark, words) => {
+    const { lines } = first({ drill: facts({ levelMarks: [{ level: 'B', authoringState: 'authored', mark }] }) });
+    expect(lines.filter((line) => line.startsWith('The text of'))).toEqual(words === null ? [] : [words]);
+  });
+  test('a level\'s text that is still a draft is marked, whatever the field\'s own mark says', () => {
+    expect(first({ drill: facts({ levelMarks: [{ level: 'B', authoringState: 'scaffold_needs_coach_review', mark: 'not_draft' }] }) }).lines).toContain(MARKS.draft);
+  });
+  test.each(entries(PAST))('past a limit: %s', (code, [row, words]) => {
+    const drawn = listed({ options: [], pastALimit: [option({ limits: limits({ pastLimits: [{ limit: code, ...row }] }) })] });
+    expect([drawn.options, drawn.pastALimit[0].lines]).toEqual([[], expect.arrayContaining([words])]);
+  });
+  test.each(entries(NOT_CHECKED))('not checked: %s', (reason, [row, words]) => {
+    expect(first({ limits: limits({ notOrdered: [{ reason, ...row }] }) }).lines).toContain(words);
+  });
+  test.each(entries(NOTES))('about the list: %s', (note, [row, words]) => {
+    expect(listed({ notes: [{ note, ...row }] }).notes).toEqual([note === 'uncoded_drills' ? { text: words, href: '/coach/drills' } : { text: words }]);
+  });
+  test('one thing said twice is one sentence, and no drill without a skill is not said', () => {
+    const hidden = { note: 'linked_drill_hidden', lineage: 'x' };
+    expect(listed({ notes: [hidden, { ...hidden, lineage: 'y' }, { note: 'uncoded_drills', count: 0 }] }).notes).toEqual([{ text: NOTES.linked_drill_hidden[1] }]);
+  });
+  test('cue and authorization are said where they are needed, and nowhere else', () => {
+    const CUE = 'It has no coaching cue. It needs one before it can be used.';
+    const AUTHORIZE = 'Coach authorization required.';
+    expect(first({ drill: facts({ needsCue: true, requiresCoachAuthorization: true }) }).lines).toEqual(expect.arrayContaining([CUE, AUTHORIZE]));
+    expect(all(listed()).filter((line) => line === CUE || line === AUTHORIZE)).toEqual([]);
+    expect(listed({ options: [workout({ workout: { requiresCoachAuthorization: true, steps: [] } })] }).options[0].lines).toContain(AUTHORIZE);
+  });
+});
+
+describe('a hidden drill (H2 and H3)', () => {
+  const lines = (over: Row, currentVersion: number | null = null) => first({ currentVersion, drill: facts(over) }).lines;
+  const HIDDEN = 'It is hidden in the Drill Library.';
+  const NONE = 'It has no current version.';
+  test('is said as hidden and never as no current version; one that is not hidden, the other way round', () => {
+    expect(lines({ hidden: true })).toContain(HIDDEN);
+    expect(lines({ hidden: true })).not.toContain(NONE);
+    expect(lines({ hidden: false })).toContain(NONE);
+    expect(lines({ hidden: false })).not.toContain(HIDDEN);
+    expect(lines({ hidden: false }, 3)).toContain('The current version is 3.');
+  });
+  test('in a list that does not say, is not known, with no word on a current version', () => {
+    const old = facts({ gym: 'cannot_be_picked' });
+    delete old.hidden;
+    const drawn = first({ currentVersion: null, drill: old }).lines;
+    expect(drawn).toEqual(expect.arrayContaining(['This list does not say whether it is hidden in the Drill Library.', 'Your gym does not run it, and it cannot be brought in.']));
+    expect(drawn.filter((line) => line === HIDDEN || line === NONE)).toEqual([]);
+  });
+  test('earlier work on one is never called delivered: work that is not known counts too', () => {
+    expect(NOTES.earlier_work_hidden_drill[1]).not.toMatch(/deliver/);
+  });
+});
+
+describe('what stands above the list', () => {
+  test('each limit in the coach\'s number or words with its day, not set, and not read', () => {
+    const set = (name: LimitName, value: unknown) => limit(name, { row: 'id', value, setOn: '2026-10-30', setByRole: 'coach' });
+    const drawn = listed({ limits: {
+      heat_exposure_minutes_per_session: set('heat_exposure_minutes_per_session', 20), weight_cut_max_percent_body_weight: limit('weight_cut_max_percent_body_weight'),
+      supervision: set('supervision', 'Two coaches on the floor'), highest_allowed_stage: set('highest_allowed_stage', 'conditioned'),
+      max_hard_open_sessions_per_7_days: limit('max_hard_open_sessions_per_7_days', { row: 'not_read' }),
+    }, changed: ['supervision', 'highest_allowed_stage'] });
+    expect(drawn.limits).toEqual([
+      { text: 'Heat exposure — minutes per session: 20 (set October 30, 2026)', href: '/coach/sparring-exposure#athlete-limits' },
+      { text: 'Weight cut — most percent of body weight: not set', href: '/coach/sparring-exposure#athlete-limits' },
+      { text: 'Supervision the coach requires: Two coaches on the floor (set October 30, 2026)', href: '/coach/sparring-exposure#athlete-limits' },
+      { text: 'Highest stage: Conditioned contact (set October 30, 2026)', href: '/coach/sparring-exposure#sparring-caps' },
+      { text: 'Hard or open sessions in any 7 days: could not be read', href: '/coach/sparring-exposure#sparring-caps' },
+      { text: 'Set or ended since this list was made: Supervision the coach requires; Highest stage. The options were checked against the limits as they were then. Press “Show options” for a new list.' },
+      { text: 'The app cannot check an option against heat or supervision. The limit is here, above the list.' },
+    ]);
+    expect(listed().limits).toHaveLength(5);
+  });
+  test('a limit of 0 is 0, and heat alone brings the line that the app cannot check it', () => {
+    const zero = (name: LimitName) => limit(name, { row: 'id', value: 0, setOn: '2026-10-30' });
+    const over = (...names: LimitName[]) => listed({ limits: { ...(answer().limits as Row), ...Object.fromEntries(names.map((name) => [name, zero(name)])) } }).limits.map((line) => line.text);
+    const CANNOT = 'The app cannot check an option against heat or supervision. The limit is here, above the list.';
+    expect(over('heat_exposure_minutes_per_session')).toEqual(expect.arrayContaining(['Heat exposure — minutes per session: 0 (set October 30, 2026)', CANNOT]));
+    expect(over('max_hard_open_sessions_per_7_days')).toContain('Hard or open sessions in any 7 days: at most 0 (set October 30, 2026)');
+    expect(over('max_hard_open_sessions_per_7_days')).not.toContain(CANNOT);
+  });
+  test('a minor\'s 7-day number is asked for first, with its link', () => {
+    expect(listed({ askFor: ['max_hard_open_sessions_per_7_days'] }).limits[0]).toEqual({
+      text: 'Hard or open sessions in any 7 days is not set for this athlete, who is under 18, and something here spars or may. Please set it.', href: '/coach/sparring-exposure#sparring-caps' });
+  });
+  const HOLD = { hold_id: 'h', scope: 'contact_only', reason_category: 'other', athlete_explanation: 'Made-up reason.', lift_condition_text: 'Talk to the coach.', expires_at: null };
+  test('a hold, one with nothing written on lifting it, and one that could not be read', () => {
+    expect(listed({ hold: HOLD }).warnings).toEqual(['Training hold on contact work. Made-up reason. To lift it: Talk to the coach.']);
+    expect(listed({ hold: { ...HOLD, scope: 'all_training', lift_condition_text: '' } }).warnings).toEqual(['Training hold on all training. Made-up reason. What lifts it is not written down. Ask whoever placed the hold.']);
+    expect(listed({ hold: { ...HOLD, scope: 'conditioning_only', athlete_explanation: 'Sore wrist', lift_condition_text: 'See the coach' } }).warnings).toEqual(['Training hold on conditioning. Sore wrist. To lift it: See the coach.']);
+    expect(listed({ hold: 'unreadable' }).warnings).toEqual(['Whether this athlete is under a training hold could not be read. Do not read this as “no hold”.']);
+    expect(listed().warnings).toEqual([]);
+  });
+  const NOTE = { on_file: true, minimum_end_date: '2026-12-01', release_needed: false, message: 'Made-up words of the restriction.' };
+  test.each<[string, unknown, unknown, string | null]>([
+    ['in force, spars', NOTE, true, 'It spars, so it will not be given out while the medical restriction is in force.'],
+    ['in force, not known', NOTE, null, 'Whether it spars is not known. If it does, it will not be given out while the medical restriction is in force.'],
+    ['in force, does not spar', NOTE, false, null],
+    ['unreadable, spars', 'unreadable', true, 'It spars, so it will not be given out until the medical restrictions can be read.'],
+    ['unreadable, not known', 'unreadable', null, 'Whether it spars is not known. If it does, it will not be given out until the medical restrictions can be read.'],
+    ['unreadable, does not spar', 'unreadable', false, null], ['none, spars', null, true, null], ['none, not known', null, null, null],
+  ])('a restriction on the option: %s', (_name, restriction, spars, words) => {
+    expect(first({ spars }, { restriction }).lines.filter((line) => line.includes('given out'))).toEqual(words === null ? [] : [words]);
+    const above = restriction === null ? [] : [restriction === 'unreadable' ? 'Whether this athlete has a medical restriction could not be read. Do not read this as “none”.' : NOTE.message];
+    expect(listed({ restriction }).warnings).toEqual(above);
+  });
+  test('when the list was made, and when the limits were read', () => {
+    expect(listed().made).toBe('This list was made on November 2, 2026 at 12:04 PM. Limits, holds and restrictions are as read on November 2, 2026 at 12:05 PM.');
+  });
+});
+
+describe('an option', () => {
+  test('a drill, whole', () => {
+    expect(first()).toEqual({
+      key: 'slip-b', title: 'Slip and return, Standard (B)', steps: [], stopRules: ['Stop if they turn away.', 'Stop on any injury.'],
+      lines: ['Drill, version 2.', 'Contact: Light technical contact.', 'At this level: A partner throws one jab.', 'Your gym runs it.',
+        'Why it is here: Its skill matches what you are working on.', 'Not tried yet.'],
+    });
+  });
+  test('a drill at three levels, in two versions: easier, standard, harder, the older version first', () => {
+    const at = (version: number, demandLevel: string) => option({ key: `${version}${demandLevel}`, identity: { kind: 'drill', lineage: 'slip', version, demandLevel } });
+    const drills = [1, 2].flatMap((version) => ['A', 'B', 'C'].map((level) => ({ lineage: 'slip', version, level, held: held() })));
+    const drawn = listed({ drills, options: [at(2, 'C'), at(2, 'B'), at(1, 'C'), at(2, 'A')] });
+    expect(drawn.options.map((each) => each.key)).toEqual(['1C', '2A', '2B', '2C']);
+    expect(drawn.drillsAtALevel.map((each) => each.words)).toEqual(['1, Harder (C)', '2, Easier (A)', '2, Standard (B)', '2, Harder (C)'].map((words) => `Slip and return, version ${words}`));
+  });
+  test('a workout, each step with its own stop rules, and a step typed in words', () => {
+    expect(listed({ options: [workout()] }).options[0]).toEqual({
+      key: 'w', title: 'Made-up workout', stopRules: null,
+      lines: ['Workout, version 1.', 'Contact, the most in any step: Light technical contact.', 'Why it is here: One of its steps is Slip and return.', 'Not tried yet.'],
+      steps: [
+        { title: 'Step 1: Slip and return, version 2, Standard (B)', stopRules: ['Stop if they turn away.', 'Stop on any injury.'],
+          lines: ['Contact: Light technical contact; at this level, Conditioned contact.', 'At this level: A partner throws one jab.', 'Your gym runs it.'] },
+        { title: 'Step 2: typed in words', lines: ['The app cannot check it. Open the workout to read it.'], stopRules: ['Not known: this step names no drill.'] },
+      ],
+    });
+  });
+  const at = (version: number, level: string | null, over: Row = {}) => ({ lineage: 'slip', version, level, held: held(over) });
+  const step = (over: Row = {}, demandLevel: string | null = 'B', version = 2) => ({ requiresCoachAuthorization: false, steps: [{ ordinal: 1, typed: false, drill: { lineage: 'slip', version, demandLevel, ...facts(over) } }] });
+  const stepOf = (over: Row, demandLevel: string | null = 'B', drills: Row[] = [at(2, demandLevel)]) => listed({ options: [workout({ workout: step(over, demandLevel) })], drills }).options[0].steps[0];
+  test('the stop rules of its own version and level, not of another one on the list', () => {
+    const drills = [at(1, 'B', { stopRules: ['Of version 1'] }), at(2, 'A', { stopRules: ['Of level A'] }), at(2, 'B', { stopRules: ['Of 2 B'] })];
+    expect(first({}, { drills }).stopRules?.[0]).toBe('Of 2 B');
+    expect(stepOf({}, 'B', drills).stopRules[0]).toBe('Of 2 B');
+  });
+  test('a step says it is hidden, has no cue, needs authorization, as a drill does', () => {
+    expect(stepOf({ hidden: true, needsCue: true, requiresCoachAuthorization: true }).lines).toEqual(expect.arrayContaining([
+      'It is hidden in the Drill Library.', 'It has no coaching cue. It needs one before it can be used.', 'Coach authorization required.']));
+  });
+  test('a step whose workout sets no level says that, and that a level can have more contact', () => {
+    const marks = { levelMarks: ['A', 'B', 'C'].map((level) => ({ level, authoringState: 'authored', mark: 'not_draft' })) };
+    const drills = [at(2, null, { atLevel: null })];
+    expect(stepOf(marks, null, drills)).toEqual(expect.objectContaining({
+      title: 'Step 1: Slip and return, version 2, level not set in this workout',
+      lines: ['Contact of the drill itself: Light technical contact. A level can have more contact, and more stop rules.', 'Your gym runs it.'] }));
+    expect(stepOf({ levelMarks: [] }, null, drills)).toEqual(expect.objectContaining({ title: 'Step 1: Slip and return, version 2, no level', lines: ['Contact: Light technical contact.', 'Your gym runs it.'] }));
+  });
+  test('a step with no drill and no words, and a contact level off the scale', () => {
+    expect(listed({ options: [workout({ workout: { requiresCoachAuthorization: false, steps: [{ ordinal: 3, typed: false, drill: null }] } })] }).options[0].steps[0].title).toBe('Step 3: no drill named');
+    expect(stepOf({}, 'B', [at(2, 'B', { atLevel: { asks: '', contactLevel: 'new' } })]).lines[0]).toBe('Contact: Light technical contact; at this level, not known.');
+  });
+  test('past a limit, with a part not known: at least that level, what was not checked, and the restriction', () => {
+    const drawn = listed({ options: [], restriction: 'unreadable', pastALimit: [option({ spars: true, limits: limits({
+      contactLevel: 'not_known', notOrdered: [{ reason: 'free_text_item' }], pastLimits: [{ limit: 'highest_allowed_stage', highestAllowedStage: 'none', optionLevel: 'controlled_sparring' }] }) })] });
+    expect(drawn.pastALimit[0].lines).toEqual(expect.arrayContaining(['The highest stage set is “No contact”. This is at least “Controlled sparring”.', NOT_CHECKED.free_text_item[1],
+      'It spars, so it will not be given out until the medical restrictions can be read.']));
+  });
+  test('a drill renamed between two versions: the newest name, and in a workout the step\'s own', () => {
+    const drills = [at(1, 'B', { name: 'Old name' }), at(2, 'B', { name: 'New name' })];
+    expect(why(first({ reasons: [{ via: 'easier_link', easierFor: 'slip' }] }, { drills }))).toBe('Recorded as an easier option for New name.');
+    expect(why(listed({ drills, options: [workout({ workout: step({}, 'B', 1) })] }).options[0])).toBe('One of its steps is Old name.');
+  });
+  test('a version the gym no longer has: its name, contact and stop rules are not known, never none', () => {
+    const gone = [{ lineage: 'slip', version: 2, level: 'B', held: null }];
+    const NOT = ['Not known: your gym no longer has this version.'];
+    expect(first({ name: null }, { drills: gone })).toEqual(expect.objectContaining({ title: 'A drill your gym no longer has, Standard (B)', stopRules: NOT }));
+    expect(listed({ options: [workout()], drills: gone }).options[0].steps[0]).toEqual(expect.objectContaining({
+      title: 'Step 1: a drill your gym no longer has, version 2, Standard (B)', stopRules: NOT, lines: ['Contact: not known.', 'Your gym runs it.'] }));
+  });
+  test('a drill with no stop rule written, or a blank one, says so beside the gym\'s', () => {
+    for (const stopRules of [[], ['  ']]) expect(first({}, { drills: [{ lineage: 'slip', version: 2, level: 'B', held: held({ stopRules }) }] }).stopRules).toEqual(['None written for this drill.', 'Stop on any injury.']);
+  });
+  test('a contact level that is not known is said', () => {
+    expect(first({ limits: limits({ contactLevel: 'not_known' }) }).lines).toContain('Contact: not known.');
+  });
+  test('by name in each list, whatever order the answer has, and something harder can be asked for a drill with a level', () => {
+    const named = (name: string, over: Row = {}) => option({ key: name, name, ...over });
+    const at = (demandLevel: string | null) => ({ identity: { kind: 'drill', lineage: 'slip', version: 2, demandLevel } });
+    const drills = ['A', 'B', null].map((level) => ({ lineage: 'slip', version: 2, level, held: held() }));
+    const past = { limits: limits({ pastLimits: [{ limit: 'max_hard_open_sessions_per_7_days', most: 1 }] }) };
+    const drawn = listed({ drills, options: [named('Zig'), named('able', at('A')), workout({ name: 'Mid' }), named('None', at(null))], pastALimit: [named('Yaw', past), named('Box', past)] });
+    expect([drawn.options.map((each) => each.title), drawn.pastALimit.map((each) => each.title)]).toEqual([['able, Easier (A)', 'Mid', 'None, no level', 'Zig, Standard (B)'], ['Box, Standard (B)', 'Yaw, Standard (B)']]);
+    expect(drawn.drillsAtALevel).toEqual(['able, version 2, Easier (A)', 'Box, version 2, Standard (B)', 'Yaw, version 2, Standard (B)', 'Zig, version 2, Standard (B)']
+      .map((words) => ({ words, sent: JSON.stringify({ lineage: 'slip', version: 2, demandLevel: words.startsWith('able') ? 'A' : 'B' }) })));
+  });
+});
+
+describe('a stop', () => {
+  const stop = (over: Row = {}) => ({ ok: true, listed: false, reason: 'limits_not_set', missing: LIMIT_NAMES.map((name) => ({ limit: name, whereSet: WHERE_LIMIT_IS_SET[name] })), unreadable: [], ...over });
+  test('says each limit that is missing, with where it is set', () => {
+    const drawn = optionsInWords(stop(), READ_AT);
+    expect(drawn).toEqual({ kind: 'stopped', line: 'No options yet. A limit is not set for this athlete, who is under 18.', limits: expect.any(Array) });
+    expect((drawn as { limits: unknown[] }).limits).toEqual(LIMIT_NAMES.map((name) => ({ text: expect.stringMatching(/: not set\.$/), href: WHERE_LIMIT_IS_SET[name] })));
+  });
+  test('and each that could not be read, as that', () => {
+    const unreadable = [{ limit: 'supervision', whereSet: WHERE_LIMIT_IS_SET.supervision }];
+    const both = optionsInWords(stop({ missing: [{ limit: 'highest_allowed_stage', whereSet: WHERE_LIMIT_IS_SET.highest_allowed_stage }], unreadable }), READ_AT) as { limits: Array<{ text: string }> };
+    expect(both.limits.map((line) => line.text)).toEqual(['Highest stage: not set.', 'Supervision the coach requires: could not be read.']);
+    expect(optionsInWords(stop({ reason: 'limits_unavailable', missing: [], unreadable }), READ_AT)).toEqual({
+      kind: 'stopped', line: 'No options now. A limit could not be read.', limits: [{ text: 'Supervision the coach requires: could not be read.', href: WHERE_LIMIT_IS_SET.supervision }] });
+  });
+  test.each<[string, Row]>([['a new reason', { reason: 'new' }], ['no limit', { missing: [] }], ['a new limit', { missing: [{ limit: 'new', whereSet: '/coach/x' }] }], ['another site', { missing: [{ limit: 'supervision', whereSet: 'https://example.com' }] }], ['another site, short', { missing: [{ limit: 'supervision', whereSet: '//example.com' }] }]])(
+    '%s: not drawn', (_name, over) => { expect(optionsInWords(stop(over), READ_AT)).toBeNull(); });
+});
+
+describe('an answer this screen does not know is never drawn', () => {
+  const inOption = (over: Row): Row => ({ options: [option(over)] });
+  test.each<[string, Row]>([
+    ['no listed', { listed: undefined }], ['a figure for an order', { ordering: 'ranked' }], ['a new reason', inOption({ reasons: [{ via: 'new' }] })], ['no reason', inOption({ reasons: [] })],
+    ['a new mark', inOption({ reasons: [{ via: 'skill_code', code: 'primary', mark: 'new' }] })], ['a word every object has', inOption({ reasons: [{ via: 'constructor' }] })],
+    ['a new state of earlier work', inOption({ earlier: { state: 'new' } })], ['a new why', inOption({ earlier: { state: 'not_known', why: 'new' } })], ['recorded with no count', inOption({ earlier: { state: 'recorded', ...NO_COUNTS } })],
+    ['a count that is not one', inOption({ earlier: { state: 'recorded', ...NO_COUNTS, delivered: '3' } })], ['a new standing', inOption({ drill: facts({ gym: 'new' }) })], ['hidden that is not yes or no', inOption({ drill: facts({ hidden: null }) })],
+    ['no cue field', inOption({ drill: facts({ needsCue: undefined }) })], ['a new level', inOption({ identity: { kind: 'drill', lineage: 'slip', version: 2, demandLevel: 'D' } })], ['a new kind', inOption({ identity: { kind: 'food' } })],
+    ['a new contact level', inOption({ limits: limits({ contactLevel: 'new' }) })], ['a new thing not checked', inOption({ limits: limits({ notOrdered: [{ reason: 'new' }] }) })],
+    ['spars missing under a restriction', { ...inOption({ spars: undefined }), restriction: 'unreadable' }], ['past a limit, in the other list', inOption({ limits: limits({ pastLimits: [{ limit: 'supervision' }] }) })],
+    ['not past one, under that heading', { pastALimit: [option()] }], ['a drill it gives no facts for', { drills: [] }], ['a stop rule it does not give', { gymStopRules: [] }], ['stop rules missing', { drills: [{ lineage: 'slip', version: 2, level: 'B', held: held({ stopRules: undefined }) }] }],
+    ['a new note', { notes: [{ note: 'new' }] }], ['a limit missing', { limits: {} }], ['a limit too many', { limits: { ...(answer().limits as Row), new: limit('supervision') } }], ['a new limit changed', { changed: ['new'] }], ['no list of changes', { changed: undefined }], ['no askFor', { askFor: undefined }],
+    ['a new hold', { hold: { scope: 'new', athlete_explanation: 'x', lift_condition_text: '' } }], ['no word on a hold', { hold: undefined }], ['no word on a restriction', { restriction: undefined }], ['no athlete', { athleteId: undefined }], ['no time', { createdAt: 'soon' }],
+  ])('%s', (_name, over) => {
+    expect(optionsInWords(answer(over), READ_AT)).toBeNull();
+  });
+  test('a stored limit with no value', () => {
+    expect(optionsInWords(answer({ limits: { ...(answer().limits as Row), supervision: limit('supervision', { row: 'id' }) } }), READ_AT)).toBeNull();
+  });
+});
+
+test('the words copied from the gather module are its own', () => {
+  expect(COPIED_WORDS).toEqual(GATHER_WORDS);
+});
+
+test('no sentence ranks an option or says that work changed anything', () => {
+  const RULED_OUT = /\b(best|better|worse|first choice|recommend\w*|rank\w*|improv\w*|helped|works?ed|proven?|safer?|average|rate)\b|%|[↑↓]/i;
+  const drawn = [
+    ...entries(REASONS).flatMap(([via, cases]) => cases.map(([row]) => first({ reasons: [{ via, ...row }] }))),
+    ...entries(NOTES).map(([note, [row]]) => listed({ notes: [{ note, ...row }] })), ...entries(GYM).map(([gym]) => first({ drill: facts({ gym }) })),
+    ...entries(EARLIER).map(([code]) => first({ earlier: { state: 'not_known', why: code, ...NO_COUNTS, unknown: 1 } })), ...entries(NOT_CHECKED).map(([reason, [row]]) => first({ limits: limits({ notOrdered: [{ reason, ...row }] }) })),
+    ...entries(PAST).map(([code, [row]]) => listed({ options: [], pastALimit: [option({ limits: limits({ pastLimits: [{ limit: code, ...row }] }) })] })),
+  ];
+  expect(all(drawn).filter((line) => RULED_OUT.test(line))).toEqual([]);
+  expect(all(drawn).length).toBeGreaterThan(400);
+});

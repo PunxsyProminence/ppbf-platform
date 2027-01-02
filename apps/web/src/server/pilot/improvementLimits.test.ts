@@ -266,8 +266,8 @@ describe('the modules of the app that call it', () => {
   // 13's outcomes before an option is accepted, slice 14's issue before it is given out, and slice 15b's answer before a
   // list is shown, whose route takes where each limit is set from here. The gather suite names whatever in the app calls
   // any of them.
-  it('no non-test source under apps/web imports the module or its loader, but the gather module, its loader, the writer, the outcomes, the issue, and the answer with its route', () => {
-    expect([...scan.found].sort()).toEqual(['app/api/pilot/shadow/options/route.ts', 'src/server/pilot/improvementDrafts.ts', 'src/server/pilot/improvementGather.ts',
+  it('no non-test source under apps/web imports the module or its loader, but the gather module, its loader, the writer, the outcomes, the issue, the answer with its route, and the types of its words', () => {
+    expect([...scan.found].sort()).toEqual(['app/api/pilot/shadow/options/route.ts', 'components/gapOptionsWords.ts', 'src/server/pilot/improvementDrafts.ts', 'src/server/pilot/improvementGather.ts',
       'src/server/pilot/improvementGatherLoader.ts', 'src/server/pilot/improvementIssue.ts', 'src/server/pilot/improvementOptionsAnswer.ts', 'src/server/pilot/improvementOutcomes.ts']);
   });
 });
