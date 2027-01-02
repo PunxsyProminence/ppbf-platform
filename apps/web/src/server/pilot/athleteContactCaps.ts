@@ -275,7 +275,15 @@ export interface CapWarning {
 
 export interface EntryForCapCheck {
   contactStage: ContactStage | null;
-  sparringType: string;
+  /** Null = the record has no type (the athlete's Sparring Log), so whether it was hard is not known. */
+  sparringType: string | null;
+  /**
+   * For a record with no ladder stage: contact is known to have happened. The
+   * Sparring Log's 0-3 contact level is never turned into a stage (no mapping
+   * is made, OD-2026-10-17-018; contactClearanceGate.ts); the one thing it can
+   * settle is a cap of no contact.
+   */
+  contactRecorded?: boolean;
   /** Gym day sparred, YYYY-MM-DD. */
   sparringDay: string;
 }
@@ -302,14 +310,21 @@ export function checkEntryAgainstCap(
 ): CapWarning[] {
   const warnings: CapWarning[] = [];
   const highest = cap.highest_allowed_stage;
+  const most = cap.max_hard_open_sessions_per_7_days;
+  // The limits a record with no stage leaves unchecked, named in one sentence.
+  const unchecked: string[] = [];
 
   if (highest !== null) {
     if (entry.contactStage === null) {
-      warnings.push({
-        kind: 'stage_not_recorded',
-        message: `No contact stage was recorded, so this entry cannot be checked against the cap `
-          + `(highest stage: ${humanizeContactLevel(highest)}). ${DECIDES}`,
-      });
+      if (highest === 'none' && entry.contactRecorded) {
+        warnings.push({
+          kind: 'stage_above_cap',
+          message: `Above this athlete's cap: contact was recorded; `
+            + `the coach-set highest stage is ${humanizeContactLevel(highest)}. ${DECIDES}`,
+        });
+      } else {
+        unchecked.push(`highest stage: ${humanizeContactLevel(highest)}`);
+      }
     } else if (contactStageRank(entry.contactStage) > contactStageRank(highest)) {
       warnings.push({
         kind: 'stage_above_cap',
@@ -319,7 +334,26 @@ export function checkEntryAgainstCap(
     }
   }
 
-  const most = cap.max_hard_open_sessions_per_7_days;
+  // With neither a stage nor a type, whether the entry was hard or open is not known.
+  const mostUnknown = most !== null && entry.contactStage === null && entry.sparringType === null;
+  if (mostUnknown && warnings.length > 0) {
+    // Already over the highest stage: "cannot be checked against the cap" beside it would read as a contradiction.
+    warnings.push({
+      kind: 'days_not_counted',
+      message: `The 7-day limit (at most ${most} hard or open sparring sessions) was not checked: `
+        + `this record does not say what kind of sparring it was. ${DECIDES}`,
+    });
+  } else if (mostUnknown) {
+    unchecked.push(`at most ${most} hard or open sparring sessions in any 7 days`);
+  }
+  if (unchecked.length > 0) {
+    warnings.push({
+      kind: 'stage_not_recorded',
+      message: `No contact stage was recorded, so this entry cannot be checked against the cap `
+        + `(${unchecked.join('; ')}). ${DECIDES}`,
+    });
+  }
+
   if (most !== null && isHardOrOpen(entry) && hardOpenDays > most) {
     warnings.push({
       kind: 'hard_open_days_over_cap',
