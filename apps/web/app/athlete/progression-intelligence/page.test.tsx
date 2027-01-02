@@ -1304,6 +1304,49 @@ describe('W-D4B: opening the drill an assignment was issued against', () => {
     expect(routed.filter((r) => r.startsWith('unrouted'))).toEqual([]);
   });
 
+  // ALGO-IMPROVE slice 14a (#3005, 8299302130, point 4).
+  test('a drill issued at a level says the level on its card, and opens that level with its own contact', async () => {
+    const drill = {
+      ...ATHLETE_INSTRUCTION.drill, contact_level: 'none',
+      scale_levels: [
+        { scale_level: 'B', is_starting_point: true, demand_description: 'As designed.', constraint_applied: '', contact_level: 'none', coach_watch_point: '' },
+        { scale_level: 'C', is_starting_point: false, demand_description: 'Live.', constraint_applied: '', contact_level: 'controlled_sparring', coach_watch_point: '' },
+      ],
+    };
+    const opener = await renderAssignedWork(mockAssignedWork({
+      assignments: [{ ...DRILL_ASSIGNMENT, demand_level: 'C' }], instruction: async () => json({ ...ATHLETE_INSTRUCTION, drill }),
+    }));
+    expect(within(opener.closest(CARD) as HTMLElement).getByText('Scale: Harder (C)')).toBeTruthy();
+
+    const openedView = openDrill(opener);
+    const article = await within(openedView).findByRole('article', { name: DRILL_NAME });
+    const context = within(openedView).getByRole('region', { name: ASSIGNMENT_NAME });
+    expect(within(context).getByText('Scale: Harder (C)')).toBeTruthy();
+    expect(within(context).getByText('Contact: Controlled sparring')).toBeTruthy();
+    // The drill's own contact is lower, and is never said without being named as the drill's.
+    expect(within(article).getByText("Drill's contact level: No contact")).toBeTruthy();
+    expect(within(openedView).queryByText(/^(Contact: )?No contact$/)).toBeNull();
+    const level = (name: string) => within(article).getByText(name, { selector: 'summary' }).closest('details') as HTMLDetailsElement;
+    expect([level('Harder (C) · set for this drill · Controlled sparring').open, level('Standard (B) · where to start').open]).toEqual([true, false]);
+  });
+
+  test('a level the drill has no row for: its contact is not said, and the drill\'s own is named as the drill\'s', async () => {
+    const openedView = openDrill(await renderAssignedWork(mockAssignedWork({
+      assignments: [{ ...DRILL_ASSIGNMENT, demand_level: 'C' }], instruction: async () => json({ ...ATHLETE_INSTRUCTION, drill: { ...ATHLETE_INSTRUCTION.drill, contact_level: 'none', scale_levels: [] } }),
+    })));
+    await within(openedView).findByText("Drill's contact level: No contact");
+    expect(within(openedView).getByRole('region', { name: ASSIGNMENT_NAME }).textContent).not.toContain('Contact:');
+    expect(within(openedView).queryByText('No contact')).toBeNull();
+  });
+
+  test('a drill issued at no level says none, on its card and opened', async () => {
+    const opener = await renderAssignedWork(mockAssignedWork());
+    expect(document.body.textContent).not.toContain('Scale:');
+    const openedView = openDrill(opener);
+    await within(openedView).findByRole('article', { name: DRILL_NAME });
+    expect(within(openedView).getByRole('region', { name: ASSIGNMENT_NAME }).textContent).not.toMatch(/Scale:|Contact:/);
+  });
+
   test('the opened drill sits under the assignment it was opened from', async () => {
     const opener = await renderAssignedWork(mockAssignedWork());
     const list = assignedWorkList();
@@ -2265,6 +2308,7 @@ describe('DRILLOPEN-1: the opened drill and the log read back', () => {
     historyFails: Set<string>;
     workouts: unknown[];
     gapReads: number;
+    items?: unknown[];
   }
   const newWorld = (): World => ({ gaps: async () => json({ items: [] }), historyFails: new Set(), workouts: [WORKOUT], gapReads: 0 });
 
@@ -2283,7 +2327,7 @@ describe('DRILLOPEN-1: the opened drill and the log read back', () => {
         w.gapReads += 1;
         return w.gaps();
       }
-      if (url.includes('/progression/assignments')) return json({ items: ITEMS, workouts: w.workouts });
+      if (url.includes('/progression/assignments')) return json({ items: w.items ?? ITEMS, workouts: w.workouts });
       return json({ items: [] });
     }) as unknown as typeof fetch;
   }
@@ -2341,6 +2385,22 @@ describe('DRILLOPEN-1: the opened drill and the log read back', () => {
       expect(chosen()).toEqual([]);
       expect(openLevels()).toHaveLength(1);
       expect(openLevels()[0]).toMatch(/where to start/);
+    });
+
+    test('a step keeps its own level and words, whatever level its assignment carries', async () => {
+      start({ ...newWorld(), items: ITEMS.map((item) => ({ ...item, demand_level: 'C' })) });
+      await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+      expect((await cardOfDrill('Skip Rope')).textContent).not.toContain('Scale:');
+      await openDrillOf('Skip Rope');
+      expect(openLevels()).toEqual([expect.stringMatching(/where to start/)]);
+      expect(screen.getByRole('article', { name: 'Opened drill' }).textContent).not.toMatch(/set for this drill|Drill's contact level/);
+      await goBack();
+      await openDrillOf('Jab Ladder');
+      expect(chosen()).toEqual([expect.stringMatching(/\(A\)/)]);
+      await goBack();
+      // The drill in no workout is issued at its assignment's level.
+      await openDrillOf('Heavy Bag');
+      expect([chosen(), openLevels()]).toEqual([[], [expect.stringMatching(/\(C\) · set for this drill/)]]);
     });
 
     test('a drill opened from outside any workout opens at the starting level', async () => {

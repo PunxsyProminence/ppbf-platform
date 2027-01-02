@@ -3774,6 +3774,90 @@ describe('a Floor card starts closed and opens in place, level by level (RH-1)',
     expect(instructionReads()).toBe(0);
   });
 
+  // ALGO-IMPROVE slice 14a (#3005, 8299302130, point 4): the level a single drill was issued at may carry more contact
+  // than the drill itself, and the lower one must not read as what this work is done at.
+  const AT_C = { scale_levels: [{ level: 'C', is_starting_point: false, contact_level: 'controlled_sparring' }] };
+  test('a drill issued at a level with more contact says that level\'s contact, and names the lower one as the drill\'s', async () => {
+    // The gym's one rule covers the level's contact and not the drill's: it applies to this card.
+    const atTheLevel = { text: 'Headgear on.', contact_levels: ['controlled_sparring'] };
+    await openFloorWith(
+      [assignment({ drill_display_name: 'Jab Ladder', demand_level: 'C' })],
+      { cards: { 'as-1': lines({ contact_level: 'none', stop_rules: [], ...AT_C }) }, top: top({ every_drill: [atTheLevel], before_contact: [] }) },
+    );
+    const card = cardOf('Jab Ladder');
+    expect(card.textContent).toContain("Jab LadderScale: Harder (C)Contact: Controlled sparringDrill's contact level: No contact");
+    expect(card.textContent).toContain('No stop rules of its own. The ones at the top apply to it.');
+    expect(within(card).queryByText('Contact: No contact')).toBeNull();
+  });
+
+  const LIBRARY_AT_C = { scale_level: 'C', is_starting_point: false, demand_description: 'Live rounds.', constraint_applied: '', contact_level: 'controlled_sparring', coach_watch_point: '' };
+  const withLevelC = async (id: string) => {
+    const { drill, ...rest } = await libraryDrill(id).json();
+    return jsonResponse({ ...rest, drill: { ...drill, scale_levels: [...drill.scale_levels, LIBRARY_AT_C] } });
+  };
+  test('a drill issued at a level: "Do it" opens that level, and never says a block chose it', async () => {
+    instructionAnswer = withLevelC;
+    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder', demand_level: 'C' })], { cards: { 'as-1': lines(AT_C) }, top: top() });
+    fireEvent.click(doIt('Jab Ladder'));
+    const opened = (await within(cardOf('Jab Ladder')).findByText('Live rounds.')).closest('details') as HTMLDetailsElement;
+    expect(opened.open).toBe(true);
+    expect(opened.querySelector('summary')?.textContent).toBe('Harder (C) · set for this drill · Controlled sparring');
+    expect(within(cardOf('Jab Ladder')).queryByText('Half pace, no partner.')).toBeNull();
+    // Said once, on the card.
+    expect(within(cardOf('Jab Ladder')).getAllByText('Scale: Harder (C)')).toHaveLength(1);
+  });
+
+  test('a drill issued at the only level it has offers no "Fix it, scale it": that level is the one "Do it" opens', async () => {
+    const only = lines({ level_three_text: false, ...AT_C });
+    await openFloorWith(
+      [assignment({ drill_display_name: 'Jab Ladder', demand_level: 'C' }), assignment({ assignment_id: 'as-2', drill_display_name: 'Plain Ladder' })],
+      { cards: { 'as-1': only, 'as-2': only }, top: top() },
+    );
+    expect(screen.queryByRole('button', { name: 'Fix it, scale it: Jab Ladder' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Fix it, scale it: Plain Ladder' })).toBeTruthy();
+  });
+
+  test.each([
+    ['is the drill\'s own', { contact_level: 'controlled_sparring', ...AT_C }, 'Contact: Controlled sparring', "Drill's contact level"],
+    ['is not known', { contact_level: 'none', scale_levels: [] }, "Drill's contact level: No contact", 'Contact: No contact'],
+    ['is blank in the library', { contact_level: 'none', scale_levels: [{ ...AT_C.scale_levels[0], contact_level: '' }] },
+      "Drill's contact level: No contact", 'Contact: No contact'],
+  ])('a level whose contact %s: one line, and never one that is not so', async (_name, card, shown, absent) => {
+    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder', demand_level: 'C' })], { cards: { 'as-1': lines(card) }, top: top() });
+    expect(cardOf('Jab Ladder').textContent).toContain(`Jab LadderScale: Harder (C)${shown}`);
+    expect(cardOf('Jab Ladder').textContent).not.toContain(absent);
+  });
+
+  test('a workout\'s step keeps its own level, whatever its assignment says', async () => {
+    storedWorkouts = [{
+      issue_id: 'issue-1', athlete_id: 'ath_1', template_name: 'Technical Tuesday', template_version: 1, issued_at: '2026-10-11T15:00:00.000Z',
+      issued_by_name: 'Coach', steps: [{ ordinal: 1, block: 'main_work', scale_level: null, contact_level: 'none', coach_note: null, assignment_id: 'as-1' }],
+    }];
+    instructionAnswer = withLevelC;
+    await openFloorWith(
+      [assignment({ drill_display_name: 'Jab Ladder', demand_level: 'C' })],
+      { cards: { 'as-1': lines({ contact_level: 'none', ...AT_C }) }, top: top() }, 'Step 1, Jab Ladder',
+    );
+    expect(cardOf('Step 1, Jab Ladder').textContent).toContain('Contact: No contact');
+    expect(cardOf('Step 1, Jab Ladder').textContent).not.toMatch(/Controlled sparring|Scale:/);
+    fireEvent.click(doIt('Step 1, Jab Ladder'));
+    // Its own level is none, so it opens where the drill starts.
+    await within(cardOf('Step 1, Jab Ladder')).findByText('The drill as designed.');
+    expect(cardOf('Step 1, Jab Ladder').textContent).not.toMatch(/Live rounds|Scale:|set for this drill|chosen for this block/);
+  });
+
+  test('a workout\'s step set at a level still says its block chose it', async () => {
+    storedWorkouts = [{
+      issue_id: 'issue-1', athlete_id: 'ath_1', template_name: 'Technical Tuesday', template_version: 1, issued_at: '2026-10-11T15:00:00.000Z',
+      issued_by_name: 'Coach', steps: [{ ordinal: 1, block: 'main_work', scale_level: 'C', contact_level: 'controlled_sparring', coach_note: null, assignment_id: 'as-1' }],
+    }];
+    instructionAnswer = withLevelC;
+    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder' })], { cards: { 'as-1': lines(AT_C) }, top: top() }, 'Step 1, Jab Ladder');
+    fireEvent.click(doIt('Step 1, Jab Ladder'));
+    const opened = (await within(cardOf('Step 1, Jab Ladder')).findByText('Live rounds.')).closest('details') as HTMLDetailsElement;
+    expect(opened.querySelector('summary')?.textContent).toBe('Harder (C) · chosen for this block · Controlled sparring');
+  });
+
   test('"Do it" draws the dose, the row line and Log completion at once, the library text once read, and reads once', async () => {
     let answer: (response: Response) => void = () => {};
     instructionAnswer = () => new Promise<Response>((resolve) => { answer = resolve; });

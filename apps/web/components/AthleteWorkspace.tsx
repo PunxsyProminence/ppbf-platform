@@ -374,6 +374,8 @@ interface CoachWorkItem {
   drill_description?: string | null;
   drill_display_description?: string | null;
   drill_cues?: string[] | null;
+  // The level of a single drill the coach issued at one (a workout's step carries its own).
+  demand_level?: string | null;
   status: string;
   rep_count?: number | null;
   duration_minutes?: number | null;
@@ -476,7 +478,7 @@ function FloorWorkCard({ work, step, closed, levels }: {
   const closedState: ClosedState = freeText ? { shape: 'free_text' }
     : closed === null ? { shape: 'not_read' }
       : lines ? { shape: 'lines', lines } : { shape: 'no_instruction' };
-  const chosenScale = step?.scale_level ?? null;
+  const chosenScale = (step ? step.scale_level : work.demand_level) ?? null;
   const scaleLines = lines?.scale_levels.map((level) => ({ level: level.level, isStartingPoint: level.is_starting_point })) ?? [];
   const levelThree = closedState.shape === 'lines' ? hasLevelThree(closedState.lines.level_three_text, scaleLines, chosenScale)
     : closedState.shape === 'not_read';
@@ -486,11 +488,15 @@ function FloorWorkCard({ work, step, closed, levels }: {
   ].filter(Boolean).join(' · ') || null;
   // The step's own contact level, as the coach entered it; the drill's, or the chosen level's, beside it where different.
   const chosenContact = lines?.scale_levels.find((level) => level.level === chosenScale)?.contact_level;
+  // A single drill issued at a level is done at that level's contact, so that is its "Contact"; the drill's own, which
+  // may be lower, is named as the drill's, and alone where the level's is not known.
+  const workContact = step ? step.contact_level : chosenContact;
   const contact = step?.free_text_step ? <p>Contact level: not set</p> : (
     <>
-      {step && <p>Contact: {humanizeContactLevel(step.contact_level)}</p>}
-      {lines && (!step || lines.contact_level !== step.contact_level) && (
-        <p>{step ? "Drill's contact level" : 'Contact'}: {humanizeContactLevel(lines.contact_level)}</p>
+      {!step && chosenScale && <p>Scale: {scaleLevelName(chosenScale)}</p>}
+      {(step || chosenContact) && <p>Contact: {humanizeContactLevel(workContact ?? '')}</p>}
+      {lines && lines.contact_level !== workContact && (
+        <p>{step || chosenScale ? "Drill's contact level" : 'Contact'}: {humanizeContactLevel(lines.contact_level)}</p>
       )}
       {step && chosenScale && chosenContact && chosenContact !== step.contact_level && (
         <p>Contact at {scaleLevelName(chosenScale)}: {humanizeContactLevel(chosenContact)}</p>
@@ -541,7 +547,7 @@ function FloorWorkCard({ work, step, closed, levels }: {
           </div>
         )}
       </dl>
-      {chosenScale && <p className="t-body">Scale: {scaleLevelName(chosenScale)}</p>}
+      {step && chosenScale && <p className="t-body">Scale: {scaleLevelName(chosenScale)}</p>}
       {/* No step note: an athlete is not sent one (STEPNOTE-1; Overwatch change 10 on #2798). */}
       <div>
         <Link href={progressionLink(work.assignment_id, 'log')} aria-label={`Log completion: ${label}`} className="btn btn--kiosk">
@@ -567,7 +573,7 @@ function FloorWorkCard({ work, step, closed, levels }: {
       contact={contact}
       closed={closedState}
       gymRulesApply={gymRulesApply}
-      levels={drillLevels({ purpose: description, cues, doIt, fullPage, chosenScale }, read, levelThree, 'athlete', startRead, closedState.shape !== 'not_read')}
+      levels={drillLevels({ purpose: description, cues, doIt, fullPage, chosenScale, setForDrill: !step }, read, levelThree, 'athlete', startRead, closedState.shape !== 'not_read')}
       depth={levels.depthOf(key)}
       onDepth={(depth) => levels.setDepth(key, depth)}
       read={read}

@@ -11,6 +11,7 @@ import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { formatGymDateShort } from '@/src/lib/gymTime';
+import { humanizeContactLevel, scaleLevelName } from '@/src/lib/drillPresentation';
 import { orderAssignedWork, readDatedIssuedWorkouts, type DatedIssuedWorkout } from '@/src/lib/issuedWorkouts';
 import BackHome from '@/components/BackHome';
 import { useRoomLook } from '@/components/look/roomLook';
@@ -133,6 +134,8 @@ interface DrillAssignment {
   drill_display_name?: string;
   drill_display_description?: string;
   drill_difficulty: string;
+  // The level of a single drill the coach issued at one (a workout's step carries its own).
+  demand_level?: string | null;
   rep_count?: number;
   duration_minutes?: number;
   frequency_per_week?: number;
@@ -701,6 +704,10 @@ export default function AthleteProgressionIntelligencePage() {
     ? workouts.flatMap((workout) => workout.steps).find((step) => step.assignment_id === openedAssignment.assignment_id) ?? null
     : null;
 
+  // The level a single drill was issued at, and that level's own contact once the drill is read: the drill's may be lower.
+  const openedLevel = openedStep ? null : openedAssignment?.demand_level ?? null;
+  const openedLevelContact = openedLevel ? openedDrill?.view?.scaleLevels.find((level) => level.level === openedLevel)?.contactLevel : null;
+
   // The assignment is what the athlete opened, so it is where focus lands --
   // the drill below it is what they came to read about it.
   useEffect(() => {
@@ -848,6 +855,8 @@ export default function AthleteProgressionIntelligencePage() {
                   {openedAssignment.drill_display_description || openedAssignment.drill_description}
                 </p>
                 {openedStep && <StepNotes step={openedStep} />}
+                {openedLevel && <p className="t-body mt-[var(--s3)]">Scale: {scaleLevelName(openedLevel)}</p>}
+                {openedLevelContact && <p className="t-body mt-[var(--s2)]">Contact: {humanizeContactLevel(openedLevelContact)}</p>}
                 <dl {...hang('mt-[var(--s4)] grid grid-cols-2 gap-[var(--s4)] md:grid-cols-3', s.facts)}>
                   {/* Always drawn. The name arrives with the drill read; until
                       it does -- or if that read fails -- the line still says
@@ -916,7 +925,7 @@ export default function AthleteProgressionIntelligencePage() {
                 )}
                 {openedDrill?.view && <span className="sr-only">{`${openedDrill.view.name}: the drill is below.`}</span>}
               </div>
-              {openedDrill?.view && <DrillDetail view={openedDrill.view} audience="athlete" chosenScale={openedStep?.scale_level ?? null} />}
+              {openedDrill?.view && <DrillDetail view={openedDrill.view} audience="athlete" chosenScale={openedStep?.scale_level ?? openedLevel} setForDrill={openedLevel !== null} />}
             </div>
           )}
 
@@ -1052,6 +1061,7 @@ export default function AthleteProgressionIntelligencePage() {
                               </p>
                             )}
                             {step && <StepNotes step={step} />}
+                            {!step && assignment.demand_level && <p className="t-body mt-[var(--s3)]">Scale: {scaleLevelName(assignment.demand_level)}</p>}
                             {/* Learning, kept apart from doing: this opens the
                                 drill's instruction and writes nothing. Log
                                 completion, below, is the only thing on this

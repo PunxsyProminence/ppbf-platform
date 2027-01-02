@@ -54,6 +54,10 @@ export interface DrillAssignment {
   drill_category: string | null;
   drill_cues: string[] | null;
   drill_difficulty: 'beginner' | 'intermediate' | 'advanced' | 'elite';
+  // The level of a single drill issued from the options screen; null for all
+  // other work, and absent only on a row not read through ASSIGNMENT_FIELDS. A
+  // workout's step has its own, on the step.
+  demand_level?: 'A' | 'B' | 'C' | null;
   rep_count: number | null;
   duration_minutes: number | null;
   frequency_per_week: number | null;
@@ -110,12 +114,17 @@ export interface DrillAssignment {
 // or school life. Also a yes or no only; the family reads the need's own
 // wording where it always has (the gaps route's family projection), never
 // through an assignment.
+//
+// demand_level (ALGO-IMPROVE slice 14a) is read through to_jsonb(a) rather
+// than named, so a database without the improvement-issue migration answers
+// null instead of failing every assignment read.
 export const ASSIGNMENT_FIELDS = `a.assignment_id, a.gap_id, a.athlete_id, a.drill_id,
            a.drill_name, a.drill_description,
            coalesce(d.name, a.drill_name) as drill_display_name,
            coalesce(nullif(d.focus, ''), a.drill_description) as drill_display_description,
            d.category as drill_category, d.cues as drill_cues,
-           a.drill_difficulty, a.rep_count, a.duration_minutes, a.frequency_per_week,
+           a.drill_difficulty, to_jsonb(a) ->> 'demand_level' as demand_level,
+           a.rep_count, a.duration_minutes, a.frequency_per_week,
            a.due_date, a.status, a.completion_percentage,
            a.assigned_by_account_id, a.assigned_at, a.created_at,
            exists (
@@ -180,6 +189,7 @@ export async function toFamilyAssignments(
     drill_category: row.drill_category,
     drill_cues: row.drill_cues,
     drill_difficulty: row.drill_difficulty,
+    demand_level: row.demand_level,
     rep_count: row.rep_count,
     duration_minutes: row.duration_minutes,
     frequency_per_week: row.frequency_per_week,
@@ -1155,7 +1165,8 @@ export async function cancelDrillAssignment(params: {
       where organization_id = $1 and assignment_id = $2 and athlete_id = $3
         and status in ('assigned', 'in_progress')
       returning assignment_id, organization_id, gap_id, athlete_id, drill_id, drill_name,
-               drill_description, drill_difficulty, rep_count, duration_minutes,
+               drill_description, drill_difficulty,
+               to_jsonb(drill_assignments) ->> 'demand_level' as demand_level, rep_count, duration_minutes,
                frequency_per_week, due_date, status, completion_percentage,
                assigned_by_account_id, assigned_at, created_at
     )

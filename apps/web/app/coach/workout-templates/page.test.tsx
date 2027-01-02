@@ -3004,12 +3004,12 @@ describe('RH-1 PR b: the steps open level by level', () => {
     top: { every_drill: [{ text: 'Stop on any sign of a head injury.', contact_levels: null }], before_contact: [] },
   };
 
-  function serve(options: { closed?: unknown; drill?: () => Response } = {}) {
+  function serve(options: { closed?: unknown; drill?: () => Response; step?: object } = {}) {
     return mockFetch((url) => {
       if (url.includes('/api/pilot/drill-library')) return options.drill ? options.drill() : jsonResponse({ drill: JAB });
       if (url.includes('template_id=wt-2')) return jsonResponse({ template: CONDITIONING_ADV, items: [], closed_cards: CLOSED });
       if (url.includes('template_id')) {
-        return jsonResponse({ template: BOXING_FUNDAMENTALS, items: [DRILL_ITEM, TYPED_ITEM], closed_cards: 'closed' in options ? options.closed : CLOSED });
+        return jsonResponse({ template: BOXING_FUNDAMENTALS, items: [{ ...DRILL_ITEM, ...options.step }, TYPED_ITEM], closed_cards: 'closed' in options ? options.closed : CLOSED });
       }
       if (url.includes('/api/pilot/coach/athletes')) return jsonResponse({ ok: true, items: [] });
       return jsonResponse({ templates: [BOXING_FUNDAMENTALS, CONDITIONING_ADV] });
@@ -3042,6 +3042,16 @@ describe('RH-1 PR b: the steps open level by level', () => {
     expect(screen.getAllByText('Stop on any sign of a head injury.')).toHaveLength(1);
     expect(screen.getByRole('heading', { level: 4, name: 'Skill work' })).toBeInTheDocument();
     expect(drillReads(fetchMock)).toHaveLength(0);
+  });
+
+  it('a step\'s level says its block chose it', async () => {
+    const level = { scale_level: 'B', is_starting_point: true, demand_description: 'Full pace.', constraint_applied: '', contact_level: 'light_technical', coach_watch_point: '' };
+    serve({ step: { scale_level: 'B' }, drill: () => jsonResponse({ drill: { ...JAB, scale_levels: [level] } }) });
+    const jab = await openTemplate();
+    fireEvent.click(within(jab).getByRole('button', { name: 'Do it: Step 1, Jab return' }));
+    const opened = (await within(jab).findByText('Full pace.')).closest('details') as HTMLDetailsElement;
+    expect(opened.querySelector('summary')).toHaveTextContent('chosen for this block');
+    expect(opened.querySelector('summary')).not.toHaveTextContent('set for this drill');
   });
 
   it('a typed step says "Contact level: not set", not its stored level', async () => {
