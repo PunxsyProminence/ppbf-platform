@@ -333,11 +333,13 @@ const STORE_LIMIT_MS = 2_000;
  * Stores a message and a fixed answer that must go out whatever the database
  * does: the emergency line for a message that is also a disclosure (the chat
  * route). A new chat and its two messages are one transaction. Never throws:
- * null means nothing is stored, and the review row then names no message.
+ * after null the review row names no message.
  *
- * It waits two seconds, the wait for a free connection included. What comes
- * through later undoes itself, as no review row names it: before the COMMIT by
- * rolling back, and when the COMMIT was already under way by taking it out again.
+ * The caller waits two seconds, the wait for a free connection included. What
+ * comes through later undoes itself, as no review row names it: before the
+ * COMMIT by rolling back, and when the COMMIT was already under way by taking it
+ * out again. That is tried once: should it fail too, the log says so and the
+ * message stands in its sender's own chats.
  */
 export async function storeExchangeInTime(
   input: Omit<Parameters<typeof appendConversationExchange>[0], 'conversationId' | 'evidence'>
@@ -378,6 +380,8 @@ async function removeExchange(
   newChat: boolean,
 ): Promise<void> {
   await withTransaction(async (client) => {
+    // The lock appendConversationExchange takes. Without it the chat could go with a message that is being stored in it now.
+    await client.query('select 1 from pilot.shadow_chat_sessions where conversation_id = $1 for update', [stored.conversationId]);
     await client.query(
       `delete from pilot.shadow_chat_messages m
        using pilot.shadow_chat_messages a

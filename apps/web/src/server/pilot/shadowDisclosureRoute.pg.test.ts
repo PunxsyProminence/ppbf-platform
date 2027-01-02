@@ -1510,6 +1510,34 @@ describe('an emergency that is also a disclosure keeps its words, end to end on 
     if (!more.length) await expectNotStored(sent, DIE_AND_PILLS);
   });
 
+  test('the same, while the next message in that chat is being stored: that one stays, and its chat', async () => {
+    mockWithTransaction.mockImplementationOnce(async (fn) => {
+      await realDb().withTransaction(fn);
+      await client.query('begin');
+      await client.query('select 1 from pilot.shadow_chat_sessions for update');
+      await client.query(
+        `insert into pilot.shadow_chat_messages (message_id, conversation_id, organization_id, account_id, role, content)
+         select gen_random_uuid(), conversation_id, organization_id, account_id, 'user', 'the next message' from pilot.shadow_chat_sessions`,
+      );
+      throw new Error('connection lost');
+    });
+    await sendAsAthlete(DIE_AND_PILLS);
+    await pause(300);
+    await client.query('commit');
+    await pause(300);
+    expect((await messages()).map((row) => row.content)).toEqual(['the next message']);
+    expect(await chats()).toHaveLength(1);
+  });
+
+  test('the two seconds end with the transaction: the next user of the connection has no limit', async () => {
+    await sendAsAthlete(DIE_AND_PILLS);
+    expect(await messages()).toHaveLength(2);
+    const settings = await Promise.all(Array.from({ length: 10 }, () => realDb().queryOne<{ limit: string }>(
+      `select current_setting('statement_timeout') as limit from pg_sleep(0.1)`,
+    )));
+    expect(settings.map((row) => row?.limit)).toEqual(Array(10).fill('0'));
+  });
+
   test('the answer is the same, byte for byte, whether it is stored or not, and with or without a danger word', async () => {
     const stored = await sendAsAthlete('my dad hit me and I passed out');
     const inOpenChat = await sendAsAthlete('my dad hit me and I passed out', (await chats())[0].conversation_id);
