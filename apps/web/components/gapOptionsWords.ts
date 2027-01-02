@@ -91,7 +91,7 @@ const NOT_KNOWN: Words<Extract<EarlierStanding, { state: 'not_known' }>['why']> 
   done_in_a_workout: 'It was a step of a workout that is in earlier work.',
   done_at_a_level_no_longer_held: (from) => `Earlier work with it was at a level it no longer has: ${counts(from) || unknown()}.`,
   some_work_names_a_workout_no_longer_held: 'Some earlier work was a workout your gym no longer has, and this may have been in it.',
-  some_work_has_a_step_in_words: 'Some earlier work was a workout with a step typed in words, which may have been this.',
+  some_work_has_a_step_in_words: 'Some earlier work was a workout with a step that names no drill from the library, which may have been this.',
 };
 const GYM: Words<GymStanding> = {
   runs_this_version: 'Your gym runs it.',
@@ -130,7 +130,7 @@ const NOTES: Words<GatherNote['note']> = {
   earlier_work_hidden_drill: (from) => `${records(from)} on this: of a drill that is hidden in the Drill Library and that your gym does not run, so not listed for it.`,
   earlier_work_planned_or_not_delivered: (from) => `${records(from)} on this: planned, or not delivered.`,
   earlier_work_option_no_longer_held: (from) => `${records(from)} on this: of a version or level your gym no longer has.`,
-  earlier_work_step_in_words: (from) => `${records(from)} on this: of a workout with a step typed in words, which may have been any drill.`,
+  earlier_work_step_in_words: (from) => `${records(from)} on this: of a workout with a step that names no drill from the library, which may have been any drill.`,
   newer_version_level_not_on_drill: (from, nameOf) => `Version ${whole(from.version)} of ${nameOf(from.lineage)} has no ${from.demandLevel === null ? 'form without a level' : `level ${wordOf(LEVELS, from.demandLevel)}`}, so nothing newer is listed for that.`,
   harder_option_not_used_for_energy: 'The drill you picked for something harder was not used: energy has none.',
 };
