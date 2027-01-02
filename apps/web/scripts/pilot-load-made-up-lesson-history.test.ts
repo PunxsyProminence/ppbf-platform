@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { STAGING_CONTAINER_APP_NAME, STAGING_DATABASE_NAME } from '../src/server/pilot/devSignIn';
-import { MAX_ATHLETES } from './pilot-made-up-lesson-history-rows';
+import { MAX_ATHLETES, PARTS } from './pilot-made-up-lesson-history-rows';
 
 const SCRIPT = path.resolve(__dirname, 'pilot-load-made-up-lesson-history.ts');
 const TSX_CLI = path.resolve(__dirname, '../../../node_modules/tsx/dist/cli.mjs');
@@ -44,6 +44,8 @@ const PAST_THE_GUARDS: typeof REFUSED = [
   ['the test site, and no gym', { ...TEST_SITE, PPBF_MADE_UP_HISTORY_ORGANIZATION_ID: '' }, 'NO_GYM_NAMED'],
   ['the test site, and too many athletes', { ...TEST_SITE, PPBF_MADE_UP_HISTORY_ATHLETES: String(MAX_ATHLETES + 1) }, 'ATHLETES_IS_1_TO_5'],
   ['the test site, and no number of athletes', { ...TEST_SITE, PPBF_MADE_UP_HISTORY_ATHLETES: '1; x' }, 'ATHLETES_IS_1_TO_5'],
+  ['the test site, and a part that is not one', { ...TEST_SITE, PPBF_MADE_UP_HISTORY_PART: 'lesson' }, 'PART_IS_HISTORY_OR_AFTER_LESSON'],
+  ['the test site, and an empty part', { ...TEST_SITE, PPBF_MADE_UP_HISTORY_PART: '' }, 'PART_IS_HISTORY_OR_AFTER_LESSON'],
 ];
 
 const run = (env: Record<string, string | undefined>) => new Promise((resolve) => {
@@ -69,25 +71,25 @@ test('the target is the test site or nothing: each is red, one line, a code and 
 
 // The command's own file, run here and not as a process: a target past its guards is the real one, so what reaches the database is replaced.
 // So are the guards, whose file jest cannot load: the cases above are of the real ones.
-test.each([
-  ['not set', undefined, false], ['empty', '', false], ['"false"', 'false', false], ['"TRUE"', 'TRUE', false], ['"APPLY"', 'APPLY', false], ['"1"', '1', false],
-  ['"true"', 'true', true],
-])('APPLY %s: only the word the workflow sends for APPLY keeps the rows, anything else is a dry run', async (_name, value, apply) => {
+test.each<[string, string | undefined, boolean, (typeof PARTS)[number] | undefined]>([
+  ['not set', undefined, false, undefined], ['empty', '', false, undefined], ['"false"', 'false', false, undefined], ['"TRUE"', 'TRUE', false, undefined],
+  ['"APPLY"', 'APPLY', false, 'after-lesson'], ['"1"', '1', false, 'history'], ['"true"', 'true', true, undefined], ['"true"', 'true', true, 'after-lesson'],
+])('APPLY %s: only the word the workflow sends for APPLY keeps the rows, anything else is a dry run; and the part is the one asked for', async (_name, value, apply, part) => {
   const [env, heard] = [process.env, process.listeners('uncaughtException')];
   const load = jest.fn().mockResolvedValue({ refused: null, lines: [] });
-  process.env = { ...env, ...TEST_SITE, ...ASKED, PPBF_MADE_UP_HISTORY_APPLY: value };
+  process.env = { ...env, ...TEST_SITE, ...ASKED, PPBF_MADE_UP_HISTORY_APPLY: value, ...(part && { PPBF_MADE_UP_HISTORY_PART: part }) };
   if (value === undefined) delete process.env.PPBF_MADE_UP_HISTORY_APPLY;
   const write = jest.spyOn(process.stdout, 'write');
   try {
     const said = new Promise<string>((resolve) => { write.mockImplementation((text) => { resolve(String(text)); return true; }); });
     jest.isolateModules(() => {
       jest.doMock('./lib/postgres-write-target.mjs', () => ({ assertDeclaredWriteTargetFromEnv: () => undefined }));
-      jest.doMock('./pilot-made-up-lesson-history-rows', () => ({ MAX_ATHLETES, REPORTS_PER_ATHLETE: 1, loadMadeUpLessonHistory: load }));
+      jest.doMock('./pilot-made-up-lesson-history-rows', () => ({ MAX_ATHLETES, PARTS, REPORTS_PER_ATHLETE: { history: 1, 'after-lesson': 1 }, loadMadeUpLessonHistory: load }));
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       require('./pilot-load-made-up-lesson-history');
     });
-    expect(JSON.parse(await said)).toMatchObject({ event: `made_up_lesson_history.${apply ? 'applied' : 'dry_run'}` });
-    expect(load.mock.calls.map(([asked]) => asked)).toEqual([{ organizationId: 'org-made-up', athletes: 1, apply }]);
+    expect(JSON.parse(await said)).toMatchObject({ event: `made_up_lesson_history.${apply ? 'applied' : 'dry_run'}`, part: part ?? 'history' });
+    expect(load.mock.calls.map(([asked]) => asked)).toEqual([{ organizationId: 'org-made-up', athletes: 1, apply, part: part ?? 'history' }]);
   } finally {
     write.mockRestore();
     process.env = env;
@@ -99,9 +101,10 @@ describe('the workflow', () => {
   const text = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/load-made-up-lesson-history.yml'), 'utf8');
   const code = text.split('\n').filter((line) => !line.trim().startsWith('#')).join('\n');
 
-  test('is started by hand only, and asks for a gym, a number and APPLY: no input names a target', () => {
+  test('is started by hand only, and asks for a gym, a part, a number and APPLY: no input names a target', () => {
     expect([...code.slice(0, code.indexOf('\npermissions:')).matchAll(/^ {2}([a-z_]+):$/gm)].map((match) => match[1])).toEqual(['workflow_dispatch']);
-    expect([...code.matchAll(/^ {6}([a-z_]+):\n {8}description:/gm)].map((match) => match[1])).toEqual(['organization_id', 'athletes', 'apply']);
+    expect([...code.matchAll(/^ {6}([a-z_]+):\n {8}description:/gm)].map((match) => match[1])).toEqual(['organization_id', 'part', 'athletes', 'apply']);
+    expect(code).toContain(`\n        default: history\n        type: choice\n        options: [${PARTS.join(', ')}]\n`);
   });
 
   test('has the test site fixed in it, and names production nowhere', () => {
@@ -132,7 +135,7 @@ describe('the workflow', () => {
   test('hands its inputs to the script as variables, never into a shell line, and masks the gym before anything can print it', () => {
     const uses = code.split('\n').filter((line) => line.includes('${{ inputs.'));
     expect(uses.map((line) => line.trim().split(':')[0])).toEqual([
-      'run-name', 'PPBF_MADE_UP_HISTORY_ATHLETES', 'PPBF_MADE_UP_HISTORY_APPLY',
+      'run-name', 'PPBF_MADE_UP_HISTORY_PART', 'PPBF_MADE_UP_HISTORY_ATHLETES', 'PPBF_MADE_UP_HISTORY_APPLY',
     ]);
     // GitHub prints a step's env: in the log, so the gym is in none: one step reads it from the event, masks it, and hands it on.
     expect(code.split('\n').filter((line) => /organization_id|ORGANIZATION_ID|GYM|GITHUB_ENV.*GYM/.test(line)).map((line) => line.trim())).toEqual([

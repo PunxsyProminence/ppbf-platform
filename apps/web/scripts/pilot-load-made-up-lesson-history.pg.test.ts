@@ -19,13 +19,18 @@ import { Client } from 'pg';
 import { addGymDays, formatGymClock24, gymDayIso, parseInstantAsGymTime } from '../src/lib/gymTime';
 import { createBehaviourKey, readBehaviourReadingsWithReplaced, recordBehaviourObservation } from '../src/server/pilot/behaviourObservations';
 import { closePool, withTransaction } from '../src/server/pilot/db';
+import { reviewOutcome } from '../src/server/pilot/interventionEvidence';
+import { closeExecution, correctExecution, startExecution } from '../src/server/pilot/interventionExecutions';
+import { createProtocol } from '../src/server/pilot/interventionProtocols';
 import { runKnowledgeLadderSweep } from '../src/server/pilot/knowledgeLadderSweep';
 import { lastClosedReviewPoint } from '../src/server/pilot/knowledgeLadderWriter';
 import { type LearningPolicyRow, listActiveLearningPolicies, ratifyLearningPolicy } from '../src/server/pilot/learningPolicies';
 import { APPROVED_CITATIONS_V1, APPROVED_OBSERVER_CALIBRATION_V1, APPROVED_PATTERN_FORMATION_V1 } from '../src/server/pilot/learningPolicyApprovedV1';
+import { evaluateLessons } from '../src/server/pilot/lessonEvaluator';
 import { judgeLessons } from '../src/server/pilot/lessonJudgement';
-import { APPROVED_LESSON_POLICY_V2 } from '../src/server/pilot/lessonPolicyApprovedV2';
+import { APPROVED_LESSON_POLICY_V2, APPROVED_LESSON_POLICY_V2_CITATIONS } from '../src/server/pilot/lessonPolicyApprovedV2';
 import * as store from '../src/server/pilot/patterns/fromStore';
+import { recordDecision } from '../src/server/pilot/shadowDecisions';
 import { loadMadeUpLessonHistory, MADE_UP_BEHAVIOUR_KEY, madeUpAthlete, madeUpCoaches, REPORTS_PER_ATHLETE } from './pilot-made-up-lesson-history-rows';
 
 jest.setTimeout(300_000);
@@ -46,10 +51,12 @@ const nativeDynamicImport = new Function('specifier', 'return import(specifier)'
 const GYM = 'org-mh-1';
 const TAKEN = 'org-mh-taken';
 const OTHER = 'org-mh-other';
+const LESSONS = 'org-mh-lessons';
 const BARS: Record<string, Array<'pattern_formation' | 'observer_calibration'>> = {
   [GYM]: ['pattern_formation', 'observer_calibration'],
   [TAKEN]: ['pattern_formation', 'observer_calibration'],
   [OTHER]: ['pattern_formation', 'observer_calibration'],
+  [LESSONS]: ['pattern_formation', 'observer_calibration'],
   'org-mh-no-bars': [], 'org-mh-no-pattern': ['observer_calibration'], 'org-mh-no-calibration': ['pattern_formation'],
 };
 
@@ -189,13 +196,13 @@ describe('APPLY', () => {
       return count;
     };
     expect(added(before, two)).toEqual({
-      accounts: 2, organization_memberships: 2, account_profiles: 2, behaviour_keys: 1, athletes: 2, behaviour_observations: 2 * REPORTS_PER_ATHLETE,
+      accounts: 2, organization_memberships: 2, account_profiles: 2, behaviour_keys: 1, athletes: 2, behaviour_observations: 2 * REPORTS_PER_ATHLETE.history,
     });
 
     expect(await load(GYM, 3, true)).toEqual({ refused: null, lines: [answer(1, 'already_there'), answer(2, 'already_there'), answer(3, 'loaded')] });
     const three = await everything();
     expect(gone(two, three)).toEqual([]);
-    expect(added(two, three)).toEqual({ athletes: 1, behaviour_observations: REPORTS_PER_ATHLETE });
+    expect(added(two, three)).toEqual({ athletes: 1, behaviour_observations: REPORTS_PER_ATHLETE.history });
   });
 
   test('every name says made up, every athlete is an adult, and nobody can sign in as the coaches', async () => {
@@ -255,7 +262,7 @@ describe('APPLY', () => {
   test('each report is on its session\'s gym day at six in the evening, and a lesson the next day can be judged from them', async () => {
     const stored = (await withTransaction((client) => readBehaviourReadingsWithReplaced(client, GYM, MADE_UP_BEHAVIOUR_KEY)))
       .filter((row) => row.athlete_id === madeUpAthlete(1).id);
-    expect(stored).toHaveLength(REPORTS_PER_ATHLETE);
+    expect(stored).toHaveLength(REPORTS_PER_ATHLETE.history);
     for (const row of stored) {
       expect([row.session_key, formatGymClock24(row.observed_at)]).toEqual([`day:${gymDayIso(row.observed_at)}`, expect.stringMatching(/^18:0[0-5]$/)]);
     }
@@ -313,5 +320,181 @@ describe('APPLY', () => {
     expect(await everything()).toEqual(before);
     await db.query(`update pilot.${change}`, [back]);
     expect(await load(OTHER, 1, false)).toEqual({ refused: null, lines: [answer(1, 'already_there')] });
+  });
+});
+
+// The whole path, 17 days ago: the history, the saved standing, and a lesson recorded by the app's own functions. Each test changes one
+// fact by hand, with the table's triggers off, and puts it back.
+describe('the five sessions after a lesson', () => {
+  const now = new Date();
+  const dayOf = (days: number) => gymDayIso(addGymDays(now, days - 17))!;
+  const at = (days: number, clock: string) => parseInstantAsGymTime(`${dayOf(days)}T${clock}`)!;
+  const after = (athletes: number, apply: boolean, when = now) => loadMadeUpLessonHistory({ organizationId: LESSONS, athletes, apply, part: 'after-lesson', now: when });
+  const line = (athlete: number, result: string, over: object = {}) => ({ athlete, result, first_session: dayOf(0), fifth_session: dayOf(14), ...over });
+  const byHand = async (sql: string, values: unknown[] = []) => {
+    await db.query("set session_replication_role = 'replica'");
+    try { await db.query(sql, values); } finally { await db.query("set session_replication_role = 'origin'"); }
+  };
+  const lessonOf: string[] = [];
+  const admin = `organization_admin-${LESSONS}`;
+
+  async function recordLesson(number: number, behaviourKey: string | null = MADE_UP_BEHAVIOUR_KEY): Promise<string> {
+    const of = { organizationId: LESSONS, athleteId: madeUpAthlete(number).id };
+    const protocol = await createProtocol({
+      ...of, title: 'Made-up lesson', targetProblem: 'made up', hypothesis: 'made up', interventionDescription: 'made up', expectedOutcome: 'made up', behaviourKey, createdByAccountId: admin,
+    });
+    const { decision_id: decisionId } = await recordDecision({ ...of, decisionText: 'Made up', expectedOutcome: 'made up', decidedByAccountId: admin, decidedByRole: 'organization_admin' });
+    const started = await startExecution({
+      ...of, protocolId: protocol!.protocol_id, decisionId, actualStart: at(0, '14:00:00').toISOString(), trainedTaskContextKey: 'context:session', recordedByAccountId: admin,
+    });
+    const executionId = started!.execution_id;
+    await closeExecution({ organizationId: LESSONS, executionId, outcome: 'completed', actualEnd: at(0, '14:30:00').toISOString(), adherence: 'delivered_as_planned' });
+    return executionId;
+  }
+
+  beforeAll(async () => {
+    const loaded = await loadMadeUpLessonHistory({ organizationId: LESSONS, athletes: 3, apply: true, now: at(0, '09:00:00') });
+    expect(loaded.lines.map(({ result }) => result)).toEqual(['loaded', 'loaded', 'loaded']);
+    await runKnowledgeLadderSweep({ apply: true, now: at(0, '10:00:00'), env: { PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER: 'true' } });
+    await byHand('update pilot.knowledge_ladder_snapshots set created_at = $2 where organization_id = $1', [LESSONS, at(0, '11:00:00')]);
+    lessonOf[1] = await recordLesson(1);
+    lessonOf[2] = await recordLesson(2);
+  });
+
+  /** Lesson 1, its plan and the reports as they were. */
+  let was: unknown;
+  let before: Set<string>;
+  beforeAll(async () => {
+    [{ row: was }] = await rows('select to_jsonb(e) as row from pilot.intervention_executions e where execution_id = $1', [lessonOf[1]]);
+    before = await everything();
+  });
+  const putBack = async () => {
+    await byHand(`update pilot.intervention_executions e set (status, stop_change_reason, adherence, deviations, deviation_reason, actual_start, actual_end, decision_id, trained_task_context_key)
+      = (x.status, x.stop_change_reason, x.adherence, x.deviations, x.deviation_reason, x.actual_start, x.actual_end, x.decision_id, x.trained_task_context_key)
+      from jsonb_populate_record(null::pilot.intervention_executions, $2) x where e.execution_id = $1`, [lessonOf[1], was]);
+    await byHand('update pilot.intervention_protocols set behaviour_key = $2 where organization_id = $1', [LESSONS, MADE_UP_BEHAVIOUR_KEY]);
+    await byHand("delete from pilot.behaviour_observations where note = 'by hand'");
+  };
+  const NO_DAYS = { first_session: null, fifth_session: null };
+
+  test('a dry run says what it would load, and one athlete without a lesson does not stop the next; nothing is kept', async () => {
+    expect(await after(4, false)).toEqual({ refused: null, lines: [
+      line(1, 'would_load'), line(2, 'would_load'), line(3, 'refused', { reason: 'NO_LESSON', ...NO_DAYS }), line(4, 'refused', { reason: 'ATHLETE_NOT_LOADED', ...NO_DAYS }),
+    ] });
+    expect(await everything()).toEqual(before);
+  });
+
+  const stamp = (days: number, clock: string) => `'${at(days, clock).toISOString()}'::timestamptz`;
+  const lesson = (change: string) => `update pilot.intervention_executions set ${change} where execution_id = $1`;
+  const reported = (days: number, clock: string) => `insert into pilot.behaviour_observations
+      (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint, polarity, attribution_target, attribution_certainty,
+       source_type, source_quality, interpretation, observer_account_id, author_role, note, observed_at)
+    select organization_id, athlete_id, '${MADE_UP_BEHAVIOUR_KEY}', 'ep:' || gen_random_uuid(), 'day:${dayOf(days)}', 'context:session', 'live', 'counterexample', 'athlete', 'probable',
+       'coach_tag', 'moderate', 'human_observed', 'coach-${LESSONS}', 'coach', 'by hand', ${stamp(days, clock)} from pilot.intervention_executions where execution_id = $1`;
+  test.each<readonly [string, string, string | null, object]>([
+    ['it has no start', lesson('actual_start = null'), 'LESSON_HAS_NO_START', NO_DAYS],
+    ['its plan names no behaviour', 'update pilot.intervention_protocols set behaviour_key = null where protocol_id = (select protocol_id from pilot.intervention_executions where execution_id = $1)', 'LESSON_NAMES_NO_BEHAVIOUR', {}],
+    ['it has no decision', lesson('decision_id = null'), 'LESSON_HAS_NO_DECISION', {}],
+    ['it has no setting', lesson('trained_task_context_key = null'), 'LESSON_SETTING_NOT_IN_THE_REPORTS', {}],
+    ['its setting is in no report', lesson("trained_task_context_key = 'context:competition'"), 'LESSON_SETTING_NOT_IN_THE_REPORTS', {}],
+    ['it is in progress', lesson("status = 'in_progress'"), 'LESSON_NOT_FINISHED', {}],
+    ['it was stopped', lesson("status = 'stopped', stop_change_reason = 'made up'"), 'LESSON_NOT_FINISHED', {}],
+    ['it has no end', lesson('actual_end = null'), 'LESSON_NOT_FINISHED', {}],
+    ['it was not delivered as planned', lesson("adherence = 'delivered_with_deviations', deviations = 'made up', deviation_reason = 'made up'"), 'LESSON_NOT_DELIVERED_AS_PLANNED', {}],
+    ['it ended less than a day before the fifth session', lesson(`actual_end = ${stamp(13, '18:00:01')}`), 'LESSON_ENDED_TOO_LATE', {}],
+    ['it ended a day before the fifth session', lesson(`actual_end = ${stamp(13, '18:00:00')}`), null, {}],
+    ['it began before the standing was saved', lesson(`actual_start = ${stamp(0, '10:59:59')}`), 'NOT_ESTABLISHED_WHEN_THE_LESSON_BEGAN', {}],
+    ['there is a report of that morning', reported(0, '09:00:00'), 'REPORTS_SINCE_THE_LESSON', {}],
+    ['there is a report after it', reported(5, '18:00:00'), 'REPORTS_SINCE_THE_LESSON', {}],
+    ['a third session is in one week', reported(-1, '18:00:00'), 'MORE_THAN_TWO_SESSIONS_IN_SEVEN_DAYS', {}],
+    ['it began a second before six', lesson(`actual_start = ${stamp(0, '17:59:59')}, actual_end = ${stamp(0, '19:00:00')}`), null, {}],
+    ['it began at six, so its sessions are a day later', lesson(`actual_start = ${stamp(0, '18:00:00')}, actual_end = ${stamp(0, '19:00:00')}`), null, { first_session: dayOf(1), fifth_session: dayOf(15) }],
+  ])('%s', async (_name, change, reason, days) => {
+    await byHand(change, [lessonOf[1]]);
+    const changed = await everything();
+    // Kept when it is refused all the same; athlete 2 is asked for too, and is not stopped by it.
+    const result = await after(reason ? 1 : 2, reason !== null);
+    expect(await everything()).toEqual(changed);
+    await putBack();
+    expect(await everything()).toEqual(before);
+    expect(result.lines[0]).toEqual(line(1, reason ? 'refused' : 'would_load', { ...(reason && { reason }), ...days }));
+  });
+
+  test.each(['pattern_formation', 'observer_calibration'] as const)('the %s bar was replaced after the lesson began', async (kind) => {
+    const bars = await rows('select policy_id, status from pilot.learning_policies where organization_id = $1', [LESSONS]);
+    await putInForce(LESSONS, kind);
+    expect((await after(1, true)).lines).toEqual([line(1, 'refused', { reason: 'NOT_ESTABLISHED_WHEN_THE_LESSON_BEGAN' })]);
+    await byHand('delete from pilot.learning_policies where organization_id = $1 and policy_id <> all($2::uuid[])', [LESSONS, bars.map(({ policy_id }) => policy_id)]);
+    await byHand("update pilot.learning_policies set status = 'active' where organization_id = $1", [LESSONS]);
+    expect(await everything()).toEqual(before);
+  });
+
+  test.each([['on the behaviour', MADE_UP_BEHAVIOUR_KEY], ['that names no behaviour', null]])('a second lesson %s', async (_name, key) => {
+    const second = await recordLesson(1, key);
+    expect((await after(1, true)).lines).toEqual([line(1, 'refused', { reason: 'MORE_THAN_ONE_LESSON', ...NO_DAYS })]);
+    await byHand('update pilot.intervention_executions set athlete_id = $2 where execution_id = $1', [second, 'ath-there-before']);
+    expect((await after(1, false)).lines).toEqual([line(1, 'would_load')]);
+    before = await everything();
+  });
+
+  test('the fifth session has to be over, and its day is said', async () => {
+    expect((await after(1, true, at(14, '18:04:59'))).lines).toEqual([line(1, 'refused', { reason: 'FIFTH_SESSION_NOT_OVER_YET' })]);
+    expect((await after(1, false, at(14, '18:05:00'))).lines).toEqual([line(1, 'would_load')]);
+    expect(await everything()).toEqual(before);
+  });
+
+  test('a lesson whose start was corrected is one lesson, and the sessions follow its new day; a second run finds them', async () => {
+    const corrected = await correctExecution({
+      organizationId: LESSONS, executionId: lessonOf[2], correctionReason: 'made up', actualStart: at(1, '14:00:00').toISOString(), actualEnd: at(1, '14:30:00').toISOString(), correctedByAccountId: admin,
+    });
+    lessonOf[2] = corrected!.execution_id;
+    before = await everything();
+    const days = { first_session: dayOf(1), fifth_session: dayOf(15) };
+    expect(await after(2, true)).toEqual({ refused: null, lines: [line(1, 'loaded'), line(2, 'loaded', days)] });
+    const loaded = await everything();
+    expect(gone(before, loaded)).toEqual([]);
+    expect(gone(loaded, before).map((row) => row.split(' ')[0])).toEqual(Array.from({ length: 2 * REPORTS_PER_ATHLETE['after-lesson'] }, () => 'behaviour_observations'));
+    expect(await after(2, true)).toEqual({ refused: null, lines: [line(1, 'already_there'), line(2, 'already_there', days)] });
+    expect(await everything()).toEqual(loaded);
+    expect(await rows(
+      `select session_key as day, count(*)::int as reports, count(distinct episode_id)::int as chances, count(distinct observer_account_id)::int as coaches,
+              count(*) filter (where polarity = 'occurrence')::int as faults
+         from pilot.behaviour_observations where organization_id = $1 and athlete_id = $2 and observed_at > $3 group by 1 order by 1`, [LESSONS, madeUpAthlete(1).id, at(0, '14:00:00')],
+    )).toEqual([0, 2, 7, 9, 14].map((day) => ({ day: `day:${dayOf(day)}`, reports: 12, chances: 6, coaches: 2, faults: 0 })));
+    // One of them is not there any more: it is not the same five sessions, and no more are added.
+    await byHand("update pilot.behaviour_observations set polarity = 'occurrence' where organization_id = $1 and athlete_id = $2 and observed_at = $3", [LESSONS, madeUpAthlete(1).id, at(14, '18:05:00')]);
+    expect((await after(1, true)).lines).toEqual([line(1, 'refused', { reason: 'REPORTS_SINCE_THE_LESSON' })]);
+    await byHand("update pilot.behaviour_observations set polarity = 'counterexample' where organization_id = $1 and athlete_id = $2 and observed_at = $3", [LESSONS, madeUpAthlete(1).id, at(14, '18:05:00')]);
+    expect(await everything()).toEqual(loaded);
+  });
+
+  test('the app judges both lessons "improved after" from these rows, and neither with any one session a day sooner', async () => {
+    await ratifyLearningPolicy({
+      organizationId: LESSONS, kind: 'athlete_lesson', parameters: APPROVED_LESSON_POLICY_V2, citations: APPROVED_LESSON_POLICY_V2_CITATIONS, ratifiedByAccountId: admin, ratifiedByRole: 'organization_admin',
+    });
+    for (const executionId of lessonOf.slice(1)) {
+      await reviewOutcome({
+        organizationId: LESSONS, executionId, performanceResult: 'improved', performanceNotes: 'made up', hypothesisResult: 'supported', learningSignal: 'prior_belief_strengthened', reviewedByAccountId: admin,
+      });
+    }
+    // The review was written a moment ago: the run of tomorrow reads it.
+    const reviewPoint = lastClosedReviewPoint(addGymDays(now, 1))!.asOf;
+    const judged = async (number: number) => {
+      const answer = await evaluateLessons({ organizationId: LESSONS, athleteId: madeUpAthlete(number).id, behaviourKey: MADE_UP_BEHAVIOUR_KEY, reviewPoint });
+      if (answer.state !== 'judged' || answer.lessons.length !== 1 || answer.lessons[0].state !== 'looked') return answer;
+      const [{ look, watch }] = answer.lessons;
+      return [look.evaluation.blockers, watch.state === 'watched' && watch.standing === 'standing' ? watch.decision.label : watch];
+    };
+    for (const number of [1, 2]) expect(await judged(number)).toEqual([[], 'improved_after']);
+    for (const day of [2, 7, 9, 14]) {
+      const shift = (days: number) => byHand(
+        `update pilot.behaviour_observations set observed_at = observed_at + make_interval(days => $4), session_key = $5
+          where organization_id = $1 and athlete_id = $2 and session_key = $3`,
+        [LESSONS, madeUpAthlete(1).id, `day:${dayOf(days < 0 ? day : day - 1)}`, days, `day:${dayOf(days < 0 ? day - 1 : day)}`]);
+      await shift(-1);
+      expect(await judged(1)).toEqual([['CODED_MORE_OFTEN_THAN_TESTED'], expect.objectContaining({ standing: 'no_label' })]);
+      await shift(1);
+    }
+    expect(await judged(1)).toEqual([[], 'improved_after']);
   });
 });
