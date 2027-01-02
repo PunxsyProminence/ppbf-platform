@@ -381,7 +381,9 @@ describe('the answer', () => {
       highest_allowed_stage: { row: minor.cap, value: 'conditioned', setOn: day, setByRole: 'organization_admin', whereSet: CAPS_PAGE },
       max_hard_open_sessions_per_7_days: { row: minor.cap, value: 2, setOn: day, setByRole: 'organization_admin', whereSet: CAPS_PAGE },
     });
-    expect((body.pastALimit as Option[]).map((option) => option.identity)).toEqual([expect.objectContaining({ lineage: 'spar', demandLevel: 'C' })]);
+    // Past the cap, and as whole as the rest: its name, whether it spars and its stop rules.
+    expect(body.pastALimit).toEqual([expect.objectContaining({ identity: expect.objectContaining({ lineage: 'spar', demandLevel: 'C' }), name: 'Body sparring', spars: true })]);
+    expect(drillOf(body, 'spar', 'C')?.held).toEqual(expect.objectContaining({ name: 'Body sparring', gymStopRules: ['ust_all', 'ust_contact'] }));
   });
 
   test('a cap that sets the contact level only: the 7-day number is not set', async () => {
@@ -513,8 +515,10 @@ describe('what it may be asked for', () => {
     ['a day of its own', { askedOn: '2026-01-01' }, 'IMPROVEMENT_OUTCOME_UNKNOWN_FIELD'],
     ['no athlete', { athleteId: undefined }, 'IMPROVEMENT_OPTIONS_ATHLETE'],
     ['an athlete with a character the database cannot hold', { athleteId: 'a\u0000b' }, 'IMPROVEMENT_OPTIONS_ATHLETE'],
+    ['an athlete id past any length', { athleteId: 'a'.repeat(201) }, 'IMPROVEMENT_OPTIONS_ATHLETE'],
     ['no target', { target: undefined }, 'IMPROVEMENT_OPTIONS_TARGET'],
     ['a target of no kind', { target: { behaviourKey: KEY } }, 'IMPROVEMENT_OPTIONS_TARGET'],
+    ['a target of another kind', { target: { kind: 'weight' } }, 'IMPROVEMENT_OPTIONS_TARGET'],
     ['a behaviour with no name', { target: { kind: 'behaviour', behaviourKey: '' } }, 'IMPROVEMENT_OPTIONS_TARGET'],
     ['energy with a behaviour', { target: { kind: 'energy', behaviourKey: KEY } }, 'IMPROVEMENT_OPTIONS_TARGET'],
     ['a target with another field', { target: { kind: 'behaviour', behaviourKey: KEY, skillId: 'SK' } }, 'IMPROVEMENT_OPTIONS_TARGET'],
