@@ -171,6 +171,8 @@ describe('each code in plain words', () => {
     const AUTHORIZE = 'Coach authorization required.';
     expect(first({ drill: facts({ needsCue: true, requiresCoachAuthorization: true }) }).lines).toEqual(expect.arrayContaining([CUE, AUTHORIZE]));
     expect(all(listed()).filter((line) => line === CUE || line === AUTHORIZE)).toEqual([]);
+    // The cues of one the gym retired are its own, and the list does not hold them.
+    expect(first({ drill: facts({ gym: 'retired_by_gym', needsCue: true }) }).lines).not.toContain(CUE);
     expect(listed({ options: [workout({ workout: { requiresCoachAuthorization: true, steps: [] } })] }).options[0].lines).toContain(AUTHORIZE);
   });
 });
@@ -249,9 +251,16 @@ describe('what stands above the list', () => {
     ['unreadable, not known', 'unreadable', null, 'Whether it spars is not known. If it does, it will not be given out until the medical restrictions can be read.'],
     ['unreadable, does not spar', 'unreadable', false, null], ['none, spars', null, true, null], ['none, not known', null, null, null],
   ])('a restriction on the option: %s', (_name, restriction, spars, words) => {
-    expect(first({ spars }, { restriction }).lines.filter((line) => line.includes('given out'))).toEqual(words === null ? [] : [words]);
+    const limits = option().limits as Row;
+    expect(first({ spars, limits: { ...limits, contactLevel: spars === null ? 'not_known' : limits.contactLevel } }, { restriction }).lines.filter((line) => line.includes('given out'))).toEqual(words === null ? [] : [words]);
     const above = restriction === null ? [] : [restriction === 'unreadable' ? 'Whether this athlete has a medical restriction could not be read. Do not read this as “none”.' : NOTE.message];
     expect(listed({ restriction }).warnings).toEqual(above);
+  });
+  test('a workout whose only sparring is at a level it does not set: that, and never that it will not be given out', () => {
+    const limits = { contactLevel: 'open_sparring', status: 'within_limits', pastLimits: [], notOrdered: [], toConfirm: [] };
+    const lines = (restriction: unknown) => listed({ restriction, options: [workout({ spars: null, limits })] }).options[0].lines.filter((line) => /spar\b|given out/.test(line));
+    const MAY = 'It may spar: a drill in it has a level that spars, and this workout sets no level for it.';
+    expect([lines(NOTE), lines('unreadable'), lines(null)]).toEqual([[MAY], [MAY], []]);
   });
   test('when the list was made, and when the limits were read', () => {
     expect(listed().made).toBe('This list was made on November 2, 2026 at 12:04 PM. Limits, holds and restrictions are as read on November 2, 2026 at 12:05 PM.');
@@ -295,6 +304,10 @@ describe('an option', () => {
   test('a step says it is hidden, has no cue, needs authorization, as a drill does', () => {
     expect(stepOf({ hidden: true, needsCue: true, requiresCoachAuthorization: true }).lines).toEqual(expect.arrayContaining([
       'It is hidden in the Drill Library.', 'It has no coaching cue. It needs one before it can be used.', 'Coach authorization required.']));
+  });
+  test('a hidden drill in a step is not said to be out of reach: giving the workout out brings it in; an old version is', () => {
+    const gym = (over: Row) => stepOf({ gym: 'cannot_be_picked', ...over }).lines.filter((line) => line.startsWith('Your gym'));
+    expect([gym({ hidden: true }), gym({ hidden: undefined }), gym({ hidden: false })]).toEqual([['Your gym does not run it.'], ['Your gym does not run it.'], ['Your gym does not run it, and it cannot be brought in, because it is not the current version.']]);
   });
   test('a step whose workout sets no level says that, and that a level can have more contact', () => {
     const marks = { levelMarks: ['A', 'B', 'C'].map((level) => ({ level, authoringState: 'authored', mark: 'not_draft' })) };
