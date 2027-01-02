@@ -25,9 +25,10 @@ import { pathToFileURL } from 'node:url';
 import { NextRequest } from 'next/server';
 import { Client } from 'pg';
 
-import { type DrawnAnswer, lookFirstInWords, optionsInWords } from '@/components/gapOptionsWords';
+import { gymDrillsInWords, type Listed as List, lookFirstInWords, optionsInWords, pickedDrillInWords } from '@/components/gapOptionsWords';
 
 import { PILOT_SESSION_COOKIE } from './env';
+import { PARKED_DRILL_LINEAGES } from './parkedDrills';
 
 jest.setTimeout(180_000);
 
@@ -41,6 +42,8 @@ const GYM = 'org-op-a';
 const OTHER_GYM = 'org-op-b';
 const KEY = 'bk_op_jab';
 const ATHLETE = 'ath-op-shared';
+/** A drill that is hidden in the library. */
+const PARKED = Object.keys(PARKED_DRILL_LINEAGES)[0];
 /** Who signs in: the role and the gym. */
 const PEOPLE = {
   coach: ['coach', GYM], 'next coach': ['coach', GYM], 'organization admin': ['organization_admin', GYM], admin: ['admin', GYM], 'leaving coach': ['coach', GYM],
@@ -315,7 +318,7 @@ describe('who', () => {
     expect([mine.created, theirs.created, mine.draftId === theirs.draftId]).toEqual([true, true, false]);
     expect([optionOf(mine, 'jab', 'A')?.name, optionOf(theirs, 'jab', 'A')?.name]).toEqual(['Jab on the line', 'Their jab']);
     expect(drillOf(theirs, 'jab', 'A')?.held).toEqual({ name: 'Their jab', contactLevel: 'light_technical', atLevel: { asks: 'Their jab asks A.', contactLevel: 'none' }, stopRules: ['Their own rule.'], gymStopRules: ['ust_theirs'] });
-    expect(theirs.gymStopRules).toEqual([{ id: 'ust_theirs', text: 'The other gym stops here.' }]);
+    expect(theirs.gymStopRules).toEqual([{ id: 'ust_theirs', text: 'The other gym stops here.', contactLevels: null }]);
   });
 
   test('two gyms with the same list id: each opens its own', async () => {
@@ -352,7 +355,7 @@ describe('the answer', () => {
       },
       changed: [],
       drills: expect.any(Array),
-      gymStopRules: [{ id: 'ust_all', text: 'Stop on any injury.' }, { id: 'ust_light', text: 'Stop if it gets hard.' }, { id: 'ust_contact', text: 'Stop when a mouthguard is out.' }, { id: 'ust_open', text: 'Stop without a referee.' }],
+      gymStopRules: [{ id: 'ust_all', text: 'Stop on any injury.', contactLevels: null }, { id: 'ust_light', text: 'Stop if it gets hard.', contactLevels: ['light_technical'] }, { id: 'ust_contact', text: 'Stop when a mouthguard is out.', contactLevels: ['conditioned', 'controlled_sparring'] }, { id: 'ust_open', text: 'Stop without a referee.', contactLevels: ['open_sparring'] }],
       hold: null, restriction: null,
     });
     expect(optionsOf(body).map((option) => [option.identity.lineage, option.identity.demandLevel, option.name]).sort()).toEqual([
@@ -678,7 +681,6 @@ describe('what it may be asked for', () => {
 // What the coach's form (slice 15c-2a) sends is put together from these words, so they are put through the real routes: the
 // option, the rows and the account as the list gave them, and the refusal to look first as the form reads it.
 describe('a choice made from the answer', () => {
-  type List = Extract<DrawnAnswer, { kind: 'listed' }>;
   const wordsOf = (body: Body): List => { const words = optionsInWords(body, new Date()); if (words?.kind !== 'listed') throw new Error('no list'); return words; };
   const choice = (list: List, title: string, over: Body = {}): Body => {
     const option = [...list.options, ...list.pastALimit].find((each) => each.title === title);
@@ -734,6 +736,42 @@ describe('a choice made from the answer', () => {
       seen.push(typeof option.choosing);
     }
     expect([new Set(seen).size, seen.length]).toEqual([2, 5]);
+  });
+
+  test('a drill that is not on the list: picked as the drill routes give it, with the stop rules it is given out with, and saved', async () => {
+    const adopt = (id: string, from: string | null, over: { active?: boolean; cues?: string[] } = {}) => sql(
+      `insert into pilot.drills (organization_id, drill_id, name, category, focus, difficulty, active, cues, reference_drill_id) values ($1, $2, $2, 'offense', 'F.', 'beginner', $3, $4, $5)`,
+      [GYM, id, over.active ?? true, over.cues ?? ['Hands up.'], from]);
+    const other = { skill: 'SK-OP-09' };
+    await addDrill('pick', { ...other, name: 'Picked drill', contact: 'none', levels: { A: 'none', B: 'light_technical', C: 'open_sparring' }, stops: ['Its own rule.'] });
+    for (const name of ['older', 'not-run', 'retired', 'no-cue', PARKED]) await addDrill(name, { ...other, name: `Drill ${name}` });
+    await adopt('gym-pick', 'pick');
+    await adopt('gym-older', 'older');
+    await addDrill('older', { ...other, version: 2, name: 'Drill older' });
+    await adopt('gym-retired', 'retired', { active: false });
+    await adopt('gym-no-cue', 'no-cue', { cues: [] });
+    await adopt('gym-parked', PARKED);
+    await adopt('gym-typed', null);
+
+    const [drillRoute, libraryRoute] = [await import('@/app/api/pilot/drills/route'), await import('@/app/api/pilot/drill-library/route')];
+    const read = async (handler: { GET: (request: NextRequest) => Promise<Response> }, at: string) => await (await handler.GET(new NextRequest(`http://localhost/api/pilot/${at}`, { headers: signedIn('coach') }))).json() as Body;
+    const gym = gymDrillsInWords(await read(libraryRoute, 'drill-library'), await read(drillRoute, 'drills'));
+    expect(gym).toEqual({ drills: [{ id: 'no-cue', name: 'Drill no-cue', needsCue: true }, { id: 'pick', name: 'Picked drill', needsCue: false }], older: ['Drill older'] });
+
+    const athlete = await addAthlete('ath-op-other-drill');
+    await setCap(athlete, 'conditioned', null);
+    const list = wordsOf(await listed('coach', ask(athlete)));
+    const levels = pickedDrillInWords(await read(libraryRoute, 'drill-library?drill_id=pick'), false, list)!.map(({ option }) => option);
+    for (const [at, level] of (['A', 'B', 'C'] as const).entries()) {
+      const page = await library.getDrillWithDetail(GYM, 'pick', level);
+      expect([level, levels[at].stopRules]).toEqual([level, [...page!.stop_rules, ...page!.universal_stop_rules].map((rule) => rule.condition_text)]);
+    }
+    const sent = (confirmations: Body[]) => choice({ ...list, options: [levels[2]], pastALimit: [] }, 'Picked drill, Harder (C)', { confirmations });
+    const refusal = await nothingWritten(() => send('accept', 'coach', sent([])));
+    expect([refusal.status, lookFirstInWords(refusal.body)?.past.map(({ limit }) => limit)]).toEqual([409, ['highest_allowed_stage']]);
+    expect((await send('accept', 'coach', sent([{ limit: 'highest_allowed_stage', answer: 'confirmed' }]))).body).toEqual(expect.objectContaining({ ok: true, created: true }));
+    expect(await sql('select option_lineage, option_version, option_demand_level, option_from_full_list from pilot.improvement_drafts where draft_id = $1::uuid and outcome = \'accepted\'', [list.draftId]))
+      .toEqual([{ option_lineage: 'pick', option_version: 1, option_demand_level: 'C', option_from_full_list: true }]);
   });
 
   test('a list closed from its answer', async () => {
