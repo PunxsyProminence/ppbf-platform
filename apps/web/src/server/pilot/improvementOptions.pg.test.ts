@@ -66,19 +66,29 @@ async function addAthlete(athlete: string, { org = GYM, dob = '1990-01-01' } = {
   return athlete;
 }
 /** A library drill: its own contact level, each level's, and its own stop rules. */
-async function addDrill(lineage: string, { org = GYM, name = lineage, contact = 'light_technical', levels = { A: 'none', B: 'conditioned' } as Record<string, string>, stops = [] as string[], skill = 'SK-OP-01' } = {}): Promise<void> {
+async function addDrill(lineage: string, { org = GYM, version = 1, name = lineage, contact = 'light_technical', levels = { A: 'none', B: 'conditioned' } as Record<string, string>, stops = [] as string[], skill = 'SK-OP-01' } = {}): Promise<void> {
+  const id = version === 1 ? lineage : `${lineage}-v${version}`;
+  if (version > 1) await sql('update pilot.drill_library set superseded_at = now() where organization_id = $1 and lineage_id = $2', [org, lineage]);
   await sql(
-    `insert into pilot.drill_library (organization_id, drill_id, lineage_id, version, name, discipline, category, difficulty, skill_id, contact_level,
+    `insert into pilot.drill_library (organization_id, drill_id, lineage_id, version, supersedes_drill_id, name, discipline, category, difficulty, skill_id, contact_level,
         target_behavior, purpose, standard_setup, execution, what_good_looks_like, what_bad_looks_like, active)
-     values ($1, $2, $2, 1, $3, 'boxing', 'offense', 'beginner', $4, $5, 'T.', 'P.', 'S.', 'E.', 'G.', 'B.', true)`, [org, lineage, name, skill, contact]);
+     values ($1, $2, $3, $4, $5, $6, 'boxing', 'offense', 'beginner', $7, $8, 'T.', 'P.', 'S.', 'E.', 'G.', 'B.', true)`, [org, id, lineage, version, version === 2 ? lineage : null, name, skill, contact]);
   for (const [level, at] of Object.entries(levels)) {
     await sql(
       `insert into pilot.drill_scale_levels (organization_id, scale_id, drill_id, scale_level, is_starting_point, demand_description, contact_level)
-       values ($1, $2, $3, $4, $5, $6, $7)`, [org, `scl_${lineage}_${level}`, lineage, level, level === 'B', `${name} asks ${level}.`, at]);
+       values ($1, $2, $3, $4, $5, $6, $7)`, [org, `scl_${id}_${level}`, id, level, level === 'B', `${name} asks ${level}.`, at]);
   }
   for (const [at, text] of stops.entries()) {
     await sql(`insert into pilot.drill_stop_rules (organization_id, stop_rule_id, drill_id, ordinal, condition_text, scope, rule_kind) values ($1, $2, $3, $4, $5, 'drill_specific', 'safety')`,
-      [org, `stp-${lineage}-${at}`, lineage, at + 1, text]);
+      [org, `stp-${id}-${at}`, id, at + 1, text]);
+  }
+}
+/** Each step: a library drill at a level, or words. */
+async function addWorkout(lineage: string, name: string, steps: Array<[drill: string | null, words: string | null, level: string | null]>): Promise<void> {
+  await sql(`insert into pilot.workout_templates (organization_id, template_id, lineage_id, version, name, session_type, duration_minutes, intent) values ($1, $2, $2, 1, $3, 'technical', 30, 'intent')`, [GYM, lineage, name]);
+  for (const [at, [drill, words, level]] of steps.entries()) {
+    await sql(`insert into pilot.workout_template_items (organization_id, item_id, template_id, ordinal, block, drill_id, free_text_drill, scale_level, contact_level) values ($1, $2, $3, $4, 'main', $5, $6, $7, 'none')`,
+      [GYM, `${lineage}-${at + 1}`, lineage, at + 1, drill, words, level]);
   }
 }
 const addGymRule = (id: string, ordinal: number, text: string, levels: string[] | null, org = GYM) => sql(
@@ -197,11 +207,7 @@ beforeAll(async () => {
   await addDrill('jab', { name: 'Jab on the line', stops: ['Stop when the guard drops.', 'Stop when breath goes.'] });
   await addDrill('spar', { name: 'Body sparring', contact: 'none', levels: { B: 'none', C: 'controlled_sparring' } });
   await addDrill('jab', { org: OTHER_GYM, name: 'Their jab', stops: ['Their own rule.'] });
-  await sql(`insert into pilot.workout_templates (organization_id, template_id, lineage_id, version, name, session_type, duration_minutes, intent) values ($1, 'w-mix', 'w-mix', 1, 'Mixed rounds', 'technical', 30, 'intent')`, [GYM]);
-  for (const [at, drill, words, level] of [[1, 'jab', null, 'A'], [2, null, 'Skip rope', null]] as const) {
-    await sql(`insert into pilot.workout_template_items (organization_id, item_id, template_id, ordinal, block, drill_id, free_text_drill, scale_level, contact_level) values ($1, $2, 'w-mix', $3, 'main', $4, $5, $6, 'none')`,
-      [GYM, `w-mix-${at}`, at, drill, words, level]);
-  }
+  await addWorkout('w-mix', 'Mixed rounds', [['jab', null, 'A'], [null, 'Skip rope', null]]);
 
   process.env.AZURE_POSTGRES_CONNECTION_STRING = connectionString(DB_NAME);
   process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
@@ -415,6 +421,21 @@ describe('the answer', () => {
     await sql('alter table pilot.training_holds drop column status');
     await sql('alter table pilot.training_holds rename column status_away to status');
     expect([notRead.status, notRead.body.hold, notRead.body.restriction]).toEqual([200, 'unreadable', 'unreadable']);
+  });
+
+  test("a workout's own drills are there too, and a list opened after a newer version came has the stop rules of the one it names", async () => {
+    await sql(`insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id) values ($1, 'bk_op_two', 'Fixture key', 'SK-OP-02', $2)`, [GYM, COACH]);
+    await addDrill('hook', { name: 'Hook', skill: 'SK-OP-02', stops: ['The first rule.'] });
+    await addDrill('warm', { name: 'Warm up', skill: 'SK-OP-03', stops: ['Stop when dizzy.'] });
+    await addWorkout('w-hook', 'Hook rounds', [['warm', null, 'B'], ['hook', null, 'A']]);
+    const list = await listed('coach', ask(ATHLETE, { target: { kind: 'behaviour', behaviourKey: 'bk_op_two' } }));
+    // The warm up is on the list only as a step.
+    expect([optionOf(list, 'warm', 'B'), drillOf(list, 'warm', 'B')?.held]).toEqual([undefined,
+      { name: 'Warm up', contactLevel: 'light_technical', atLevel: { asks: 'Warm up asks B.', contactLevel: 'conditioned' }, stopRules: ['Stop when dizzy.'], gymStopRules: ['ust_all', 'ust_light', 'ust_contact'] }]);
+    await addDrill('hook', { version: 2, name: 'Hook, newer', skill: 'SK-OP-02', contact: 'none', levels: { A: 'none' }, stops: ['The newer rule.'] });
+    const { body } = await open('coach', list.draftId);
+    expect([optionOf(body, 'hook', 'A')?.name, body.drills]).toEqual(['Hook', list.drills]);
+    expect(drillOf(body, 'hook', 'A')).toEqual({ lineage: 'hook', version: 1, level: 'A', held: expect.objectContaining({ name: 'Hook', stopRules: ['The first rule.'], gymStopRules: ['ust_all', 'ust_light'] }) });
   });
 
   test('a drill version the gym no longer holds: said as that, with no stop rules made up for it', async () => {
