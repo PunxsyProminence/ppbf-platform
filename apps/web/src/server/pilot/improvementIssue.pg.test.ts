@@ -956,6 +956,23 @@ describe('the locks of 7.2, in its order', () => {
     expect([await workOf(athlete), await linkOf(of), await sql('select status from pilot.progression_gaps where gap_id = $1', [gap])]).toEqual([[], [], [{ status: 'identified' }]]);
   });
 
+  // The link's own trigger looks at the seat before the row is stored; this is after that.
+  test('a seat that ends once the link is stored, before the end: not found, and none of it stays', async () => {
+    const { athlete, of } = await fresh({ by: 'leaving' });
+    await sql('create function pilot.test_waits() returns trigger language plpgsql as $f$ begin perform pg_advisory_xact_lock(14002); return null; end $f$');
+    await sql('create trigger test_waits after insert on pilot.improvement_issues for each row execute function pilot.test_waits()');
+    try {
+      expect(await changedMeanwhile(ON.link, async (on) => {
+        await sql('select pg_advisory_xact_lock(14002)', [], on);
+        await sql('update pilot.organization_memberships set active_flag = false where account_id = $1', [accountOf('leaving')], on);
+      }, () => give(of, {}, 'leaving'))).toEqual(NOT_FOUND);
+    } finally {
+      await sql('drop function pilot.test_waits() cascade');
+      await sql('update pilot.organization_memberships set active_flag = true where account_id = $1', [accountOf('leaving')]);
+    }
+    expect([await workOf(athlete), await linkOf(of)]).toEqual([[], []]);
+  });
+
   test.each([['a deadlock', '40P01'], ['a change under it', '40001']])('ended by the database for %s: try again, and nothing is written', async (_why, code) => {
     const of = await accepted(ATHLETE);
     await sql(`create function pilot.test_ends_it() returns trigger language plpgsql as $f$ begin raise exception 'made up' using errcode = '${code}'; end $f$`);
