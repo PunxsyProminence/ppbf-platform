@@ -409,7 +409,8 @@ goes as a phrase); a template step's coach note; a gym drill's own name (`pilot.
 library drill included; and a workout's name as copied when it is issued, into the issued workout
 (`pilot.workout_issues`) and its audit row. A purged list keeps the gym, the maker, the target,
 its days, whether the athlete was a minor, what the limits check recorded (a limit's own value only where an
-option went past it), counts of earlier work, the options and the outcome. The maker and the day still match the
+option went past it), counts of earlier work, the options and the outcome, with the coach's reason where one was
+given (one of six fixed codes, `improvementReasons.ts`). The maker and the day still match the
 decision's entry in SHADOW's decision log (`pilot.shadow_audit_entries`), so the cleanup (ALGO-IMPROVE slice 13)
 takes out of the athlete's entries there their own id (on their medical status entries), their medical status's id
 (on the recommendation and decision entries), their decisions' ids (a decision entry takes a fresh random id, and an

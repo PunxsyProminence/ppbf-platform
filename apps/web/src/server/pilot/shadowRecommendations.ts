@@ -65,7 +65,8 @@ export async function readMedicalStatusOnFile(
 /**
  * Creates a recommendation with its audit entry. Opens its own transaction, or runs on `client`, the caller's open
  * one, reading the medical status there too: several records are then written together or not at all, as long as the
- * caller lets a throw leave its transaction. One that catches it and commits keeps what came before.
+ * caller lets a throw leave its transaction. One that catches it must not commit: after a failed statement nothing is
+ * kept, and the commit reports no error.
  */
 export async function createProvisionalRecommendation(input: {
   organizationId: string;
