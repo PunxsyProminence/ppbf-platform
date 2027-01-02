@@ -40,6 +40,9 @@ const ORG = 'org-id-1';
 const OTHER_ORG = 'org-id-2';
 const COACH = 'acct-id-coach';
 const LEAVING_COACH = 'acct-id-leaving';
+const LAPSED_COACH = 'acct-id-lapsed';
+const PARENT = 'acct-id-parent';
+const LOGIN = 'acct-id-login';
 const OTHER_GYM_COACH = 'acct-id-other';
 const ATHLETE = 'ath-id-1';
 const OTHER_ATHLETE = 'ath-id-2';
@@ -225,12 +228,17 @@ beforeAll(async () => {
     `insert into pilot.organizations (organization_id, organization_name, status)
      values ($1, 'Fixture Gym', 'active'), ($2, 'Other Fixture Gym', 'active')`, [ORG, OTHER_ORG],
   );
-  for (const [account, org] of [[COACH, ORG], [LEAVING_COACH, ORG], [OTHER_GYM_COACH, OTHER_ORG]]) {
+  for (const [account, org] of [[COACH, ORG], [LEAVING_COACH, ORG], [LAPSED_COACH, ORG], [OTHER_GYM_COACH, OTHER_ORG]]) {
     await db.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`, [account, org]);
     await db.query(
       `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`, [account, org],
     );
   }
+  await db.query('update pilot.organization_memberships set active_flag = false where account_id = $1', [LAPSED_COACH]);
+  await db.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'parent', $3, 'microsoft'), ($2, 'athlete', $3, 'microsoft')`, [PARENT, LOGIN, ORG]);
+  await db.query(
+    `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'athlete', true)`, [LOGIN, ORG],
+  );
   for (const athlete of [ATHLETE, OTHER_ATHLETE]) await addAthlete(athlete);
   await addAthlete(ATHLETE, OTHER_ORG);
   for (const [org, n] of [[ORG, 1], [OTHER_ORG, 2]] as const) {
@@ -417,6 +425,17 @@ describe('what a link takes', () => {
     ['another athlete\'s assignment', async () => linkRow(await decide('drill'), { assignment_id: await assign({ athlete: OTHER_ATHLETE }) }), WORK],
     ['another gym\'s assignment for the same athlete id', async () => linkRow(await decide('drill'), { assignment_id: await assign({ org: OTHER_ORG }) }), WORK],
     ['another athlete\'s workout', async () => linkRow(await decide('workout'), { workout_issue_id: await issueWorkout({ athlete: OTHER_ATHLETE }) }), WORK],
+    ['a step of an issued workout, as if it were a single drill', async () => {
+      const [issue, assignment] = [await issueWorkout(), await assign()];
+      await insertRow('workout_issue_steps', {
+        organization_id: ORG, issue_id: issue, ordinal: 1, block: 'main', contact_level: 'none', template_item_id: 'item-1', assignment_id: assignment,
+      });
+      return linkRow(await decide('drill'), { assignment_id: assignment });
+    }, refused('pilot_improvement_issues_not_a_workout_step')],
+    ...([['another gym\'s coach', OTHER_GYM_COACH], ['a coach whose seat has ended', LAPSED_COACH], ['a family\'s account', PARENT], ['an athlete\'s login, which has a seat', LOGIN], ['no one', null]] as const)
+      .map(([who, issuer]): [string, () => Promise<Row>, { code: string; constraint: string }] => [
+        `work issued by ${who}`, async () => linkRow(await decide('drill'), { assignment_id: await assign() }, { issued_by_account_id: issuer }),
+        refused('pilot_improvement_issues_issuer_of_this_gym')]),
     ['another gym\'s workout for the same athlete id', async () => linkRow(await decide('workout'), { workout_issue_id: await issueWorkout({ org: OTHER_ORG }) }), WORK],
     ['no work', async () => linkRow(await decide('workout'), {}), WORK],
     ['work for an athlete who has been deleted', async () => {
@@ -545,6 +564,27 @@ describe('when the athlete goes, no link is left and the deletion finishes', () 
     }
     expect(await left([acceptance])).toEqual([]);
     expect((await db.query('select 1 from pilot.athletes where athlete_id = $1', [athlete])).rows).toEqual([]);
+  });
+
+  // The app's own deletion marks the athlete under a lock (dataDeletion.ts). An issue that did not wait for it would find
+  // a live athlete, and write a link for one already deleted.
+  test('an issue that comes while the athlete is being deleted waits, and is then refused', async () => {
+    const athlete = 'ath-id-going';
+    await addAthlete(athlete);
+    const [acceptance, assignment] = [await decide('drill', { athlete }), await assign({ athlete })];
+    const deleting = await connect();
+    try {
+      await deleting.query('begin');
+      await deleting.query('select 1 from pilot.athletes where organization_id = $1 and athlete_id = $2 for update', [ORG, athlete]);
+      const issued = refusal(link(acceptance, { assignment_id: assignment }, { athlete_id: athlete }));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await deleting.query('update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2', [ORG, athlete]);
+      await deleting.query('commit');
+      expect(await issued).toEqual(refused('pilot_improvement_issues_live_athlete'));
+    } finally {
+      await deleting.end();
+    }
+    expect(await left([acceptance])).toEqual([]);
   });
 
   // Were a deleted athlete let through, the issue would wait for the purge on the athlete's key while the purge waits for

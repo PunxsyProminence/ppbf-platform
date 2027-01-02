@@ -3846,6 +3846,18 @@ describe('a Floor card starts closed and opens in place, level by level (RH-1)',
     expect(cardOf('Step 1, Jab Ladder').textContent).not.toMatch(/Live rounds|Scale:|set for this drill|chosen for this block/);
   });
 
+  test('a workout\'s step set at a level still says its block chose it', async () => {
+    storedWorkouts = [{
+      issue_id: 'issue-1', athlete_id: 'ath_1', template_name: 'Technical Tuesday', template_version: 1, issued_at: '2026-10-11T15:00:00.000Z',
+      issued_by_name: 'Coach', steps: [{ ordinal: 1, block: 'main_work', scale_level: 'C', contact_level: 'controlled_sparring', coach_note: null, assignment_id: 'as-1' }],
+    }];
+    instructionAnswer = withLevelC;
+    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder' })], { cards: { 'as-1': lines(AT_C) }, top: top() }, 'Step 1, Jab Ladder');
+    fireEvent.click(doIt('Step 1, Jab Ladder'));
+    const opened = (await within(cardOf('Step 1, Jab Ladder')).findByText('Live rounds.')).closest('details') as HTMLDetailsElement;
+    expect(opened.querySelector('summary')?.textContent).toBe('Harder (C) · chosen for this block · Controlled sparring');
+  });
+
   test('"Do it" draws the dose, the row line and Log completion at once, the library text once read, and reads once', async () => {
     let answer: (response: Response) => void = () => {};
     instructionAnswer = () => new Promise<Response>((resolve) => { answer = resolve; });

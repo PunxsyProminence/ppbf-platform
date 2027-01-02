@@ -1330,6 +1330,15 @@ describe('W-D4B: opening the drill an assignment was issued against', () => {
     expect([level('Harder (C) · set for this drill · Controlled sparring').open, level('Standard (B) · where to start').open]).toEqual([true, false]);
   });
 
+  test('a level the drill has no row for: its contact is not said, and the drill\'s own is named as the drill\'s', async () => {
+    const openedView = openDrill(await renderAssignedWork(mockAssignedWork({
+      assignments: [{ ...DRILL_ASSIGNMENT, demand_level: 'C' }], instruction: async () => json({ ...ATHLETE_INSTRUCTION, drill: { ...ATHLETE_INSTRUCTION.drill, contact_level: 'none', scale_levels: [] } }),
+    })));
+    await within(openedView).findByText("Drill's contact level: No contact");
+    expect(within(openedView).getByRole('region', { name: ASSIGNMENT_NAME }).textContent).not.toContain('Contact:');
+    expect(within(openedView).queryByText('No contact')).toBeNull();
+  });
+
   test('a drill issued at no level says none, on its card and opened', async () => {
     const opener = await renderAssignedWork(mockAssignedWork());
     expect(document.body.textContent).not.toContain('Scale:');

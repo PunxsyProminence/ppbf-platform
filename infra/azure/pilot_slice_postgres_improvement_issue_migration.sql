@@ -6,8 +6,8 @@
 --      improvement_drafts), with the limit rows shown and confirmed at issue. One row per acceptance: the primary key
 --      is what makes a second issue impossible.
 -- DELETED WITH THE ATHLETE, NOT DE-IDENTIFIED (8299302130, point 2). The record the final purge keeps is the
--- acceptance, under a token. A link is ids of rows that go with the athlete and their limit rows; who issued the work,
--- when, and what was confirmed then go with it. Two keys take it: to athletes, because at the purge the acceptance
+-- acceptance, under a token. A link is the acceptance's id, ids of rows that go with the athlete, and their limit rows;
+-- who issued the work, when, and what was confirmed then go with it. Two keys take it: to athletes, because at the purge the acceptance
 -- stays (the work goes too, and would take the link, but the link does not rest on that); and to the acceptance, because
 -- a direct delete of an athlete removes their drafts first (pilot_improvement_drafts_follow_athlete). That key names the
 -- gym and the row only: with the athlete in it, the purge could not put the token on the acceptance.
@@ -117,6 +117,17 @@ begin
     raise exception 'IMPROVEMENT_ISSUE_ATHLETE_OF_THIS_GYM'
       using errcode = '23514', constraint = 'pilot_improvement_issues_live_athlete';
   end if;
+  -- Issued by active staff of this gym, with the roles improvement_drafts_guard asks of a list's maker.
+  if not exists (
+    select 1 from pilot.organization_memberships om
+      join pilot.accounts acc on acc.account_id = om.account_id
+     where om.account_id = new.issued_by_account_id and om.organization_id = new.organization_id
+       and om.active_flag and om.role in ('coach', 'organization_admin', 'admin')
+       and acc.active_flag and acc.deleted_at is null
+  ) then
+    raise exception 'IMPROVEMENT_ISSUE_ISSUER_OF_THIS_GYM'
+      using errcode = '23514', constraint = 'pilot_improvement_issues_issuer_of_this_gym';
+  end if;
   -- An acceptance of this athlete in this gym: not a list, not a closed one, not another athlete's, and never a purged
   -- one, whose athlete is a token. A drill is issued as an assignment, a workout as a workout.
   if not exists (
@@ -135,6 +146,11 @@ begin
         where w.organization_id = new.organization_id and w.issue_id = new.workout_issue_id and w.athlete_id = new.athlete_id) then
     raise exception 'IMPROVEMENT_ISSUE_WORK_OF_THIS_ATHLETE'
       using errcode = '23514', constraint = 'pilot_improvement_issues_work_of_this_athlete';
+  end if;
+  -- A step of an issued workout is that workout's work, which answers the workout's acceptance.
+  if exists (select 1 from pilot.workout_issue_steps s where s.assignment_id = new.assignment_id) then
+    raise exception 'IMPROVEMENT_ISSUE_NOT_A_WORKOUT_STEP'
+      using errcode = '23514', constraint = 'pilot_improvement_issues_not_a_workout_step';
   end if;
   -- One answer for each limit. A value that is not a list of them is the table's own check's to refuse.
   if (select count(c.pair -> 'limit') > count(distinct c.pair -> 'limit')
