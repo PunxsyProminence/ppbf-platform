@@ -22,6 +22,12 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2027-01-01-007 | 2027-01-01 | "Yes, all six": six working-rule changes, among them Codex reviews back on, one review for low-risk changes, and other AIs may build assigned items | PRIMARY |  | yes |
+| OD-2027-01-01-006 | 2027-01-01 | Release what is at a stopping point | PRIMARY |  | yes |
+| OD-2027-01-01-005 | 2027-01-01 | "Yes, approve it": the plan to finish the app, version 1 | PRIMARY |  | yes |
+| OD-2026-12-28-008 | 2026-12-28 | Look-and-feel PRs he has reviewed himself: no ChatGPT review, and "yes drop that" for the remaining Claude check | PRIMARY |  | yes |
+| OD-2026-12-28-007 | 2026-12-28 | ChatGPT's suggested next prompts | PRIMARY |  | yes |
+| OD-2026-12-28-006 | 2026-12-28 | Two drill cards: Shoulder Preparation keeps its band, and Continuous Aerobic Base gets its original line back | RECONSTRUCTED |  | yes |
 | OD-2026-12-28-005 | 2026-12-28 | "less noise on the card": the gym's safety rules show once per screen, and drills open as a short card with one draft line | PRIMARY |  | yes |
 | OD-2026-12-28-004 | 2026-12-28 | "remove these from the app for now": nine drills with no published source are hidden | PRIMARY |  | yes |
 | OD-2026-12-28-003 | 2026-12-28 | Youth are part of the program; the AAP/CPS position against youth boxing is acknowledged and does not block building the app | PRIMARY |  |  |
@@ -32,21 +38,22 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-12-27-003 | 2026-12-27 | The algorithm looks for efficient improvement in the athlete as well as problems and gaps in training | PRIMARY |  |  |
 | OD-2026-12-27-002 | 2026-12-27 | POSE Q1-Q2: the pose model may read real Film Study video after an accuracy test, including under-18s whose consent covers video | PRIMARY |  |  |
 | OD-2026-12-27-001 | 2026-12-27 | NUTRI-2 Questions 1 to 4: dose warn and alert, 9-12 hours of sleep for ages 8 to 12, under-18 weight-cut plans and body-fat targets as for adults, parents see log entries, not the new nutrition alerts | PRIMARY |  |  |
+| OD-2026-12-26-006 | 2026-12-26 | The contact line: the gym's second universal stop rule, shown once for contact drills | RECONSTRUCTED |  | yes |
 | OD-2026-12-26-005 | 2026-12-26 | The algorithm-only rule's exceptions, what is in scope before GPU testing, and "put the layers in place to prevent this from happening again" | REPORTED |  |  |
 | OD-2026-12-26-004 | 2026-12-26 | The drift from the algorithm: he asks for the cause and has it validated | REPORTED |  |  |
 | OD-2026-12-26-003 | 2026-12-26 | "#1 focus": the SHADOW algorithm, connected end to end, is the build priority | REPORTED |  |  |
 | OD-2026-12-26-002 | 2026-12-26 | 27C-F6: add a drill pick when the coach logs an attempt (answer "2") | REPORTED |  |  |
 | OD-2026-12-26-001 | 2026-12-26 | F-11 "how": staff confirm the name other families see for an athlete (answer "1") | REPORTED |  |  |
 | OD-2026-12-24-005 | 2026-12-24 | A second gym in the app, built for wrestling: boys and girls, all levels, year round | PRIMARY |  | yes |
-| OD-2026-12-24-004 | 2026-12-24 | CI queue: "validate with outside source cause and fix", and on raising the GitHub job cap "Fix only" (no paid upgrade, no support ticket) | PRIMARY |  | yes |
+| OD-2026-12-24-004 | 2026-12-24 | CI queue: "validate with outside source cause and fix", and on raising the GitHub job cap "Fix only" (no paid upgrade, no support ticket) | PRIMARY | partly replaced by OD-2027-01-01-007 (no paid upgrade: he checks the GitHub plan and decides) (2027-01-01) | yes |
 | OD-2026-12-24-003 | 2026-12-24 | Cloud accounts at full capacity: "ok we can run max lanes in the cloud", "keep building and keep the cloude accounts operating at full capacity" | PRIMARY |  | yes |
-| OD-2026-12-24-002 | 2026-12-24 | "ok you guys are supposed to check on each other every 15 mins" | PRIMARY |  | yes |
+| OD-2026-12-24-002 | 2026-12-24 | "ok you guys are supposed to check on each other every 15 mins" | PRIMARY | partly replaced by OD-2027-01-01-007 (App Overwatch's 15-minute check is a script that wakes it only on a change) (2027-01-01) | yes |
 | OD-2026-12-24-001 | 2026-12-24 | API authorization audit questions: families see the paired child as first name and last initial (F-11), the wall of names is for members only (F-12), SHADOW tailors its answers by default (F-07) | PRIMARY |  | yes |
 | OD-2026-12-23-001 | 2026-12-23 | An AI call, not the owner's words: D2's v2 gap-outcome bar, NAP floor 0.96 and \|Kendall tau\| ceiling 0.9, for Rule 7 energy gap outcomes only | AI |  | yes |
 | OD-2026-12-20-011 | 2026-12-20 | Applied rulings (App Overwatch, not Jason's words): NUTRI-1 11b, a parent reads a youth's recovery log only when a date of birth is on file and shows under 18 | APPLIED |  | yes |
 | OD-2026-12-20-010 | 2026-12-20 | An AI call, not Jason's words: PMD-1 Q1 = A (a family thread's text may go to the SHADOW AI service, names and ids stripped, coaches only, nothing stored) | AI |  | yes |
 | OD-2026-12-20-009 | 2026-12-20 | Applied rulings (App Overwatch, not Jason's words): the signed-in staging look for Release J is skipped | APPLIED |  | yes |
-| OD-2026-12-20-008 | 2026-12-20 | "keep two": every plan and decision is validated twice (Claude from outside primary sources, ChatGPT independently), compared and reviewed; AI decides everything; Jason reviews the app in depth at the end | PRIMARY |  | yes |
+| OD-2026-12-20-008 | 2026-12-20 | "keep two": every plan and decision is validated twice (Claude from outside primary sources, ChatGPT independently), compared and reviewed; AI decides everything; Jason reviews the app in depth at the end | PRIMARY | partly replaced by OD-2027-01-01-007 (low-risk changes get one review) (2027-01-01); partly replaced by OD-2026-12-28-008 (look-and-feel PRs he reviewed himself) (2027-01-01) | yes |
 | OD-2026-12-20-007 | 2026-12-20 | An AI call, not Jason's words: the Overflow list is bounded to requests that got through the chat and chat_daily limits (reconciling OD-2026-09-30-005 with OD-2026-12-20-002) | AI |  | yes |
 | OD-2026-12-20-006 | 2026-12-20 | "open as many lanes as needed to build the safe and efficient review with chat gpy and get it released AI make the decisions" | RECONSTRUCTED |  | yes |
 | OD-2026-12-20-005 | 2026-12-20 | The signed-in staging look is waived for Release H and Release I: "Yes, skip the look", "skip the look for Release I too" | RECONSTRUCTED |  | yes |
@@ -150,7 +157,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-12-02-004 | 2026-12-02 | The staging walkthroughs are taken as done for planning; what the Backbone says is left goes on Claude Code's build list, each item researched and validated as it is passed on | RECONSTRUCTED |  | yes |
 | OD-2026-12-02-003 | 2026-12-02 | Embeddings backfill built as a workflow, not run from the laptop; production backfill approved (EMB-1) | RECONSTRUCTED |  |  |
 | OD-2026-12-02-002 | 2026-12-02 | R8 quotes load: ACSM passage picks (Q-R8-5 B) and the load into staging and production | RECONSTRUCTED |  |  |
-| OD-2026-12-02-001 | 2026-12-02 | Codex review off for every lane PR; the OW37 backlog queue is cancelled | RECONSTRUCTED |  |  |
+| OD-2026-12-02-001 | 2026-12-02 | Codex review off for every lane PR; the OW37 backlog queue is cancelled | RECONSTRUCTED | partly replaced by OD-2027-01-01-007 (Codex reviews on GitHub are on again, never with bought credits) (2027-01-01) |  |
 | OD-2026-12-01-003 | 2026-12-01 | Production data loads of 2026-12-01: drill library, DOC-154 track v2, R8 rights, R8 registration | RECONSTRUCTED |  |  |
 | OD-2026-12-01-002 | 2026-12-01 | Future lanes run as cloud sessions on the Claude desktop (Overwatch) account | RECONSTRUCTED | partly replaced by OD-2026-12-02-012, OD-2026-12-02-013 (where lanes run: the lanes of 2026-12-02 ran as cloud sessions on admin@, on his "Start on admin@" and "run them in Admn@"; the rule for lanes beyond those batches is not addressed) (2026-12-02) |  |
 | OD-2026-12-01-001 | 2026-12-01 | Release of main `5cde9d2c` to production: "A use the clouse in this account" (release, content load and R8 production; no migration) | RECONSTRUCTED |  |  |
@@ -633,7 +640,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-09-28-004 | 2026-09-28 | Public repository: two accepted exposures | PRIMARY |  |  |
 | OD-2026-09-28-003 | 2026-09-28 | One record of decisions; merge and check rules | PRIMARY |  |  |
 | OD-2026-09-28-002 | 2026-09-28 | Claude says what it can and cannot do before it builds | PRIMARY |  |  |
-| OD-2026-09-28-001 | 2026-09-28 | Claude Code is the only builder; ChatGPT is the architect and reviewer | PRIMARY |  |  |
+| OD-2026-09-28-001 | 2026-09-28 | Claude Code is the only builder; ChatGPT is the architect and reviewer | PRIMARY | partly replaced by OD-2027-01-01-007 (items 1 and 4: other AIs may build items the plan assigns) (2027-01-01) |  |
 | OD-2026-09-26-002 | 2026-09-26 | Near-miss records are coach and organization-admin chat context only | PRIMARY |  |  |
 | OD-2026-09-26-001 | 2026-09-26 | Visual design is not one lane's; anyone who makes a good one owns it |  | partly replaced by OD-2026-09-28-001 (who implements an image in this repository) (2026-11-11) |  |
 | OD-2026-09-25-003 | 2026-09-25 | Any coach or admin in the organization may read an athlete's session note | PRIMARY |  |  |
@@ -833,6 +840,140 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2027-01-01-007 -- "Yes, all six": six working-rule changes, among them Codex reviews back on, one review for low-risk changes, and other AIs may build assigned items
+
+**Provenance: PRIMARY.** Typed by Jason in App Overwatch's session; read by script from that session's transcript.
+
+**Jason (2027-01-01 16:07:09 UTC), asking:** *"does any on my rule affect efficiency and accracey, i also dont mind build with other AI and dropping it in to get review if that helps"*
+
+**As put to him** (App Overwatch, 16:08:09 UTC), six rows of "rule now" and "change", summarized here:
+
+1. "No paid GitHub upgrade" (OD-2026-12-24-004): he checks the GitHub plan himself and does any upgrade himself.
+2. "No Codex reviews": let Codex review on GitHub by itself.
+3. "Two reviews on everything": one review for low-risk changes, two for the rest and for every release.
+4. "Full check every 15 minutes": a small script checks and wakes the session only when something changes, with a fresh session after the release then being built.
+5. "Long logs at the end of every report": keep the log in a file and show it to him only when the live site changes.
+6. "Claude is the only builder": allow other AIs. Codex could build items from the opening list and Claude would review them, with a separate Claude session as the second reviewer; the algorithm and anything touching kids' data or sign-in stay with Claude.
+
+It ended: "Want these six rule changes in the updated plan?"
+
+**Jason (2027-01-01 16:10:17 UTC):** *"Yes, all six"*
+
+**Ruling:**
+
+1. He checks the GitHub plan himself and decides any upgrade.
+2. Codex reviews on GitHub are on again, never with bought credits.
+3. Low-risk changes get one review; everything else, and every release batch, gets two.
+4. The 15-minute check is a quiet script that wakes the session only on a change, and a fresh session starts at a release boundary.
+5. The write log goes to a file and is shown to him only when the live site or his money, accounts or settings changed.
+6. Other AIs may build items the plan assigns, never the algorithm, minors' data, sign-in, permissions or migrations. A builder never reviews its own work.
+
+**How the working rules word it (App Overwatch's application, not in the question as put):** "low risk" means docs, wording that is not safety text, records, library bumps and test-only changes; the write log is also shown when his money, accounts or settings changed, or when he asks; "permissions" and "migrations" are listed with what stays with Claude.
+
+**What it changes:** OD-2026-12-02-001 (Codex reviews off), OD-2026-12-20-008 ("keep two", for low-risk changes), OD-2026-09-28-001 (Claude Code as the only builder), OD-2026-12-24-004 ("no paid upgrade") and OD-2026-12-24-002 (how App Overwatch's 15-minute check is run). OD-2026-12-20-003 is not changed.
+
+**Not ruled here:** which items another AI is assigned; any GitHub upgrade itself.
+
+**Status:** recorded 2027-01-01 by PR.
+
+---
+
+## OD-2027-01-01-006 -- Release what is at a stopping point: "have all lanes finish to a stopping point where we can release there current work"
+
+**Provenance: PRIMARY.** Typed by Jason in App Overwatch's session while version 1 of the plan was running and he was reviewing it; read by script from that session's transcript. No question had been put; he said it on his own. Spelling and spacing are his.
+
+**Jason (2027-01-01 16:04:09 UTC):** *"while im reviewing the plan have all lanes finish to  a stopping point where  we can release there current work, we will release it update the plan and get it rolling"*
+
+**Ruling:** as his words: every lane finishes to a stopping point, that work is released, then the plan is updated and started. Release S69 (`f3ee2245`, deploy run 53171421306, succeeded 2027-01-01) was App Overwatch's first release under these words.
+
+**Not ruled here:** approval of version 2 of the plan (OD-2027-01-01-005); a standing rule for releases after this round.
+
+**Status:** recorded 2027-01-01 by PR.
+
+---
+
+## OD-2027-01-01-005 -- "Yes, approve it": the plan to finish the app, version 1
+
+**Provenance: PRIMARY.** Typed by Jason in App Overwatch's session; read by script from that session's transcript.
+
+**As first put to him** (App Overwatch, 07:24:19 UTC), with the plan on a private page; the part saying what a yes covers:
+
+> **A yes covers:**
+> - **The work:** everything in the plan, including merges, releases and content loads. The opening list goes beyond your "algorithm only" rule.
+> - **Four Azure settings** on file storage, recovery and monitoring, any cost to be shown first (summarized here, not quoted).
+> - **Pausing three things you asked for until the gym opens:** the second gym, the algorithm's big simulation, and the camera reading real film.
+
+**The question as he answered it:** "Do you approve the plan, with the main gym first and the wrestling gym second?" (asked again with "or tell me you want the wrestling gym done at the same time").
+
+**Jason (2027-01-01 12:35:08 UTC):** *"Yes, approve it"*
+
+**Ruling:** version 1 of the plan is approved: its order of work, merges, releases and content loads, with the main gym first and the wrestling gym second, and the other items listed above.
+
+**How it bears on earlier rulings (the writer's reading, not his words):** the opening list is work beyond the algorithm-only focus (OD-2026-12-26-003, OD-2026-12-26-005), and the question said so. The pauses are of things he had asked for.
+
+**Version 2 is NOT approved.** It was put to him on 2027-01-01 at 16:25 UTC ("Yes puts version 2 in force; or tell me what to change"). No answer had been found when this was recorded. Version 1 is in force until he answers.
+
+**Not ruled here:** anything only version 2 contains; any cost of the Azure settings.
+
+**Status:** recorded 2027-01-01 by PR.
+
+---
+
+## OD-2026-12-28-008 -- Look-and-feel PRs he has reviewed himself: no ChatGPT review, and "yes drop that" for the remaining Claude check
+
+**Provenance: PRIMARY.** Typed by Jason in App Overwatch's session; read by script from that session's transcript. Spelling is his.
+
+**Before the first answer** (App Overwatch, 11:44:55 UTC, a notice, not a question): it said cloud-merged look PRs would not each get two reviews, and that it was applying "keep two" at the release batch, where its Claude and ChatGPT batch reviews would read every look change before staging.
+
+**Jason (2026-12-28 11:49:04 UTC):** *"no those are fine with out chat gpt review i alread did it"*
+
+**Then** (App Overwatch, 11:49:18 UTC): "I'm keeping one light Claude check when a look change ships. It only looks for harm at the gym: a broken page, data shown to the wrong person, or the new look turning on before #3117. Say if you want that dropped too."
+
+**Jason (2026-12-28 11:53:36 UTC):** *"yes drop that"*
+
+**Ruling:** PRs about how screens look, which he reviewed himself, get no ChatGPT review and no remaining Claude check, whether one by one or in a release batch.
+
+**Not ruled here:** any PR that changes more than how screens look; look changes he has not reviewed; automated tests.
+
+**Status:** recorded 2027-01-01 by PR.
+
+---
+
+## OD-2026-12-28-007 -- ChatGPT's suggested next prompts: "review the sugeested and decide whether its needed"
+
+**Provenance: PRIMARY.** Typed by Jason in App Overwatch's session, about the next prompts ChatGPT suggests in its reply box; read by script from that session's transcript. Spelling is his.
+
+**Jason (2026-12-28 10:55:48 UTC):** *"review the sugeested and decide whether its needed, if its not need clear and keep working, that is the rule to follow from now on"*
+
+**Jason (2026-12-28 11:14:43 UTC):** *"keep checking with chat gpt until its sugeestions give you all you need with out drifting the build as a rule"*
+
+**Ruling:** each suggestion is read and judged. One that is needed is run with ChatGPT, until its suggestions have given what is needed; one that is not is cleared and the work goes on. Following them must not drift the build.
+
+**Not ruled here:** who judges in a session other than the one checking with ChatGPT.
+
+**Status:** recorded 2027-01-01 by PR.
+
+---
+
+## OD-2026-12-28-006 -- Two drill cards: Shoulder Preparation keeps its band, and Continuous Aerobic Base gets its original line back
+
+**Provenance: RECONSTRUCTED.** From the section "Answered by Jason, 2026-12-28, in chat" of the body of PR #3167, written by the drill-text session; this writer did not read that chat.
+
+**Shoulder Preparation:** the body says he was asked *"Should the band stay?"* and answered *"yes"*.
+
+**Continuous Aerobic Base:** the body gives **no quote of his** and no question. It reports that the added 911 line is out and the original line is back: "Drop the intensity a notch the moment gasping appears rather than letting them grind through it."
+
+**Ruling, as that body reports it:**
+
+1. Shoulder Preparation keeps its band, and the card has a step that uses it. The 10 reps are a draft.
+2. Continuous Aerobic Base: the added 911 line is removed and the original line is restored.
+
+**Not ruled here:** the rest of either card; no coach has read the text.
+
+**Status:** recorded 2027-01-01 by PR. The card changes are in #3167, open when this was recorded.
 
 ---
 
@@ -1089,6 +1230,24 @@ Listed for the owner's end-of-build review.
 
 ---
 
+## OD-2026-12-26-006 -- The contact line: the gym's second universal stop rule, shown once for contact drills
+
+**Provenance: RECONSTRUCTED.** From the bodies of PR #3118 ("in the words Jason approved on 2026-12-26. Per his ruling it is not repeated on every card") and PR #3167 ("the contact line Jason approved on 2026-12-26"). **His exact words were not found:** a script search of the Claude transcripts on the PC that wrote this found no typed message or question card of 2026-12-26 carrying the line, so what he was asked and how he answered are not recorded here.
+
+**The text,** exactly as in `apps/web/seed-data/drill-library/seed_universal_stop_rules.csv` on `main`, row `ust_2f61e0aa6662e6` (the second universal stop rule):
+
+> Contact: a registered coach supervises. Anyone can call stop, and everyone stops at once. Any sign of a head injury ends training for the day.
+
+**Ruling, as those bodies report it:** the line is approved, is stored once for contact drills (light technical, conditioned, controlled sparring and open sparring), and is not repeated on each card.
+
+**How it bears on OD-2026-12-02-017 (the writer's reading):** that entry words the universal injury stop rule for every drill. This line is a second universal rule, for contact drills only.
+
+**Not ruled here:** whether the contact line counts as a contact drill's own stop rule (asked in #3118's body; see also OD-2026-12-28-005).
+
+**Status:** recorded 2027-01-01 by PR.
+
+---
+
 ## OD-2026-12-26-005 -- The algorithm-only rule's exceptions, what is in scope before GPU testing, and "put the layers in place to prevent this from happening again"
 
 **Provenance: REPORTED.** His words, taken from #3005 comment 8095345920 (App Overwatch's work item RECORDS-OD-1226, 2026-12-26 14:28:28 UTC). App Overwatch names its desktop transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` as the source; this lane did not read it.
@@ -1236,6 +1395,8 @@ Jason: *"yes we will gear it to Girls wrestling, all levels year round"*, then, 
 
 **Status:** recorded 2026-12-24 by PR.
 
+**Status, 2027-01-01:** partly replaced by OD-2027-01-01-007 (no paid upgrade: he checks the GitHub plan and decides)
+
 ---
 
 ## OD-2026-12-24-003 -- Cloud accounts at full capacity: "ok we can run max lanes in the cloud", "keep building and keep the cloude accounts operating at full capacity"
@@ -1273,6 +1434,8 @@ Jason: *"yes we will gear it to Girls wrestling, all levels year round"*, then, 
 **Not ruled here:** a new interval for any session outside this reading; whether OD-2026-11-24-001's 30 minutes changes for other AIs.
 
 **Status:** recorded 2026-12-24 by PR.
+
+**Status, 2027-01-01:** partly replaced by OD-2027-01-01-007 (App Overwatch's 15-minute check is a script that wakes it only on a change)
 
 ---
 
@@ -1370,6 +1533,10 @@ Jason: *"yes we will gear it to Girls wrestling, all levels year round"*, then, 
 **Not ruled here:** the limits OD-2026-12-11-005 keeps; which lane does which check; what "in depth" covers at his review.
 
 **Status:** recorded 2026-12-20 by PR.
+
+**Status, 2027-01-01:** partly replaced by OD-2027-01-01-007 (low-risk changes get one review)
+
+**Status, 2027-01-01:** partly replaced by OD-2026-12-28-008 (look-and-feel PRs he reviewed himself)
 
 ---
 
@@ -3912,6 +4079,8 @@ Backbone's reading (INFERRED, not settled): PUNCH-0 is plan-only and nothing in 
 **How it bears on earlier rulings (App Overwatch's application, not his words):** it changes OD-2026-11-30-002 (OW37-02 A) for lane PRs and the backlog queue (OW37-01 A is untouched); it answers the open point in OD-2026-11-28-001 (whether Codex's reviews resume once Codex's limit resets): they do not resume for lanes. `docs/current/CLOUD_LANE_RULES.md` "Done for each PR" no longer requires Codex's review.
 
 **Status:** recorded 2026-12-02 by PR.
+
+**Status, 2027-01-01:** partly replaced by OD-2027-01-01-007 (Codex reviews on GitHub are on again, never with bought credits)
 
 ---
 
@@ -20284,6 +20453,8 @@ Status (2026-10-22): OD-2026-10-22-002 records his words: the PPBF Research
 project gets the same drive and repo access as the other Claude accounts.
 The research-only limits (no app code, pull requests under `docs/research/`,
 never merges) are the side session's applications, set out in that entry.
+
+**Status, 2027-01-01:** partly replaced by OD-2027-01-01-007 (items 1 and 4: other AIs may build items the plan assigns)
 
 ---
 
