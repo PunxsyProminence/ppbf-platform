@@ -487,8 +487,10 @@ export const PATTERN_ALGORITHM_VERSION = `${PATTERN_ENGINE_VERSION}+${PATTERN_EN
  */
 export const LESSON_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
   'lessons@1': '2a0e69b1e5daf5c1f5780b964d849f7ef840cfcdbca38ad6f9c30b74c98645ce',
+  // The same answers; a judging can be stopped, and a row can say that it was (TIME_LIMIT).
+  'lessons@2': '6c97aa3f9d6b90d8744515f6576ba6c45fc657af8e2b1363414b7e4e7ccf16e7',
 });
-export const LESSON_ENGINE_VERSION = 'lessons@1';
+export const LESSON_ENGINE_VERSION = 'lessons@2';
 export const LESSON_ALGORITHM_VERSION = `${LESSON_ENGINE_VERSION}+${LESSON_ENGINE_FINGERPRINTS[LESSON_ENGINE_VERSION].slice(0, 12)}`;
 
 // A connection lost while it is borrowed is an 'error' event on the client, and unheard that ends the process (gapStartDay.ts

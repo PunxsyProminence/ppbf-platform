@@ -490,8 +490,8 @@ describe('who was in a session, and notes on a run, are reached only from staff 
       'const writer = await import("./knowledgeLadderWriter");',
     ]) expect(WRITER_IMPORT.test(line)).toBe(true);
     expect(WRITER_IMPORT.test("import { x } from './knowledgeLadderWriterNotes';")).toBe(false);
-    // Four modules import it: the staff route; the nightly job, which nothing under app, components or src imports; and the
-    // raw-facts module and the lesson evaluator, each held below to the writer's pure pieces and to having no importer.
+    // Four modules import it: the staff route; the nightly job, which nothing under app, components or src imports; the raw-facts
+    // module, held below to the writer's pure pieces; and the lesson evaluator, held below to its list. Neither of the two has an importer.
     expect(ALL_SOURCE.filter((file) => /\bknowledgeLadderWriter(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative))
       .toEqual(['app/api/pilot/coach/knowledge-ladder/route.ts', 'src/server/pilot/improvementRawFacts2.ts', 'src/server/pilot/knowledgeLadderSweep.ts',
         'src/server/pilot/lessonEvaluator.ts']);
@@ -548,20 +548,29 @@ describe('who was in a session, and notes on a run, are reached only from staff 
       .toContain("export const DECISION_LOOP_ROLES: readonly PilotRole[] = [\n  'coach',\n  'organization_admin',\n  'admin',\n];");
   });
 
-  it('the lesson evaluator takes one read of the reports from the behaviour writer and only pure pieces from the ladder\'s, and nothing imports the evaluator', () => {
+  it('the lesson evaluator takes one read of the reports from the behaviour writer, and from the ladder\'s what it saves a row with, and nothing imports the evaluator', () => {
     const text = source(path.join(PILOT_DIR, 'lessonEvaluator.ts'));
     expect(text.split('\n').filter((line) => WRITER_IMPORT.test(line))).toEqual([
       "import { readBehaviourReadingsWithReplaced } from './behaviourObservations';",
-      "import { assertLessonEvaluation, LESSON_ALGORITHM_VERSION, ladderCutoff, type LadderSnapshotRow } from './knowledgeLadderWriter';",
+      "} from './knowledgeLadderWriter';",
     ]);
-    // Every export but a type is counted: these two, and nothing passed on from either writer.
+    // By name. `insertLadderSnapshot` asks the hold first (knowledgeLadderWriter.test.ts), and `SUPERSEDE` is the one other statement that writes.
+    const named = Array.from(text.matchAll(/^import \{([^}]*)\} from '\.\/knowledgeLadderWriter';$/gm), (match) => match[1]);
+    expect(named).toHaveLength(1);
+    expect(named[0].split(',').map((name) => name.trim()).filter(Boolean).sort()).toEqual([
+      'KnowledgeLadderRefusal', 'LADDER_ATTEMPTS', 'LADDER_LOCK_TIMEOUT_MS', 'LESSON_ALGORITHM_VERSION', 'LadderRetry', 'SUPERSEDE', 'assertLessonEvaluation', 'hearing',
+      'insertLadderSnapshot', 'isHeldLessonRow', 'isKnowledgeLadderWriterEnabled', 'ladderCutoff', 'retryReason', 'type LadderSnapshotRow',
+    ]);
+    expect(text).not.toMatch(/\b(?:insert\s+into|update\s+pilot|delete\s+from|merge\s+into)\b/i);
+    // Every export but a type is counted: these three, and nothing passed on from either writer.
     const exports = Array.from(text.matchAll(/^\s*export\b(?!\s+(?:interface|type)\s).*$/gm), (match) => match[0].trim());
     expect(exports).toEqual([
       'export async function readLessonRecord(client: PoolClient, subject: LessonSubject): Promise<ReadRecord> {',
       'export async function evaluateLessons(subject: LessonSubject): Promise<LessonJudgement & { readonly rows: readonly LadderSnapshotRow[] }> {',
+      'export async function saveLessons(subject: LessonSubject, options: LessonSaveOptions = {}): Promise<LessonSave> {',
     ]);
-    // And anywhere on a line: the word is only on those two and the one exported interface.
-    expect(text.split('\n').filter((line) => /\bexport\b/.test(line))).toEqual(['export interface LessonSubject {', ...exports]);
+    // And anywhere on a line: the word is only on those three and the exported types.
+    expect(text.split('\n').filter((line) => /\bexport\b/.test(line) && !/^export (?:interface|type) /.test(line))).toEqual(exports);
     // Whoever adds its caller decides here, on purpose, who may see a lesson's answer. A nightly job is a script and its log is
     // public (scripts/pilot-save-knowledge-ladder.ts), so the scripts and the files at the app's root are swept too (R3186-01).
     const everywhere = [...ALL_SOURCE, ...filesUnder(path.join(WEB_DIR, 'scripts'), isSource),

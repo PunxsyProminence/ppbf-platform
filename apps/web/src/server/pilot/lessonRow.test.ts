@@ -157,6 +157,12 @@ describe('no answer (N1)', () => {
     expect(rowOf(answer)).toBeNull();
   });
 
+  test('a judging that ran out of time: a lesson with a row gets one that says it, with its take-backs, and one without gets none', () => {
+    const outOfTime = { ...noLook('TIME_LIMIT') } as unknown as UnjudgedLesson;
+    expect(savedRow(outOfTime, { saved: { labelled: true }, takeBacks: [TAKE_BACK] }).evaluation).toMatchObject({ standing: 'not_answered', reasons: ['TIME_LIMIT'], labelled: true, takeBacks: [TAKE_BACK] });
+    expect(rowOf(outOfTime)).toBeNull();
+  });
+
   test('a take-back found with no answer gets a row of its own; before the look or the review it holds the code and the take-back, and nothing another judging read', () => {
     const looks = looked('taken_back', 'improved_after', { takenBack: [TAKE_BACK] });
     // The review missing in another judging would say that there is a look, or that a session was dated on two days.

@@ -162,6 +162,30 @@ describe('when nothing is judged', () => {
   });
 });
 
+test('a judging is asked whether it may go on before each run of an engine, of the calibration and of the label step; asking changes no answer, and a throw stops it there', () => {
+  for (const over of [{}, { gymReadings: [...PAIR, ...EITHER_DAY, ...CLEAR], executions: [lesson({ executionId: 'earlier', startedAt: at(12), endedAt: at(12, '18:30:00') }), lesson()] }]) {
+    const unasked = judgeLessons(record(over));
+    for (const each of [engineRuns, tierRuns, watches, calibrations]) each.mockClear();
+    const mayGoOn = jest.fn();
+    expect(judgeLessons(record(over), mayGoOn)).toEqual(unasked);
+    const ordersOf = (...mocks: readonly { readonly mock: { readonly invocationCallOrder: readonly number[] } }[]) => mocks.flatMap((each) => [...each.mock.invocationCallOrder]).sort((a, b) => a - b);
+    const asks = ordersOf(mayGoOn);
+    // Between one run of each and its next it is asked. So at most one run of each lies between two asks: the engine's asks its calibration.
+    for (const runs of [engineRuns, tierRuns, watches, calibrations].map((each) => ordersOf(each))) {
+      expect(runs.length).toBeGreaterThan(0);
+      expect(runs.filter((run, index) => !asks.some((ask) => ask < run && ask > (runs[index - 1] ?? 0)))).toEqual([]);
+    }
+    const all = ordersOf(engineRuns, tierRuns, watches, calibrations).length;
+    for (const stopAt of [1, asks.length]) {
+      for (const each of [engineRuns, tierRuns, watches, calibrations]) each.mockClear();
+      let asked = 0;
+      expect(() => judgeLessons(record(over), () => { asked += 1; if (asked === stopAt) throw new Error('stopped'); })).toThrow('stopped');
+      expect(ordersOf(engineRuns, tierRuns, watches, calibrations).length).toBeLessThan(all);
+      expect(asked).toBe(stopAt);
+    }
+  }
+});
+
 describe('whose readings count', () => {
   test('the engine is always given a verdict for every reading it gets, at every run', () => {
     looked();
