@@ -1,7 +1,7 @@
 /**
  * The rules of improvementGather.ts that the golden vectors cannot show (SHADOW_IMPROVE_DESIGN.md section 5; App
  * Overwatch's GO 8227113102 on #3005): limits first, the design's own words, the words the module never uses, and
- * that nothing in the app calls it yet. improvementGatherGolden.test.ts holds the lists themselves.
+ * which modules of the app call it. improvementGatherGolden.test.ts holds the lists themselves.
  */
 import fs from 'node:fs';
 import path from 'node:path';

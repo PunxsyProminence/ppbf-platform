@@ -19,8 +19,8 @@ export const runtime = 'nodejs';
 
   NOTHING SAVED, LOOK FIRST is a 409 with a code: a limit changed, this option passes one, or there is one only the coach
   can answer for. A limit that changed comes back as its name and its new row; what it now says comes only with a contact
-  limit this option passes, and the stored list keeps what each said when it was made. So a page has to read the
-  athlete's limits as they are now and show them before it asks the coach and sends the same request again.
+  limit this option passes, and the stored list keeps only each limit's row. So a page has to read the athlete's limits
+  as they are now and show them before it asks the coach and sends the same request again.
 */
 
 // A decision records the medical status on file with it, so that table too (as shadow/decisions does).
