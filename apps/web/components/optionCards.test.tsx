@@ -53,7 +53,7 @@ const open = (notGivenOut: Row[] = [], givenOut: Row[] = [], over: Row = {}): Ro
 const option: Row = {
   key: 'Zig', name: 'Zig', spars: false, identity: { kind: 'drill', lineage: 'Zig', version: 1, demandLevel: 'B' }, currentVersion: 1, reasons: [{ via: 'earlier_work' }], earlier: { state: 'not_tried_yet' },
   limits: { contactLevel: 'none', pastLimits: [], notOrdered: [], toConfirm: [] }, workout: null,
-  drill: { gym: 'in_gym_drills', hidden: false, gymVersion: null, needsCue: false, assignable: true, requiresCoachAuthorization: false, levelMarks: [] },
+  drill: { gym: 'runs_this_version', hidden: false, gymVersion: 1, needsCue: false, assignable: true, requiresCoachAuthorization: false, levelMarks: [] },
 };
 const list = (over: Row = {}): Row => ({
   ok: true, listed: true, read_by_account_id: 'acct-1', created: true, draftId: 'draft-9', athleteId: 'ath-1', createdAt: '2026-11-02T17:04:00.000Z', askedOn: '2026-11-02', ordering: 'unordered',

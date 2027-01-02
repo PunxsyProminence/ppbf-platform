@@ -199,8 +199,8 @@ test('a rule gap carries its before and after readings above the start day; a ga
   await waitFor(() => expect(screen.getByTestId('gap-results-notice').textContent).toBe('The before and after readings could not be read.'));
   expect(screen.getByTestId('gap-results-notice')).toBe(notice);
   expect(screen.queryByText('Not assessed. No coach-recorded start day yet.')).toBeNull();
-  // One read, one failure line on the page.
-  expect(screen.getAllByText(/could not be read\./)).toHaveLength(1);
+  // One read, one failure line about it on the page.
+  expect(screen.getAllByText(/readings could not be read\./)).toHaveLength(1);
 });
 
 test('the coach can reach the surface where a rabbit hole is written', async () => {
@@ -212,6 +212,58 @@ test('the coach can reach the surface where a rabbit hole is written', async () 
 
 // Capability #5: an active hold must be visible here, not just on the
 // safety pages, so a coach assigning progression work sees the context.
+describe('options to work on (ALGO-IMPROVE 15c-3)', () => {
+  const at = (calls: unknown[][], part: string) => calls.filter(([url]) => String(url).includes(part)).map(([url]) => String(url).replace(/^.*\/api\/pilot\//, ''));
+  const gapsOf = (...statuses: string[]) => statuses.map((status) => ({ ...GAP, gap_id: `gap-${status}`, gap_description: `Made-up ${status}`, status }));
+  const answering = (answers: Record<string, unknown>, gaps = [GAP]) => {
+    const base = mockFetch({}, gaps);
+    return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const found = Object.entries(answers).find(([part]) => String(input).includes(part));
+      return found ? { ok: true, status: 200, json: async () => found[1] } as Response : base(input, init);
+    });
+  };
+  const KEYS = { ok: true, keys: [{ behaviour_key: 'bk_slip', label: 'Slips the jab', status: 'active' }] };
+  const NONE = { ok: true, read_by_account_id: 'acct-1', athleteId: 'athlete-001', notGivenOut: [], givenOut: [] };
+
+  test('one list of choices above the gaps, a card for each open gap and one for no gap, and the names read once', async () => {
+    const fetched = answering({ 'behaviour-keys': KEYS, 'shadow/options?athleteId=': NONE }, gapsOf('identified', 'assigned', 'in_progress', 'completed', 'deferred'));
+    await renderWithAthlete(fetched);
+    expect(screen.getAllByLabelText(/^What to work on: /).map((each) => each.getAttribute('aria-label'))).toEqual(
+      ['no gap', 'Made-up identified', 'Made-up assigned', 'Made-up in_progress'].map((name) => `What to work on: ${name}`));
+    for (const each of screen.getAllByLabelText(/^What to work on: /)) expect(each.textContent).toContain('Slips the jab');
+    expect(screen.getByTestId('gap-open-choices').compareDocumentPosition(screen.getByText('Made-up identified')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect([at(fetched.mock.calls, 'behaviour-keys'), at(fetched.mock.calls, 'shadow/options')]).toEqual([['coach/behaviour-keys'], ['shadow/options?athleteId=athlete-001']]);
+  });
+
+  test('each card asks about its own gap, and the one with no gap about none', async () => {
+    const fetched = answering({ 'behaviour-keys': KEYS, 'shadow/options?athleteId=': NONE });
+    await renderWithAthlete(fetched);
+    for (const name of ['no gap', GAP.gap_description]) {
+      await act(async () => { fireEvent.change(screen.getByLabelText(`What to work on: ${name}`), { target: { value: 'energy' } }); });
+      await act(async () => { fireEvent.click(screen.getByLabelText(`Show options: ${name}`)); });
+    }
+    const posts = (fetched.mock.calls as Array<[unknown, RequestInit?]>).filter(([url, init]) => String(url).endsWith('/shadow/options') && init?.method === 'POST').map(([, init]) => JSON.parse(String(init!.body)) as Record<string, unknown>);
+    expect(posts.map(({ athleteId, gapId }) => [athleteId, gapId])).toEqual([['athlete-001', null], ['athlete-001', 'gap-1']]);
+  });
+
+  test('before an athlete is picked none of it is there, and nothing is read for it', async () => {
+    const fetched = answering({});
+    global.fetch = fetched as unknown as typeof fetch;
+    await act(async () => { render(<CoachProgressionIntelligencePage />); });
+    expect([screen.queryByText('Options for this athlete'), at(fetched.mock.calls, 'behaviour-keys'), at(fetched.mock.calls, 'shadow/options')]).toEqual([null, [], []]);
+  });
+
+  test('the level a drill was given out at is on the list of work in words, and nothing where none was named', async () => {
+    const work = (assignment_id: string, demand_level: string | null | undefined) => ({
+      assignment_id, gap_id: null, athlete_id: 'athlete-001', drill_id: null, drill_name: assignment_id, drill_description: '', drill_display_name: assignment_id, drill_display_description: '', drill_difficulty: 'beginner',
+      due_date: null, status: 'assigned', completion_percentage: 0, frequency_per_week: null, demand_level,
+    });
+    await renderWithAthlete(answering({ '/progression/assignments': { items: [work('Able', 'C'), work('Zig', null), work('Old', undefined)], workouts: [] } }));
+    expect(screen.getByText('Able').parentElement?.textContent).toContain('Level: Harder (C)');
+    expect(screen.getAllByText(/^Level: /)).toHaveLength(1);
+  });
+});
+
 describe('active training hold visibility (#5)', () => {
   test('an athlete under an active hold shows the hold banner with scope and explanation', async () => {
     await renderWithAthlete(mockFetch({}, [GAP], [
