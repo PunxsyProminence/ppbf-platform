@@ -263,7 +263,7 @@ describe('the writer refuses every lesson row while lesson rows are held (D2, D5
     // It is the first thing asked, whatever is asked beside it, and the one insert is behind it.
     expect(files.get(writer)!.replace(/^ *\/\/.*\n/gm, '')).toContain([
       'export async function insertLadderSnapshot(client: Pick<PoolClient, \'query\'>, row: LadderSnapshotRow): Promise<string> {',
-      "  if (isHeldLessonRow(row)) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROWS_HELD');", '',
+      '  const { policyKind, lesson } = row;', "  if (isHeldLessonRow({ policyKind, lesson })) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROWS_HELD');", '',
     ].join('\n'));
     expect(files.get(writer)!).toContain([
       "export function isHeldLessonRow({ policyKind, lesson }: Pick<LadderSnapshotRow, 'policyKind' | 'lesson'>): boolean {",
@@ -271,6 +271,7 @@ describe('the writer refuses every lesson row while lesson rows are held (D2, D5
     ].join('\n'));
     expect(naming(/\bisHeldLessonRow\b/)).toEqual([writer, 'src/server/pilot/lessonEvaluator.ts']);
     expect(files.get(writer)!.match(/\bINSERT_SNAPSHOT\b/g)).toHaveLength(2);
+    expect(files.get(writer)!).not.toMatch(/\bexport\b.*\b(?:INSERT_SNAPSHOT|SUPERSEDE)\b/);
     expect(files.get(writer)!.match(/\binsert into pilot\.knowledge_ladder_snapshots\b/g)).toHaveLength(1);
     // However the table is spelled, and where a file that names it writes to a name it puts together.
     expect(naming(/\b(?:insert\s+into|copy|merge\s+into|update)\s+["\w.]*knowledge_ladder_snapshots/i)).toEqual([writer]);

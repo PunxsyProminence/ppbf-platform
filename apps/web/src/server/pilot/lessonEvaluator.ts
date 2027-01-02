@@ -7,8 +7,8 @@ import { listAthleteAttendanceDays } from './attendancePrecedence';
 import { readBehaviourReadingsWithReplaced } from './behaviourObservations';
 import { query, queryOne, readOnClient, withPoolClient, withTransaction } from './db';
 import {
-  assertLessonEvaluation, hearing, insertLadderSnapshot, isHeldLessonRow, isKnowledgeLadderWriterEnabled, KnowledgeLadderRefusal, LADDER_ATTEMPTS, LADDER_LOCK_TIMEOUT_MS,
-  LadderRetry, LESSON_ALGORITHM_VERSION, ladderCutoff, type LadderSnapshotRow, retryReason, SUPERSEDE,
+  assertLessonEvaluation, hearing, isHeldLessonRow, isKnowledgeLadderWriterEnabled, isLockFailure, KnowledgeLadderRefusal, LADDER_ATTEMPTS, LADDER_LOCK_TIMEOUT_MS,
+  LadderRetry, LESSON_ALGORITHM_VERSION, ladderCutoff, type LadderSnapshotRow, replaceLadderSnapshots,
 } from './knowledgeLadderWriter';
 import { listActiveLearningPolicies, listLearningPolicies, type LearningPolicyRow } from './learningPolicies';
 import { judgeLessons, type JudgedLesson, type LessonExecution, type LessonJudgement, type LessonRecord } from './lessonJudgement';
@@ -363,10 +363,8 @@ const markOf = (record: ReadRecord): string => (
 /** The rows are append-only, so which ones are current says all of them. */
 const currentOf = (record: ReadRecord): string => JSON.stringify(record.saved.flatMap((each) => each.current.map(({ snapshotId }) => snapshotId)));
 
-/** What the table refuses when the record moved after the check: a report, a review, a start or a bar changed while the rows were written. */
-const LESSON_GUARD_RETRIES: ReadonlySet<string> = new Set([
-  'admitted_evidence', 'bar_in_force', 'own_intervention', 'established_in_context', 'current_when_begun', 'established_when_begun',
-].map((guard) => `pilot_knowledge_ladder_snapshots_${guard}`));
+/** How high the label is that an evaluation's steps reach; -1 for none. */
+const rankOf = ({ steps }: LessonRowEvaluation): number => steps.map(({ state }) => state).lastIndexOf('reached');
 
 /** One text per value, whatever the order of its keys (jsonb keeps its own). A list keeps its order: that of the steps is the bar's. */
 const textOf = (value: unknown): string => JSON.stringify(value, (_key, each: unknown) => (
@@ -402,11 +400,11 @@ async function attemptSave(subject: LessonSubject, attempt: number, started: num
       await client.query('select pilot.knowledge_ladder_lock($1, $2, $3)', [subject.organizationId, subject.athleteId, subject.behaviourKey]);
       const fresh = await readLessonRecord(client, subject);
       const currentRows = new Map(fresh.saved.map((each) => [each.executionId, each.current]));
-      // A label that stands is not written again under a bar since replaced; its standing or its take-backs must have changed.
+      // A label that stands is not written again under a bar since replaced: its row stays while it stands as high, with the same take-backs.
       const standsAsBefore = ({ row, underReplacedBars }: RowToSave, current: readonly CurrentRow[]): boolean => {
-        const { standing, takeBacks } = row.evaluation as LessonRowEvaluation;
-        return underReplacedBars && standing === 'standing'
-          && current.some(({ evaluation: said }) => said.standing === standing && textOf(said.takeBacks) === textOf(takeBacks));
+        const tonight = row.evaluation as LessonRowEvaluation;
+        return underReplacedBars && tonight.standing === 'standing' && current.length > 0 && current.every(({ evaluation: said }) => (
+          said.standing === 'standing' && rankOf(tonight) >= rankOf(said) && textOf(said.takeBacks) === textOf(tonight.takeBacks)));
       };
       const withCurrent = toSave.map((each) => ({ ...each, current: currentRows.get(each.row.lesson!.interventionId) ?? [] }));
       const left = withCurrent.filter((each) => standsAsBefore(each, each.current));
@@ -424,10 +422,7 @@ async function attemptSave(subject: LessonSubject, attempt: number, started: num
         outcome = 'held';
       } else if (!options.dryRun) {
         await options.beforeInsert?.(attempt);
-        for (const { row, current } of changed) {
-          const snapshotId = await insertLadderSnapshot(client, row);
-          for (const earlier of current) await client.query(SUPERSEDE, [subject.organizationId, earlier.snapshotId, snapshotId]);
-        }
+        for (const { row, current } of changed) await replaceLadderSnapshots(client, row, current.map(({ snapshotId }) => snapshotId));
         await options.beforeLastRead?.(attempt);
         // The last look, as on the pattern side (F1-A): what changed while the rows were written rolls them back.
         if (markOf(await readLessonRecord(client, subject)) !== markOf(record)) throw new LadderRetry('evidence_moved');
@@ -438,6 +433,10 @@ async function attemptSave(subject: LessonSubject, attempt: number, started: num
       await client.query('rollback').catch(() => undefined);
       throw error;
     }
+  }).catch(async (error: { code?: unknown }) => {
+    // The table refuses a row that names what has changed since the check. When nothing has, it is the row that is wrong, and that is no `busy`.
+    if (error.code === '23514' && markOf(await readAlone(subject)) !== markOf(record)) throw new LadderRetry('evidence_moved');
+    throw error;
   });
 }
 
@@ -452,9 +451,7 @@ export async function saveLessons(subject: LessonSubject, options: LessonSaveOpt
     try {
       return await attemptSave(subject, attempt, started, options);
     } catch (error) {
-      const reason = retryReason(error, LESSON_GUARD_RETRIES);
-      // A table that refuses every try of a record that did not move refuses the row itself: that is a defect, and is not `busy`.
-      if (!reason || (attempt === LADDER_ATTEMPTS && LESSON_GUARD_RETRIES.has(reason))) throw error;
+      if (!(error instanceof LadderRetry) && !isLockFailure(error)) throw error;
     }
   }
   return { outcome: 'busy', rows: 0, standingUnderReplacedBars: 0, outOfTime: 0 };

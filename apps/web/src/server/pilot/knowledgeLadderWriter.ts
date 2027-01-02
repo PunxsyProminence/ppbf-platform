@@ -297,8 +297,8 @@ export function isHeldLessonRow({ policyKind, lesson }: Pick<LadderSnapshotRow, 
  * hole cannot slip past it).
  */
 export async function insertLadderSnapshot(client: Pick<PoolClient, 'query'>, row: LadderSnapshotRow): Promise<string> {
-  if (isHeldLessonRow(row)) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROWS_HELD');
-  const { lesson } = row;
+  const { policyKind, lesson } = row;
+  if (isHeldLessonRow({ policyKind, lesson })) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROWS_HELD');
   const json: unknown = JSON.stringify(row.evaluation);
   if (typeof json !== 'string') throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
   if (lesson) await assertLessonRow(client, row, lesson, JSON.parse(json));
@@ -326,8 +326,14 @@ const CURRENT_SNAPSHOTS = `select s.snapshot_id, s.evidence_cutoff > $4::timesta
      and not exists (select 1 from pilot.knowledge_ladder_supersessions x
                       where x.organization_id = s.organization_id and x.superseded_snapshot_id = s.snapshot_id)
    order by s.ladder_sequence`;
-export const SUPERSEDE = `insert into pilot.knowledge_ladder_supersessions (organization_id, superseded_snapshot_id, superseding_snapshot_id)
+const SUPERSEDE = `insert into pilot.knowledge_ladder_supersessions (organization_id, superseded_snapshot_id, superseding_snapshot_id)
   values ($1, $2, $3)`;
+
+/** Inserts a snapshot in the place of these current ones, on a client already inside the ladder transaction. */
+export async function replaceLadderSnapshots(client: Pick<PoolClient, 'query'>, row: LadderSnapshotRow, current: readonly string[]): Promise<void> {
+  const snapshotId = await insertLadderSnapshot(client, row);
+  for (const earlier of current) await client.query(SUPERSEDE, [row.organizationId, earlier, snapshotId]);
+}
 
 /** What a snapshot says of its subject: every stored field but the subject, the cutoff and a lesson's columns (always null here). */
 type StoredStanding = Omit<LadderSnapshotRow, 'organizationId' | 'athleteId' | 'behaviourKey' | 'policyKind' | 'evidenceCutoff' | 'lesson'>;
@@ -441,6 +447,9 @@ const TAP_TABLES = `select to_regclass('pilot.behaviour_observations_windows') i
          to_regclass('pilot.behaviour_observations_drafts') is not null as drafts`;
 
 /** A freshness check failed under the subject lock: the attempt is rolled back, and the whole of it runs again. */
+/** A deadlock, or a lock not had in time. */
+export const isLockFailure = (error: unknown): boolean => ['40P01', '55P03'].includes((error as { code?: string } | null)?.code ?? '');
+
 export class LadderRetry extends Error {
   constructor(readonly reason: 'evidence_moved' | 'newer_snapshot') {
     super(reason);
@@ -449,11 +458,11 @@ export class LadderRetry extends Error {
 
 // The guard's refusals that a fresh read can cure: an admitted report revised after the mark, a bar ratified mid-write.
 const GUARD_RETRIES = new Set(['pilot_knowledge_ladder_snapshots_admitted_evidence', 'pilot_knowledge_ladder_snapshots_bar_in_force']);
-export function retryReason(error: unknown, guards: ReadonlySet<string> = GUARD_RETRIES): string | null {
+function retryReason(error: unknown): string | null {
   if (error instanceof LadderRetry) return error.reason;
   const { code, constraint } = (error ?? {}) as { code?: unknown; constraint?: unknown };
-  if (code === '40P01' || code === '55P03') return code;
-  return code === '23514' && typeof constraint === 'string' && guards.has(constraint) ? constraint : null;
+  if (isLockFailure(error)) return String(code);
+  return code === '23514' && typeof constraint === 'string' && GUARD_RETRIES.has(constraint) ? constraint : null;
 }
 
 /**

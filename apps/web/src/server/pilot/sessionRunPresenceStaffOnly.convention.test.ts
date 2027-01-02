@@ -554,12 +554,12 @@ describe('who was in a session, and notes on a run, are reached only from staff 
       "import { readBehaviourReadingsWithReplaced } from './behaviourObservations';",
       "} from './knowledgeLadderWriter';",
     ]);
-    // By name. `insertLadderSnapshot` asks the hold first (knowledgeLadderWriter.test.ts), and `SUPERSEDE` is the one other statement that writes.
+    // By name. Only `replaceLadderSnapshots` writes, through the one insert, which asks the hold first (knowledgeLadderWriter.test.ts).
     const named = Array.from(text.matchAll(/^import \{([^}]*)\} from '\.\/knowledgeLadderWriter';$/gm), (match) => match[1]);
     expect(named).toHaveLength(1);
     expect(named[0].split(',').map((name) => name.trim()).filter(Boolean).sort()).toEqual([
-      'KnowledgeLadderRefusal', 'LADDER_ATTEMPTS', 'LADDER_LOCK_TIMEOUT_MS', 'LESSON_ALGORITHM_VERSION', 'LadderRetry', 'SUPERSEDE', 'assertLessonEvaluation', 'hearing',
-      'insertLadderSnapshot', 'isHeldLessonRow', 'isKnowledgeLadderWriterEnabled', 'ladderCutoff', 'retryReason', 'type LadderSnapshotRow',
+      'KnowledgeLadderRefusal', 'LADDER_ATTEMPTS', 'LADDER_LOCK_TIMEOUT_MS', 'LESSON_ALGORITHM_VERSION', 'LadderRetry', 'assertLessonEvaluation', 'hearing',
+      'isHeldLessonRow', 'isKnowledgeLadderWriterEnabled', 'isLockFailure', 'ladderCutoff', 'replaceLadderSnapshots', 'type LadderSnapshotRow',
     ]);
     expect(text).not.toMatch(/\b(?:insert\s+into|update\s+pilot|delete\s+from|merge\s+into)\b/i);
     // Every export but a type is counted: these three, and nothing passed on from either writer.
@@ -569,8 +569,11 @@ describe('who was in a session, and notes on a run, are reached only from staff 
       'export async function evaluateLessons(subject: LessonSubject): Promise<LessonJudgement & { readonly rows: readonly LadderSnapshotRow[] }> {',
       'export async function saveLessons(subject: LessonSubject, options: LessonSaveOptions = {}): Promise<LessonSave> {',
     ]);
-    // And anywhere on a line: the word is only on those three and the exported types.
-    expect(text.split('\n').filter((line) => /\bexport\b/.test(line) && !/^export (?:interface|type) /.test(line))).toEqual(exports);
+    // And anywhere on a line: the word is only on those three and these four types.
+    expect(text.split('\n').filter((line) => /\bexport\b/.test(line)).sort()).toEqual([
+      ...exports, 'export interface LessonSave {', 'export interface LessonSaveOptions {', 'export interface LessonSubject {',
+      "export type LessonSaveOutcome = 'written' | 'would_write' | 'held' | 'unchanged' | 'later_review_point_stands' | 'nothing_to_save' | 'no_lesson_bar_in_force' | 'busy';",
+    ].sort());
     // Whoever adds its caller decides here, on purpose, who may see a lesson's answer. A nightly job is a script and its log is
     // public (scripts/pilot-save-knowledge-ladder.ts), so the scripts and the files at the app's root are swept too (R3186-01).
     const everywhere = [...ALL_SOURCE, ...filesUnder(path.join(WEB_DIR, 'scripts'), isSource),

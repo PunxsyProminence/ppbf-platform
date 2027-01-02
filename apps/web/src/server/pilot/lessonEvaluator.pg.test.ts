@@ -775,8 +775,36 @@ describe('with both holds out of the way: what is saved, and the next night from
       const rows = await rowsOf(of);
       expect(rows.map(({ label, current }) => [label, current])).toEqual([['improved_after', false], [null, true]]);
       expect(rows[1].evaluation).toEqual(JSON.parse(JSON.stringify(taken.evaluation)));
-      expect(await saveAt(of, 51)).toEqual(saved({ outcome: 'later_review_point_stands', rows: 0 }));
+      expect(await saveAt(of, 59)).toEqual(saved({ outcome: 'later_review_point_stands', rows: 0 }));
       expect(await rowsOf(of)).toEqual(rows);
+    });
+
+    test('two lessons are saved together or not at all, and a later row of one stops both', async () => {
+      const { of } = await worked();
+      await saveAt(of, 50);
+      // A lesson beside it that has a row, and no look tonight.
+      const other = await execution(of, `other-${of.athleteId}`, { actual_start: at(58), actual_end: at(58, '18:30:00') });
+      await copied(of, { intervention_id: other });
+      await relapse(of);
+      await db.query(`alter table pilot.knowledge_ladder_snapshots add constraint made_up_refusal check (intervention_id is distinct from '${other}') not valid`);
+      try {
+        // The record has not moved, so the row is what is wrong: an error at the first try, and not `busy`.
+        const tries: number[] = [];
+        await expect(saveAt(of, 60, { beforeTransaction: (attempt) => { tries.push(attempt); } })).rejects.toMatchObject({ constraint: 'made_up_refusal' });
+        expect(tries).toEqual([1]);
+        expect(await rowsOf(of)).toHaveLength(2);
+      } finally {
+        await db.query('alter table pilot.knowledge_ladder_snapshots drop constraint made_up_refusal');
+      }
+      expect(await saveAt(of, 60)).toEqual(saved({ rows: 2 }));
+      expect((await rowsOf(of)).map(({ current, evaluation }) => [current, evaluation.standing, evaluation.reasons])).toEqual([
+        [false, 'standing', []], [false, 'standing', []], [true, 'taken_back', expect.any(Array)], [true, 'not_answered', ['NO_LOOK_YET']],
+      ]);
+      expect(await saveAt(of, 60)).toEqual(saved({ outcome: 'unchanged', rows: 0 }));
+      // One of the two has a row of the next night.
+      await save((await evaluateLessons({ ...of, reviewPoint: endOf(61) })).rows.filter((row) => row.lesson!.interventionId === other));
+      await db.query('update pilot.behaviour_observations set deidentified_at = now(), athlete_id = $3 where organization_id = $1 and athlete_id = $2', [of.organizationId, of.athleteId, `anon_${randomUUID()}`]);
+      expect(await saveAt(of, 60)).toEqual(saved({ outcome: 'later_review_point_stands', rows: 0 }));
     });
 
     test('a row that says the same of the steps in another order, or is one of two current ones, is replaced', async () => {
@@ -839,6 +867,8 @@ describe('with both holds out of the way: what is saved, and the next night from
       expect(await saveAt(none, 50)).toEqual(saved({ outcome: 'nothing_to_save', rows: 0 }));
       expect(await saveAt(await subject({ org: NO_BAR_ORG }), 50)).toEqual(saved({ outcome: 'no_lesson_bar_in_force', rows: 0 }));
       await expect(saveLessons(none, { env: {} })).rejects.toThrow('KNOWLEDGE_LADDER_WRITER_OFF');
+      // It is put into a statement as it is.
+      for (const lockTimeoutMs of [0, 1.5, Number.NaN]) await expect(saveAt(none, 50, { lockTimeoutMs })).rejects.toThrow('KNOWLEDGE_LADDER_LOCK_TIMEOUT_INVALID');
     });
 
     // Each from another connection: after the judging, under the lock before the first insert, and after the last one. What the saved row
@@ -850,6 +880,10 @@ describe('with both holds out of the way: what is saved, and the next night from
       ['a revised review', true, (of, org) => db.query("update pilot.intervention_outcome_reviews set hypothesis_result = 'unresolved' where organization_id = $1 and execution_id = $2", [org, lessonOf(of)])],
       ['a corrected start', true, (of) => corrected(of, { actual_start: at(34), actual_end: at(34, '18:30:00') })],
       ['another lesson', false, (of) => execution(of, `other-${of.athleteId}`, { actual_start: at(40), actual_end: at(40, '18:30:00') })],
+      ['a visit', false, (of, org) => insert('attendance', { organization_id: org, attendance_id: randomUUID(), athlete_id: of.athleteId, attendance_date: dayOf(40), status: 'present' })],
+      ['the day the pattern was first established', false, (of, org) => db.query(
+        "update pilot.knowledge_ladder_snapshots set evidence_cutoff = $3 where organization_id = $1 and athlete_id = $2 and policy_kind = 'pattern_formation'", [org, of.athleteId, endOf(27)])],
+      ['a new lesson bar', true, (_of, org) => ratify(org, 'lesson')],
       ['a new pattern bar', true, (_of, org) => ratify(org, 'pattern')],
       ['the direction of the behaviour', false, (of, org) => db.query("update pilot.behaviour_keys set improvement_direction = 'increase' where organization_id = $1 and behaviour_key = $2", [org, of.behaviourKey])],
     ];
@@ -919,13 +953,12 @@ describe('with both holds out of the way: what is saved, and the next night from
       expect(rows[1].evaluation.takeBacks.map(({ sessionId }) => sessionId)).toEqual(expect.arrayContaining([49, 59].map((day) => `day:${dayOf(day)}`)));
     });
 
-    test('a row the table refuses at every try is an error and not busy', async () => {
-      const { of, org } = await worked();
-      const tries: number[] = [];
-      await expect(saveAt(of, 50, { beforeInsert: async (attempt) => { tries.push(attempt); await ratify(org, (['lesson', 'pattern', 'calibration'] as const)[attempt - 1]); } }))
-        .rejects.toMatchObject({ constraint: 'pilot_knowledge_ladder_snapshots_bar_in_force' });
-      expect(tries).toEqual([1, 2, 3]);
+    test('a connection lost while the rows are being saved fails that one save, and the next one is whole', async () => {
+      const { of } = await worked();
+      const cut = async () => { await db.query("select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and state = 'idle in transaction'"); };
+      await expect(saveAt(of, 50, { beforeLastRead: cut })).rejects.toMatchObject({ code: '57P01' });
       expect(await rowsOf(of)).toEqual([]);
+      expect(await saveAt(of, 50)).toEqual(saved({}));
     });
 
     test.each(['lesson', 'pattern', 'calibration'] as const)('the %s bar is replaced: the row with the label is left while it stands, and a relapse leaves one with no label', async (bar) => {
@@ -937,6 +970,18 @@ describe('with both holds out of the way: what is saved, and the next night from
       expect(await saveAt(of, 60)).toEqual(saved({}));
       expect(await saveAt(of, 61)).toEqual(saved({ outcome: 'unchanged', rows: 0 }));
       expect((await rowsOf(of)).map(({ label, current, evaluation }) => [label, current, evaluation.standing])).toEqual([['improved_after', false, 'standing'], [null, true, 'taken_back']]);
+    });
+
+    test('a label that no longer stands as high under a bar since replaced is not left, and no weaker one is written', async () => {
+      const { of, org } = await worked();
+      await saveAt(of, 50);
+      // As if the record had once given the next label too.
+      await db.query(`update pilot.knowledge_ladder_snapshots set lesson_label = 'likely_worked', evaluation = jsonb_set(evaluation, '{steps,1,state}', '"reached"')
+        where organization_id = $1 and policy_kind = 'athlete_lesson'`, [org]);
+      await ratify(org, 'calibration');
+      expect(await saveAt(of, 51)).toEqual(saved({}));
+      expect(await saveAt(of, 51)).toEqual(saved({ outcome: 'unchanged', rows: 0, standingUnderReplacedBars: 1 }));
+      expect((await rowsOf(of)).map(({ label, current, evaluation }) => [label, current, evaluation.standing])).toEqual([['likely_worked', false, 'standing'], [null, true, 'standing']]);
     });
 
     describe('a judging that runs out of time', () => {
@@ -961,6 +1006,20 @@ describe('with both holds out of the way: what is saved, and the next night from
         await ratify(org, 'calibration');
         expect(await saveAt(of, 51, SLOW)).toEqual(saved({ outcome: 'nothing_to_save', rows: 0, outOfTime: 1 }));
         expect(await rowsOf(of)).toMatchObject([{ label: 'improved_after', current: true }]);
+      });
+
+      test('each set of bars has the whole time, and an error is no time limit', async () => {
+        const { of, org } = await worked();
+        await saveAt(of, 50);
+        await ratify(org, 'calibration');
+        // Two judgings, of a part each.
+        let asked = 0;
+        await saveAt(of, 51, { dryRun: true, now: () => { asked += 1; return 0; } });
+        expect(await saveAt(of, 51, { now: clock(1), judgingLimitMs: Math.ceil(asked * 0.75) })).toEqual(saved({ outcome: 'unchanged', rows: 0, standingUnderReplacedBars: 1 }));
+        let left = 3;
+        const broken = () => { left -= 1; if (left < 0) throw new TypeError('made up'); return 0; };
+        await expect(saveAt(of, 51, { now: broken })).rejects.toThrow('made up');
+        expect(await rowsOf(of)).toHaveLength(1);
       });
 
       test('on a second try, by what the first had used, is busy and saves no code', async () => {
