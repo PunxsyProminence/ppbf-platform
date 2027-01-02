@@ -261,6 +261,13 @@ describe('the press', () => {
     await giving(list({ [HEAT]: 'h2' }), { limitRows: rowsOf({ [HEAT]: 'h1' }) });
     expect([screen.queryAllByRole('radio').length, screen.getAllByRole('checkbox').length]).toEqual([0, 1]);
     cleanup();
+    // Two of them are two questions.
+    await giving(list({ [HEAT]: 'h2', [SUPERVISION]: 's2' }, { athleteIsMinor: true }), { limitRows: rowsOf({ [HEAT]: 'h1', [SUPERVISION]: 's1' }) });
+    await act(async () => { fireEvent.click(screen.getAllByLabelText('It fits')[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByLabelText('It does not fit')[1]); });
+    expect(screen.getAllByRole('radio').map((each) => (each as HTMLInputElement).checked)).toEqual([true, false, false, true]);
+    expect(new Set(screen.getAllByRole('radio').map((each) => (each as HTMLInputElement).name)).size).toBe(2);
+    cleanup();
     // One that ended is not there to fit.
     await giving(list({}, { athleteIsMinor: true }), { limitRows: rowsOf({ [HEAT]: 'h1' }) });
     expect([screen.queryAllByRole('radio').length, screen.getAllByRole('checkbox').length]).toEqual([0, 1]);
@@ -272,6 +279,19 @@ describe('the press', () => {
     await tick('Go on without that number');
     await tap(PRESS);
     expect(last().body).toEqual(expect.objectContaining({ confirmations: [{ limit: DAYS, answer: 'confirmed' }] }));
+    // Of an adult the app asks for no such number.
+    cleanup();
+    await giving(list(), { limitRows: rowsOf({ [DAYS]: 'd1' }) });
+    expect([screen.queryByLabelText('Go on without that number'), screen.getByText('Not as it was when this was chosen')]).toEqual([null, expect.anything()]);
+  });
+
+  test('a limit set again between the refusal and the read after it: what the refusal said is not about that one', async () => {
+    const was = { [STAGE]: 'row-1' };
+    await giving(list(was), { limitRows: rowsOf(was) });
+    await tap(PRESS);
+    await last().reply(409, toConfirm({ limitRows: rowsOf(was), pastLimits: [{ limit: STAGE, highestAllowedStage: 'conditioned', optionLevel: 'open_sparring' }] }));
+    await last().reply(200, list({ [STAGE]: 'row-2' }));
+    expect([screen.queryByText('It goes over a limit a coach set'), screen.getByText('Not as it was when this was chosen')]).toEqual([null, expect.anything()]);
   });
 
   test('the route says look first: the limits are read again, each thing is asked, and an earlier answer stays while its limit does', async () => {
