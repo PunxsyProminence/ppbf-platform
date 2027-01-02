@@ -89,7 +89,7 @@ const tick = (label: string) => act(async () => { fireEvent.click(screen.getByLa
 const SEEN = 'I have seen this';
 const said = () => screen.getAllByRole('status').map((each) => each.textContent).at(-1);
 const buttons = () => screen.getAllByRole('button').map((each) => each.getAttribute('aria-label') ?? each.textContent);
-const NOT_KNOWN = 'No clear answer came back, so it is not known whether this was saved. Press “Send it again” to find out. It is saved once.';
+const NOT_KNOWN = 'No clear answer came back, so it is not known whether this was saved. Press “Send it again” to find out. It is saved once. If that never answers, reload the page. It may have been saved.';
 const LOOK_FIRST = 'Nothing was saved yet. This athlete’s limits were read again. Look at what is asked here, then press again.';
 
 test('one option: the words filled in, no reason picked, and everything the list showed goes with it', async () => {
@@ -353,6 +353,18 @@ describe('look first', () => {
     expect(screen.getAllByLabelText(SEEN)).toHaveLength(1);
   });
 
+  test('a second refusal that names the same limit again: it is asked once', async () => {
+    const rows = { [STAGE]: 'cap-2', [DAYS]: 'cap-2' };
+    await choosing();
+    await tap(SAVE);
+    for (const pastLimits of [[PAST_STAGE], [PAST_STAGE, PAST_DAYS]]) {
+      await last().reply(409, toConfirm({ limitRows: rowsOf(rows), pastLimits }));
+      await last().reply(200, list({ limits: limitsOf(rows) }));
+      if (pastLimits.length === 1) { await tick(SEEN); await tap(SAVE); }
+    }
+    expect(screen.getAllByLabelText(SEEN)).toHaveLength(2);
+  });
+
   test('a 7-day number set and ended again: going on without one is asked again, not remembered', async () => {
     const WITHOUT = 'Go on without that number';
     const option1 = option('Able', { spars: true, ...limited({ notOrdered: [{ reason: 'no_7_day_number' }] }) });
@@ -397,6 +409,21 @@ describe('look first', () => {
     await last().reply(409, { error: 'Nothing was saved.', code: 'IMPROVEMENT_LIMITS_STOP', reason: 'limits_not_set', missing: [SUPERVISION], unreadable: [] });
     await last().reply(200, list({ athleteIsMinor: true, limits: limitsOf({ [SUPERVISION]: 's-1' }) }));
     expect([said(), screen.getAllByRole('radio').length]).toEqual([LOOK_FIRST, 2]);
+  });
+
+  test('a limit that was seen, and then a stop: it is still asked, with its answer', async () => {
+    const rows = { [STAGE]: 'cap-2' };
+    await choosing();
+    await tap(SAVE);
+    await last().reply(409, toConfirm({ limitRows: rowsOf(rows), pastLimits: [PAST_STAGE] }));
+    await last().reply(200, list({ limits: limitsOf(rows) }));
+    await tick(SEEN);
+    await tap(SAVE);
+    await last().reply(409, { error: 'Nothing was saved.', code: 'IMPROVEMENT_LIMITS_STOP', reason: 'limits_unreadable', missing: [], unreadable: [SUPERVISION] });
+    await last().reply(200, list({ limits: limitsOf(rows) }));
+    expect([said(), screen.getByLabelText(SEEN)]).toEqual([LOOK_FIRST, expect.objectContaining({ checked: true })]);
+    await tap(SAVE);
+    expect(last().body.confirmations).toEqual([{ limit: STAGE, answer: 'confirmed' }]);
   });
 
   test.each<[string, (read: Asked) => Promise<void>]>([['no answer', (read) => read.lose()], ['the server failed', (read) => read.reply(500, {})], ['an answer the card cannot read', (read) => read.reply(200, list({ ordering: 'ranked' }))], ['too many requests', (read) => read.reply(429, { error: 'Too many.' })]])(
@@ -484,6 +511,17 @@ describe('one save', () => {
     expect([asked.length, screen.getByLabelText('What to work on: Made-up gap').matches(':disabled'), document.activeElement === screen.getByRole('button', { name: SAVE }), said()]).toEqual([sent, true, true, 'Saving...']);
     await last().reply(200, SAVED);
     expect(screen.getByLabelText('What to work on: Made-up gap')).toBeEnabled();
+  });
+
+  test('while a choice from a harder list is saved, the drill and level it is harder than cannot be changed', async () => {
+    await withList();
+    await tick('Look for something harder than a drill the athlete does now: Made-up gap');
+    await type('The drill and level now: Made-up gap', JSON.stringify({ lineage: 'l-Able', version: 1, demandLevel: 'B' }));
+    await tap(SHOW);
+    await last().reply(200, list({ harderThan: { lineage: 'l-Able', version: 1, demandLevel: 'B' } }));
+    await tap(CHOOSE);
+    await tap(SAVE);
+    expect(screen.getByLabelText('The drill and level now: Made-up gap')).toBeDisabled();
   });
 
   test('a page hidden meanwhile: nobody knows, and the same request goes again', async () => {

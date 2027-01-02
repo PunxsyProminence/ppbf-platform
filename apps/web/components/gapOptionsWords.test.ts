@@ -285,6 +285,12 @@ describe('an option', () => {
     expect(drawn.options.map((each) => each.key)).toEqual(['1C', '2A', '2B', '2C']);
     expect(drawn.drillsAtALevel.map((each) => each.words)).toEqual(['1, Harder (C)', '2, Easier (A)', '2, Standard (B)', '2, Harder (C)'].map((words) => `Slip and return, version ${words}`));
   });
+  test('one name and one level in two versions: each title says its version; at another level it does not', () => {
+    const at = (version: number, demandLevel: string) => option({ key: `${version}${demandLevel}`, identity: { kind: 'drill', lineage: 'slip', version, demandLevel } });
+    const drills = [1, 2].flatMap((version) => ['A', 'B'].map((level) => ({ lineage: 'slip', version, level, held: held() })));
+    expect(listed({ drills, options: [at(1, 'B'), at(2, 'B'), at(2, 'A')] }).options.map((each) => each.title).sort())
+      .toEqual(['Slip and return, Easier (A)', 'Slip and return, Standard (B), version 1', 'Slip and return, Standard (B), version 2']);
+  });
   test('a workout, each step with its own stop rules, and a step typed in words', () => {
     expect(listed({ options: [workout()] }).options[0]).toEqual({
       key: 'w', title: 'Made-up workout', stopRules: null, choosing: { option: { kind: 'workout', lineage: 'w', version: 1, demandLevel: null }, past: [], noSevenDayNumber: false, stops: [] },
