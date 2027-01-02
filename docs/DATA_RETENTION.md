@@ -420,8 +420,10 @@ document filed for the athlete can be named for them). What the athlete's medica
 word and its end date (`status` and `expiresAt` on a medical status entry, `medicalStatusOnFile` and
 `medicalStatusExpiresAt` on a recommendation or decision entry). The rest of each entry is kept. The check written
 each time a medical status is saved or refused (`pilot.shadow_authority_checks`, actions
-`shadow.medical_administrative_status.set.*`) holds the same beside the athlete's id, and is deleted.
-`pilot.audit_events` names
+`shadow.medical_administrative_status.set.*`) holds the same beside the athlete's id, and is deleted (receipt
+`medical_status_checks_deleted`); the checks of other actions stay. Not reached: an entry of a recommendation that
+another person decided, when the accounts that made it and set the status were purged before the athlete. Its rows went
+with those accounts, so nothing says whose it was, and the word stays there alone. `pilot.audit_events` names
 the athlete under those limit and observation ids, and an intervention record's row there pairs a decision id with
 the athlete. An entry is the athlete's by their id, their status's, their recommendation row's or their
 decision's. The trigger
@@ -553,8 +555,7 @@ queue is not in this table: it drops a deleted athlete's publications at once (v
 - Not yet built (its own build-list item): the SHADOW event, telemetry and authority-check
   lists (`shadowReadModels.ts` `listShadowEvents`, `listShadowTelemetry`,
   `listShadowAuthorityChecks`) still show, to an organization admin, entries whose payload names
-  a deleted athlete, such as an intake case's approve or reject event. The final purge deletes
-  the checks of a medical status and leaves the others. From 2026-10-05 those
+  a deleted athlete, such as an intake case's approve or reject event. From 2026-10-05 those
   entries carry the promoted athlete's id.
 
 **Stored files.** Deletion erases no stored file. The cleanup job, when it purges an athlete
