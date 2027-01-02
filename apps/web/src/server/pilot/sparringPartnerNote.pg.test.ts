@@ -888,7 +888,7 @@ describe('the coach-set sparring cap on a staff save (OD-2026-10-04-004: warn, n
     expect((await logContact(AS.coach(), MINOR, 3, 'contact_rounds')).body.cap_check).toEqual(over);
     expect((await logContact(AS.coach(), MINOR, null, 'contact_rounds')).body).not.toHaveProperty('cap_check');
     const fix = await post(AS.coach(), {
-      ...none.sent, value: 6, idempotencyKey: `${none.sent.idempotencyKey}-fix`, supersedesObservationId: none.body.observation.observationId,
+      ...none.sent, value: 6, idempotencyKey: `${none.sent.idempotencyKey}-fix`, supersedesObservationId: (none.body.observation as Json).observationId,
     });
     expect([fix.status, fix.body.cap_check]).toEqual([200, over]);
     expect(JSON.stringify((await logContact(AS.minor(), MINOR, 4, 'punch_absorbed')).body)).not.toMatch(/\bcap\b|cap_check/);
@@ -896,9 +896,9 @@ describe('the coach-set sparring cap on a staff save (OD-2026-10-04-004: warn, n
 
   test('contact not answered against a cap of no contact: not checked, never "over"; a gym admin is told as a coach is', async () => {
     await setCap(ORG, MINOR, 'none', null);
-    expect((await logContact(AS.coach(), MINOR, null)).body.cap_check.warnings).toEqual([expect.objectContaining({ kind: 'stage_not_recorded' })]);
+    expect((await logContact(AS.coach(), MINOR, null)).body.cap_check).toEqual({ warnings: [expect.objectContaining({ kind: 'stage_not_recorded' })] });
     const byAdmin = await logContact(AS.admin(), MINOR, 1);
-    expect([byAdmin.status, byAdmin.body.cap_check.warnings]).toEqual([200, [expect.objectContaining({ kind: 'stage_above_cap' })]]);
+    expect([byAdmin.status, byAdmin.body.cap_check]).toEqual([200, { warnings: [expect.objectContaining({ kind: 'stage_above_cap' })] }]);
   });
 
   test('no cap set, a cleared cap, another athlete\'s cap and another gym\'s: no warning', async () => {
