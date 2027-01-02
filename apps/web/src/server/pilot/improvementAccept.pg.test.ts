@@ -410,7 +410,7 @@ describe('what an acceptance stores', () => {
   test('another gym that holds the same drill ids changes nothing here', async () => {
     const athlete = await addAthlete('ath-ac-two-gyms');
     await addDrill('both-gyms', { contact: 'none', levels: [['A', 'none']], skill: 'SK-AC-02' });
-    await addDrill('both-gyms', { org: OTHER_GYM, contact: 'open_sparring', levels: [['A', 'open_sparring']], skill: 'SK-AC-02' });
+    await addDrill('both-gyms', { org: OTHER_GYM, contact: 'open_sparring', levels: [['A', 'open_sparring']], skill: 'SK-AC-02', cue: 'Theirs' });
     await addDrill('both-gyms', { org: OTHER_GYM, version: 2, skill: 'SK-AC-02' });
     await addGymDrill('g-both-gyms-theirs', 'both-gyms', true, OTHER_GYM);
     expect(await accept(await listFor(athlete), { option: drillAt('both-gyms', 'A') })).toEqual(expect.objectContaining({

@@ -90,8 +90,8 @@ const STORED = `row_id::text as row_id, draft_id::text as draft_id, athlete_id, 
 const STORED_FOR = `select ${STORED} from pilot.improvement_drafts
   where organization_id = $1 and ((draft_id = $2::uuid and row_kind = 'outcome') or request_key = $3)`;
 
-/** Refuses a field nobody reads, so a caller never believes one was kept. */
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+/** Refuses a field nobody reads, so a caller never believes one was kept. */
 function onlyThese(request: unknown, fields: readonly string[]): void {
   if (!isRecord(request)) throw new ValidationError('This request could not be read.', 'IMPROVEMENT_OUTCOME_REQUEST_INVALID');
   if (Object.keys(request).some((field) => !fields.includes(field))) {
@@ -387,7 +387,8 @@ function assertAcceptRequest(request: AcceptOptionRequest): void {
   if (typeof request.withoutSevenDayNumber !== 'boolean') throw invalid('Say whether the coach goes on without a 7-day number.', 'IMPROVEMENT_OPTION_CONFIRMATIONS_INVALID');
   // The lengths the recommendation route takes.
   for (const [text, most] of [[request.recommendationText, 4000], [request.expectedOutcome, 2000]] as const) {
-    if (typeof text !== 'string' || text.trim() === '' || text.length > most || text.includes(NUL)) {
+    if (typeof text === 'string' && text.includes(NUL)) throw invalid('A text has a character that cannot be saved.', 'IMPROVEMENT_OPTION_TEXT');
+    if (typeof text !== 'string' || text.trim() === '' || text.length > most) {
       throw invalid('Say what the coach will work on, in at most 4000 characters, and what they expect from it, in at most 2000.', 'IMPROVEMENT_OPTION_TEXT');
     }
   }
