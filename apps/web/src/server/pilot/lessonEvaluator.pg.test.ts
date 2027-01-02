@@ -1,11 +1,11 @@
 // Real PostgreSQL test for the lesson evaluator's reads and the rows its answers make (lessonEvaluator.ts, lessonRow.ts; issue
-// 3005's lesson-evaluator item, PRs 5b and 6b-1).
+// 3005's lesson-evaluator item, PRs 5b and 6b).
 //
 // What needs a real database to prove: which executions, reports, visits and snapshots the reads hand to the judging and which
 // they leave out; that all of them are of one snapshot, read-only; that a stored record is judged end to end; that no report
 // is read when the bars or the behaviour's direction already stop it; that no lesson row can be saved while lesson rows are held;
-// and, with both holds out of the way, that the table takes the row of every answer and the next night goes on from it. What the
-// judging makes of a record is lessonJudgement.test.ts.
+// and, with both holds out of the way, that the table takes the row of every answer and the next night goes on from it, and that the
+// saving keeps nothing judged from a record that has moved since. What the judging makes of a record is lessonJudgement.test.ts.
 //
 // Rows are seeded with triggers and foreign keys off (session_replication_role), because a pattern snapshot's own guard takes
 // its time from the clock and these lessons began months ago. The app's own connections have them on. Each test has an athlete
