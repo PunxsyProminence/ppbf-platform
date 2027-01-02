@@ -271,3 +271,51 @@ For one athlete and one behaviour, the record 8d judges, read in one REPEATABLE 
 - **Visits:** the days marked present, from the day of the first of those lessons to begin, one that names no behaviour too, to the review point. **The first reach:** the first `established` snapshot ever saved, though replaced since.
 - **Take-backs already saved:** none, because nothing stores them before PR 6.
 - When the bars or the direction stop the judging, or no lesson is on the behaviour, no report is read.
+
+## 9. The screen where a coach sees the lesson answer (design only)
+
+Nothing shows a lesson's answer today: `lessonEvaluator.ts` has no caller (`shadowChainWiring.test.ts` holds it). These are AI calls under OD-2026-12-20-003, for the owner's end-of-build review. Every state below is one the judging or the label step already returns; the screen adds none.
+
+**Where it sits.** On "What We Learned" (`/coach/intervention-review`), on that lesson's own card, as one line under "Learned", named **"What the readings show"**.
+
+- A coach already goes there to review a finished lesson, and the answer needs that review (`OUTCOME_NOT_HUMAN_REVIEWED`).
+- It is staff only, and its route already checks the coach's access to each athlete (`intervention-review/route.ts:60`, `:71`, `:80`). Lessons are staff only by OD-2026-10-17-022, ruling 2. No new page, role or door.
+- Not on the knowledge page, which has an admin door (`buildingMap.ts:740`). Not beside a gap's before and after, which another bar judges (`SHADOW_U5_DID_IT_WORK_DESIGN.md`, section 6).
+- It shows saved answers only. Opening the page judges nothing.
+
+**The coach reviews first.** Until a review stands, the line says only that one is missing. An answer shown before it could steer the review that the judging then counts.
+
+**What it says.** One sentence, then at most one reason.
+
+| State | Words |
+| --- | --- |
+| No lesson bar in force, or it is refused | "Lessons are not being judged yet. No standard for them is switched on." (U5, section 6) |
+| The behaviour is better when it shows more often | "Lessons on a behaviour we want to see more often are not judged yet." |
+| `NO_LOOK_YET` | "Too early to say. It needs {n} sessions after the lesson." The server gives the number; the screen holds no threshold. |
+| The record lacks something the judging needs (the behaviour, the setting trained, the start, a linked decision) | "Not judged. The record does not say {what is missing}." |
+| `review_missing` | "The readings are in. Record your review first." |
+| Outside the tested range, or dates that contradict each other | "Not judged. This record is outside what the rule was tested on." or "Not judged. A session has readings on more than one day." |
+| Looked at, and no label for any other reason | "Not enough evidence that it helped. That does not mean it did not help." |
+| A label stands | The owner's own words: "Improved after lesson", "Likely worked" or "Worked, replicated" (OD-2026-10-17-027, ruling 2). Under it: "The readings were better after the lesson. This does not show that the lesson was the cause." |
+| A label was taken back | "{Label}, until {day}. The later readings no longer show it." |
+| `watch_ended` | "{Label}, at the check on {day}. No longer checked, because another lesson on this behaviour started." |
+| A reason code the screen does not know | "Not judged." and nothing else |
+
+- **After a correction** the line shows the new answer and "Judged again on {day}, after a correction." The older answer moves to a closed list, "Earlier answers", and is never shown as current. A withdrawn answer goes there too.
+- **Read `standing` before `decision`** (8a). With `datesMoved`, no reason or day from that answer is shown (8d): the line says "A session has readings on more than one day."
+- **Near the labels, once:** "In our test with made-up athletes nobody earned 'Likely worked', so expect to see it almost never. 'Worked, replicated' cannot be reached under today's rules. This says nothing about your lesson." (`SHADOW_REPEAT_LESSON_DESIGN.md`, section 6)
+
+**What it never says.**
+
+- The words of U5's section 4.5: "worked", "didn't work", "failed", "regressed", "declined", "no effect", "ineffective", "proved", "caused". The one exception is the owner's two labels, whole and unchanged.
+- That the athlete got worse, or that a coach did anything wrong.
+- A number from the tests (NAP, tau, a p-value), a score, a percentage or a confidence.
+- A ranking or a comparison of lessons, coaches or athletes. Which coach coded which reading.
+- Anything to an athlete, a parent or a public page.
+- What to do next. The answer starts nothing and changes no plan.
+
+**How the build is checked.** A test holds the words of every state and the list above. A database test takes three lessons through the real routes: one that helped, one without enough evidence, and one corrected later. Each must end in the right line on this screen.
+
+**For the owner to choose:** nothing found. The labels and who sees them are already the owner's rulings (OD-2026-10-17-027, OD-2026-10-17-022).
+
+Checked: `OWNER_DECISIONS.md`, `SHADOW_U5_DID_IT_WORK_DESIGN.md`, `SHADOW_REPEAT_LESSON_DESIGN.md`, `SHADOW_IMPROVE_DESIGN.md`, `SHADOW_LESSON_BAR_V2.md`, and the code named above.
