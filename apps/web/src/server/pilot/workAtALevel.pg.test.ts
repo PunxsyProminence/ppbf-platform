@@ -189,7 +189,7 @@ beforeAll(async () => {
   await addDrill('free', 'light_technical', { A: 'none', B: 'open_sparring' });
   await sql(`insert into pilot.drills (organization_id, drill_id, name, category, focus, cues, active) values
     ($1, 'gym-own', 'gym-own', 'footwork', 'Focus.', '{cue}', true), ($1, 'gym-old', 'gym-old', 'footwork', 'Focus.', '{cue}', false)`, [GYM]);
-  for (const [name, level] of [['jab', 'C'], ['jab', 'B'], ['jab', null], ['two', 'C']] as const) await addWorkout(name, level);
+  for (const [name, level] of [['jab', 'C'], ['jab', 'B'], ['jab', null], ['two', 'C'], ['spar', 'A']] as const) await addWorkout(name, level);
   for (const [id, text, at] of [['every', 'Every drill.', null], ['light', 'Light work.', ['light_technical']], ['both', 'Light work and sparring.', ['light_technical', 'controlled_sparring']],
     ['spar', 'Sparring.', ['controlled_sparring', 'open_sparring']], ['open', 'Open sparring.', ['open_sparring']], ['none', 'No contact.', ['none']],
     // Only the other gym's C is at this level.
@@ -287,6 +287,17 @@ describe('a workout\'s step', () => {
     const step = await stepOf(workout(free, 'wt-jab-C'));
     expect(await sql('select a.demand_level, s.scale_level from pilot.drill_assignments a join pilot.workout_issue_steps s using (organization_id, assignment_id) where assignment_id = $1', [step]))
       .toEqual([{ demand_level: null, scale_level: 'C' }]);
+  });
+
+  test('brings the athlete\'s app notes when it spars only at its level, kept under the workout; below that, none', async () => {
+    for (const [template, notes] of [['wt-jab-C', true], ['wt-jab-B', false], ['wt-jab-none', false], ['wt-spar-A', true]] as const) {
+      const athlete = await addAthlete();
+      const { status, body } = await send('workouts', 'coach', '', { template_id: template, athlete_id: athlete });
+      const keys = (body.app_notes as { notes: Array<{ key: string }> } | undefined)?.notes.map((note) => note.key);
+      expect([template, status, 'app_notes' in body, keys?.includes('no_current_physical')]).toEqual([template, 201, notes, notes ? true : undefined]);
+      expect(await sql('select distinct source_kind, source_id from pilot.app_note_events where athlete_id = $1', [athlete]))
+        .toEqual(notes ? [{ source_kind: 'workout_issue', source_id: body.issue_id }] : []);
+    }
   });
 
   test('at a level the drill does not have is issued as today', async () => {

@@ -2043,8 +2043,8 @@ describe('the levels an issue hands over (issueWorkoutTemplateWithLevels)', () =
   test('an issue written now: each step\'s stored level by its item, a step resolved to its lineage head included, and the same result', async () => {
     given({
       items: [
-        item(1, { contact_level: 'controlled_sparring', duration_minutes: null }),
-        item(2, { drill_id: 'ref-old', head_drill_id: 'ref-2', uses_older_drill_version: true, contact_level: 'light_technical' }),
+        item(1, { contact_level: 'controlled_sparring', duration_minutes: null, scale_level: 'C' }),
+        item(2, { drill_id: 'ref-old', head_drill_id: 'ref-2', uses_older_drill_version: true, contact_level: 'light_technical', scale_level: null }),
       ],
       library: {
         'ref-1': { state: 'operational', operational: 'op-1' },
@@ -2052,11 +2052,12 @@ describe('the levels an issue hands over (issueWorkoutTemplateWithLevels)', () =
       },
     });
 
-    const { result, stepLevels } = await issueWorkoutTemplateWithLevels(PARAMS);
+    const { result, stepLevels, scaleLevels } = await issueWorkoutTemplateWithLevels(PARAMS);
 
     expect(result.outcome).toBe('issued');
     expect(Object.keys(result).sort()).toEqual(['adopted', 'issue_id', 'outcome', 'steps', 'template', 'untested', 'updated']);
     expect(stepLevels).toEqual(new Map([['wti_1', 'controlled_sparring'], ['wti_2', 'light_technical']]));
+    expect(scaleLevels).toEqual(new Map([['wti_1', 'C'], ['wti_2', null]]));
     // Every issued step has its level.
     expect(result.outcome === 'issued' && result.steps.every((step) => stepLevels?.has(step.item_id))).toBe(true);
   });
@@ -2064,10 +2065,10 @@ describe('the levels an issue hands over (issueWorkoutTemplateWithLevels)', () =
   test('a refusal hands over no levels', async () => {
     given({ items: [item(1, { drill_id: null, free_text_drill: 'Shadow boxing' })] });
 
-    const { result, stepLevels } = await issueWorkoutTemplateWithLevels(PARAMS);
+    const { result, stepLevels, scaleLevels } = await issueWorkoutTemplateWithLevels(PARAMS);
 
     expect(result.outcome).toBe('refused');
-    expect(stepLevels).toBeNull();
+    expect([stepLevels, scaleLevels]).toEqual([null, null]);
   });
 
   test('a repeat of a request already issued hands over no levels: nothing was written now', async () => {
