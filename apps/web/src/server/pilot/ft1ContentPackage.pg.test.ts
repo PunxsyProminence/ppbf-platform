@@ -390,26 +390,31 @@ const CAMP_REUSE_PAGES = [
   'wtp_cab1866257f7c6', 'wtp_d73185e2f7d8b8', 'wtp_d965c3e8b300a5', 'wtp_e4f283a353a62f',
 ];
 /**
- * Lanes WORKOUTS-1 to -4 (2026-12-28 and 29) rewrote these 28 one-line pages in place: First 90 Days weeks 1 to 4, Phase 1
- * Scenario A, and the Phase 3 and Phase 4 weeks. The ones pinned second reuse lane W4-8 drills as those lanes' own choice.
+ * Lanes WORKOUTS-1 to -4 (2026-12-28 and 29) rewrote 28 of these pages in place: First 90 Days weeks 1 to 4, Phase 1
+ * Scenario A, and the Phase 3 and Phase 4 weeks. WORKOUTS-5 added 14 new pages, First 90 Days weeks 5 to 12. The ones pinned second reuse lane W4-8 drills as those lanes' own choice.
  * Their items labels carry the lanes' mark and no drill_id label. Strip them as for BT-1.
  */
 const WORKOUTS_DRAFT = 'AI draft, lane WORKOUTS';
 const WORKOUTS_PAGES = [
-  'wtp_010bb6fbf7c731', 'wtp_060d401d23d474', 'wtp_06679961df65bb', 'wtp_08589f20aec776',
-  'wtp_08e72f7394aefe', 'wtp_10c6082f9d5089', 'wtp_15fd46693aae7e', 'wtp_1745f8a78ac098',
-  'wtp_1881d8b08576e5', 'wtp_1e77dabdfa54f8', 'wtp_23849b29f8592f', 'wtp_2759a2e4865091',
-  'wtp_305c9d8653ae3c', 'wtp_588adc80b308df', 'wtp_58f38298573058', 'wtp_5df3589b9085d2',
-  'wtp_650f015252583e', 'wtp_66bc4949709320', 'wtp_6bd117a9ae1263', 'wtp_70dc2415bd2c93',
-  'wtp_7e4b1fcacf2a9b', 'wtp_84cb2cf887a94a', 'wtp_aa6e79d35d0ec7', 'wtp_b52e6a56afea4b',
-  'wtp_c90799996823b7', 'wtp_cfa42f86002f98', 'wtp_e33a4f20bca215', 'wtp_f448464103ec0a',
+  'wtp_010bb6fbf7c731', 'wtp_05c50a65c2eb91', 'wtp_060d401d23d474', 'wtp_06679961df65bb',
+  'wtp_08589f20aec776', 'wtp_08e72f7394aefe', 'wtp_10c6082f9d5089', 'wtp_15fd46693aae7e',
+  'wtp_1745f8a78ac098', 'wtp_1881d8b08576e5', 'wtp_1e77dabdfa54f8', 'wtp_23849b29f8592f',
+  'wtp_266f4dd4cdb8fa', 'wtp_2759a2e4865091', 'wtp_305c9d8653ae3c', 'wtp_588adc80b308df',
+  'wtp_58f38298573058', 'wtp_5df3589b9085d2', 'wtp_650f015252583e', 'wtp_66bc4949709320',
+  'wtp_6bd117a9ae1263', 'wtp_7010aae52d458a', 'wtp_703311c81d5b11', 'wtp_70dc2415bd2c93',
+  'wtp_74c5efd8087f6d', 'wtp_780bd8e26a8410', 'wtp_7a25b80deaf1ad', 'wtp_7b5ca4387d2337',
+  'wtp_7e4b1fcacf2a9b', 'wtp_84cb2cf887a94a', 'wtp_8d73089cbffe40', 'wtp_aa6e79d35d0ec7',
+  'wtp_b52e6a56afea4b', 'wtp_c90799996823b7', 'wtp_cfa42f86002f98', 'wtp_dc039c192304f8',
+  'wtp_dc5dd23d5a0049', 'wtp_de140e471eb5a4', 'wtp_df6bc214c71bf4', 'wtp_e33a4f20bca215',
+  'wtp_e87b916182739e', 'wtp_f448464103ec0a',
 ];
 const WORKOUTS_REUSE_PAGES = [
   'wtp_010bb6fbf7c731', 'wtp_060d401d23d474', 'wtp_06679961df65bb', 'wtp_08589f20aec776',
-  'wtp_10c6082f9d5089', 'wtp_15fd46693aae7e', 'wtp_2759a2e4865091', 'wtp_588adc80b308df',
-  'wtp_58f38298573058', 'wtp_650f015252583e', 'wtp_6bd117a9ae1263', 'wtp_70dc2415bd2c93',
-  'wtp_7e4b1fcacf2a9b', 'wtp_b52e6a56afea4b', 'wtp_cfa42f86002f98', 'wtp_e33a4f20bca215',
-  'wtp_f448464103ec0a',
+  'wtp_10c6082f9d5089', 'wtp_15fd46693aae7e', 'wtp_266f4dd4cdb8fa', 'wtp_2759a2e4865091',
+  'wtp_588adc80b308df', 'wtp_58f38298573058', 'wtp_650f015252583e', 'wtp_6bd117a9ae1263',
+  'wtp_70dc2415bd2c93', 'wtp_74c5efd8087f6d', 'wtp_7e4b1fcacf2a9b', 'wtp_8d73089cbffe40',
+  'wtp_b52e6a56afea4b', 'wtp_cfa42f86002f98', 'wtp_dc5dd23d5a0049', 'wtp_de140e471eb5a4',
+  'wtp_e33a4f20bca215', 'wtp_e87b916182739e', 'wtp_f448464103ec0a',
 ];
 /**
  * The P1CONTENT-1 pages whose lane W4-8 (and lane HW) links are the lane's own choice, new pages and rewrites alike:
