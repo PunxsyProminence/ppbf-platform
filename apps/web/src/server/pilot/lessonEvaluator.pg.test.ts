@@ -1171,6 +1171,32 @@ describe('with both holds out of the way: what is saved, and the next night from
         expect(await rowsOf(of)).toHaveLength(1);
       });
 
+      test('the caller\'s own limit stops a judging wherever it is asked, with the caller\'s error, and saves nothing', async () => {
+        const { of } = await worked();
+        let asked = 0;
+        expect(await saveAt(of, 50, { dryRun: true, mayGoOn: () => { asked += 1; } })).toEqual(saved({ outcome: 'would_write' }));
+        expect(asked).toBeGreaterThan(10);
+        class Over extends Error {}
+        for (const last of [0, Math.floor(asked / 2), asked - 1]) {
+          let left = last;
+          await expect(saveAt(of, 50, { mayGoOn: () => { if (left === 0) throw new Over(); left -= 1; } })).rejects.toBeInstanceOf(Over);
+        }
+        expect(await rowsOf(of)).toEqual([]);
+        expect(await saveAt(of, 50, { mayGoOn: () => undefined })).toEqual(saved({}));
+      });
+
+      test('the answer counts what each lesson got: looked at, its review missing, or why there was no look; and no label', async () => {
+        const { of, org } = await worked();
+        expect(await saveAt(of, 50)).toEqual(saved({ answers: { looked: 1 } }));
+        await execution(of, `next-${of.athleteId}`, { actual_start: at(52), actual_end: at(52, '18:30:00') });
+        expect(await saveAt(of, 53, { dryRun: true })).toMatchObject({ answers: { looked: 1, NO_LOOK_YET: 1 } });
+        await db.query("update pilot.intervention_outcome_reviews set status = 'superseded' where execution_id = $1", [lessonOf(of)]);
+        expect(await saveAt(of, 53, { dryRun: true })).toMatchObject({ answers: { review_missing: 1, NO_LOOK_YET: 1 } });
+        // With no lesson bar in force nothing is judged, so nothing is counted.
+        await db.query("update pilot.learning_policies set status = 'superseded' where organization_id = $1 and policy_kind = 'athlete_lesson'", [org]);
+        expect(await saveAt(of, 53, { dryRun: true })).toEqual(saved({ outcome: 'no_lesson_bar_in_force', rows: 0, answers: {} }));
+      });
+
       test('on a second try, by what the first had used, is busy and saves no code', async () => {
         const { of, org } = await worked();
         await saveAt(of, 50);
