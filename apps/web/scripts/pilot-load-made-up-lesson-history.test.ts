@@ -95,6 +95,7 @@ describe('the workflow', () => {
     expect(code.split('\n').filter((line) => /organization_id|ORGANIZATION_ID|GYM|GITHUB_ENV.*GYM/.test(line)).map((line) => line.trim())).toEqual([
       'organization_id:',
       `GYM="$(node -p 'JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).inputs.organization_id')"`,
+      String.raw`case "$GYM" in *[$'\n\r%']*) echo "::error::That is not a gym's id."; exit 1 ;; esac`,
       'echo "::add-mask::$GYM"',
       'PPBF_MADE_UP_HISTORY_ORGANIZATION_ID="$GYM" npm --silent --prefix apps/web run pilot:load-made-up-lesson-history',
     ]);

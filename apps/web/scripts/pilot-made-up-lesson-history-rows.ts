@@ -53,7 +53,8 @@ export interface AthleteLine {
   readonly saved_standing: string;
   /**
    * Whether both bars of the first saved "established" standing are still in force; null when none is saved. A lesson begun under
-   * that standing can carry a label only while they are (knowledge_ladder_established_when_begun, lesson_start migration).
+   * that standing can carry a label only while they are (knowledge_ladder_established_when_begun, lesson_start migration). One begun
+   * after a later save stands on that one's bars, and this does not speak of it.
    */
   readonly first_saved_bars_in_force: boolean | null;
 }

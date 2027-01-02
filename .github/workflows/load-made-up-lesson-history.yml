@@ -15,8 +15,12 @@
 #   * The log is public. The gym's id is masked before anything can print it.
 #
 # AFTER AN APPLY, run knowledge-ladder-save.yml by hand with staging and APPLY:
-# its schedule does not save the test site. A lesson can start once that run has
-# saved.
+# its schedule does not save the test site. While the app's ladder switch is off
+# that run ends green and saves nothing. A lesson can start once it has saved.
+#
+# ONE CHECK TURNS RED AND STAYS RED. Nobody can sign in as the two made-up
+# coaches, on purpose, so the stranded-guardians check of run-checks.yml lists
+# them. It prints account ids and the gym's id, in a public log.
 #
 # FROM THAT FIRST SAVE UNTIL THE LESSON IS JUDGED, about 15 days:
 #   * Put no new pattern or calibration bar in force in that gym. A lesson can
@@ -25,12 +29,11 @@
 #     the first saved "established" standing still are.
 #   * Leave the two made-up coaches and their memberships active. Every later
 #     report needs them, and each made-up athlete's coach is one of them.
-#   * Nobody can sign in as them, on purpose. So the stranded-guardians check of
-#     run-checks.yml lists the two, by id, and is red for this database.
 #
 # TAKING IT AWAY: delete the made-up athletes in the app and retire the made-up
 # behaviour; this gym can then not be loaded again. The retention purge later
 # removes the athletes and keeps their reports without an athlete's name or id.
+# The two coaches stay.
 #
 # The `staging` environment and its credential, and the launch job, are
 # go-back-check.yml's. Read that file's note on what the credential can reach.
@@ -125,13 +128,15 @@ jobs:
         uses: ./.github/actions/db-preflight
 
       # GitHub prints a step's env: in the public log, so the gym is read from the
-      # event itself and masked, and is never in an env: block.
+      # event itself and masked, and is never in an env: block. A mask covers one
+      # line and reads % as an escape, so an id with either is refused.
       - name: Load The Made-Up History
         env:
           PPBF_MADE_UP_HISTORY_ATHLETES: ${{ inputs.athletes }}
           PPBF_MADE_UP_HISTORY_APPLY: ${{ inputs.apply == 'APPLY' }}
         run: |
           GYM="$(node -p 'JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).inputs.organization_id')"
+          case "$GYM" in *[$'\n\r%']*) echo "::error::That is not a gym's id."; exit 1 ;; esac
           echo "::add-mask::$GYM"
           PPBF_MADE_UP_HISTORY_ORGANIZATION_ID="$GYM" npm --silent --prefix apps/web run pilot:load-made-up-lesson-history
 
