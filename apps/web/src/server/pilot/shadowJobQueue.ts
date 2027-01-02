@@ -354,7 +354,7 @@ export const SHADOW_CONTEXT_CONTRACT_FINGERPRINTS: readonly { version: number; s
   // A stopped message's disclosure alert is owed from the early access check; context unchanged.
   { version: 61, sha256: '8732d7da50fd3abbc4162fe7cf4e6ddda247ea95a80ea090ec41ce261cad34e7' },
   // An emergency gets the safety answer past the chat limits and an unready runtime; context unchanged.
-  { version: 62, sha256: 'efcc069836de4df92fe67c326f82990c8b58fab5b8ddb56a532cd91fabd9e7c1' },
+  { version: 62, sha256: 'e14411d52727b99b66a468702b227f57e3d3939a4bb0bc251a36a7d97ac97063' },
 ];
 
 export type JobStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';

@@ -1191,8 +1191,9 @@ async function handleShadowChat(
     // it too, and refuse everything but an emergency (point 1): one they
     // stopped arrives here with that failure remembered (stoppedBy), and is
     // answered here. That buys no exemption: the answer is one fixed line, no
-    // model is called, the message counts like any other, and the review row
-    // and the alert have bounds of their own.
+    // model is called, the message counts like any other stopped one, and the
+    // review row and the alert have bounds of their own (the row's needs the
+    // counter; without it the row is written).
     //
     // Everything BELOW this line is a capability or cost refusal: which SHADOW
     // mode you may run, whether the worker for it is configured, whether you

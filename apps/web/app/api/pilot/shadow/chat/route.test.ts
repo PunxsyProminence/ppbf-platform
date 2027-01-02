@@ -3581,7 +3581,8 @@ describe('SHADOW pre-generation safety precedence', () => {
   // OD-2026-09-30-005, point 1. Until this was built these tests pinned the
   // opposite: an emergency past a limit read "Too many SHADOW requests". What
   // the limits protect is still protected: no model is called, the message is
-  // counted, and the review row and the alert have bounds of their own.
+  // counted like any other stopped one, and the review row and the alert have
+  // bounds of their own.
   describe('an emergency is answered whatever stopped it', () => {
     const SENTENCE = 'Potential emergency: stop participation and contact local emergency services or an onsite licensed medical professional now.';
     const WITHHELD_BY_BOUNDARY = 'A SHADOW chat request was withheld by the pre-generation safety boundary.';
@@ -3623,7 +3624,7 @@ describe('SHADOW pre-generation safety precedence', () => {
     });
 
     describe.each(STOPS)('%s', (_name, stop, stoppedStatus, counted) => {
-      it.each(['athlete', 'parent', 'coach'] as const)('%s: an emergency reads the exact sentence, and is counted', async (role) => {
+      it.each(['athlete', 'parent', 'coach'] as const)('%s: an emergency reads the exact sentence, and counts like any other stopped message', async (role) => {
         for (const message of ["I can't breathe", 'I passed out at practice', URGENT_MESSAGE]) {
           mockEnforceRateLimit.mockClear();
           mockQueueHumanReview.mockClear();
