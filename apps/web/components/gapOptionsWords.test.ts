@@ -96,8 +96,8 @@ const SLIP_C = { lineage: 'slip', version: 2, demandLevel: 'C' };
 const NOTES: Record<GatherNote['note'], [Row, string]> = {
   energy_has_no_skill_code: [{}, 'Energy has no skill to match, so only what is in this athlete’s earlier work on it is listed.'],
   uncoded_drills: [{ count: 4 }, 'Drills in the library with no skill set, so they could not be matched: 4.'],
-  linked_drill_has_no_current_version: [{ lineage: 'x' }, 'A drill linked as an easier or harder option has no current version, so it was not brought in.'],
-  linked_drill_hidden: [{ lineage: 'x' }, 'A drill linked as an easier or harder option is hidden in the Drill Library, so it was not brought in.'],
+  linked_drill_has_no_current_version: [{ lineage: 'x' }, 'One or more drills linked as an easier or harder option have no current version, so they were not brought in.'],
+  linked_drill_hidden: [{ lineage: 'x' }, 'One or more drills linked as an easier or harder option are hidden in the Drill Library, so they were not brought in.'],
   no_demand_level_above: [{ demandLevel: 'C' }, 'There is no level above Harder (C).'],
   next_demand_level_not_on_drill: [SLIP_C, 'Slip and return has no level Harder (C).'],
   next_demand_level_hidden: [SLIP_C, 'The next level up, Harder (C), was not brought in: the drill is hidden in the Drill Library.'],
@@ -151,6 +151,10 @@ describe('each code in plain words', () => {
   });
   test.each(entries(NOTES))('about the list: %s', (note, [row, words]) => {
     expect(listed({ notes: [{ note, ...row }] }).notes).toEqual([note === 'uncoded_drills' ? { text: words, href: '/coach/drills' } : { text: words }]);
+  });
+  test('one thing said twice is one sentence, and no drill without a skill is not said', () => {
+    const hidden = { note: 'linked_drill_hidden', lineage: 'x' };
+    expect(listed({ notes: [hidden, { ...hidden, lineage: 'y' }, { note: 'uncoded_drills', count: 0 }] }).notes).toEqual([{ text: NOTES.linked_drill_hidden[1] }]);
   });
   test('cue and authorization are said where they are needed, and nowhere else', () => {
     const CUE = 'It has no coaching cue. It needs one before it can be used.';
@@ -235,10 +239,17 @@ describe('what stands above the list', () => {
 describe('an option', () => {
   test('a drill, whole', () => {
     expect(first()).toEqual({
-      key: 'slip-b', title: 'Slip and return', steps: [], stopRules: ['Stop if they turn away.', 'Stop on any injury.'],
-      lines: ['Drill, version 2, Standard (B).', 'Contact: Light technical contact.', 'At this level: A partner throws one jab.', 'Your gym runs it.',
+      key: 'slip-b', title: 'Slip and return, Standard (B)', steps: [], stopRules: ['Stop if they turn away.', 'Stop on any injury.'],
+      lines: ['Drill, version 2.', 'Contact: Light technical contact.', 'At this level: A partner throws one jab.', 'Your gym runs it.',
         'Why it is here: Its skill matches what you are working on.', 'Not tried yet.'],
     });
+  });
+  test('a drill at three levels, in two versions: easier, standard, harder, the older version first', () => {
+    const at = (version: number, demandLevel: string) => option({ key: `${version}${demandLevel}`, identity: { kind: 'drill', lineage: 'slip', version, demandLevel } });
+    const drills = [1, 2].flatMap((version) => ['A', 'B', 'C'].map((level) => ({ lineage: 'slip', version, level, held: held() })));
+    const drawn = listed({ drills, options: [at(2, 'C'), at(2, 'B'), at(1, 'C'), at(2, 'A')] });
+    expect(drawn.options.map((each) => each.key)).toEqual(['1C', '2A', '2B', '2C']);
+    expect(drawn.drillsAtALevel.map((each) => each.words)).toEqual(['1, Harder (C)', '2, Easier (A)', '2, Standard (B)', '2, Harder (C)'].map((words) => `Slip and return, version ${words}`));
   });
   test('a workout, each step with its own stop rules, and a step typed in words', () => {
     expect(listed({ options: [workout()] }).options[0]).toEqual({
@@ -254,7 +265,7 @@ describe('an option', () => {
   test('a version the gym no longer has: its name, contact and stop rules are not known, never none', () => {
     const gone = [{ lineage: 'slip', version: 2, level: 'B', held: null }];
     const NOT = ['Not known: your gym no longer has this version.'];
-    expect(first({ name: null }, { drills: gone })).toEqual(expect.objectContaining({ title: 'A drill your gym no longer has', stopRules: NOT }));
+    expect(first({ name: null }, { drills: gone })).toEqual(expect.objectContaining({ title: 'A drill your gym no longer has, Standard (B)', stopRules: NOT }));
     expect(listed({ options: [workout()], drills: gone }).options[0].steps[0]).toEqual(expect.objectContaining({
       title: 'Step 1: a drill your gym no longer has, version 2, Standard (B)', stopRules: NOT, lines: ['Contact: not known.', 'Your gym runs it.'] }));
   });
@@ -270,7 +281,7 @@ describe('an option', () => {
     const drills = ['A', 'B', null].map((level) => ({ lineage: 'slip', version: 2, level, held: held() }));
     const past = { limits: limits({ pastLimits: [{ limit: 'max_hard_open_sessions_per_7_days', most: 1 }] }) };
     const drawn = listed({ drills, options: [named('Zig'), named('able', at('A')), workout({ name: 'Mid' }), named('None', at(null))], pastALimit: [named('Yaw', past), named('Box', past)] });
-    expect([drawn.options.map((each) => each.title), drawn.pastALimit.map((each) => each.title)]).toEqual([['able', 'Mid', 'None', 'Zig'], ['Box', 'Yaw']]);
+    expect([drawn.options.map((each) => each.title), drawn.pastALimit.map((each) => each.title)]).toEqual([['able, Easier (A)', 'Mid', 'None, no level', 'Zig, Standard (B)'], ['Box, Standard (B)', 'Yaw, Standard (B)']]);
     expect(drawn.drillsAtALevel).toEqual(['able, version 2, Easier (A)', 'Box, version 2, Standard (B)', 'Yaw, version 2, Standard (B)', 'Zig, version 2, Standard (B)']
       .map((words) => ({ words, sent: JSON.stringify({ lineage: 'slip', version: 2, demandLevel: words.startsWith('able') ? 'A' : 'B' }) })));
   });

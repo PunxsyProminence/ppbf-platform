@@ -116,8 +116,8 @@ const records = (from: Row) => (whole(from.count) === 1 ? '1 earlier record' : `
 const NOTES: Words<GatherNote['note']> = {
   energy_has_no_skill_code: 'Energy has no skill to match, so only what is in this athlete’s earlier work on it is listed.',
   uncoded_drills: (from) => `Drills in the library with no skill set, so they could not be matched: ${whole(from.count)}.`,
-  linked_drill_has_no_current_version: 'A drill linked as an easier or harder option has no current version, so it was not brought in.',
-  linked_drill_hidden: 'A drill linked as an easier or harder option is hidden in the Drill Library, so it was not brought in.',
+  linked_drill_has_no_current_version: 'One or more drills linked as an easier or harder option have no current version, so they were not brought in.',
+  linked_drill_hidden: 'One or more drills linked as an easier or harder option are hidden in the Drill Library, so they were not brought in.',
   no_demand_level_above: (from) => `There is no level above ${wordOf(LEVELS, from.demandLevel)}.`,
   next_demand_level_not_on_drill: (from, nameOf) => `${sentence(nameOf(from.lineage)).slice(0, -1)} has no level ${wordOf(LEVELS, from.demandLevel)}.`,
   next_demand_level_hidden: (from) => `The next level up, ${wordOf(LEVELS, from.demandLevel)}, was not brought in: the drill is hidden in the Drill Library.`,
@@ -242,9 +242,9 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
     const current = option.currentVersion === null ? null : whole(option.currentVersion);
     return {
       key: text(option.key),
-      title: option.name === null ? `A ${kind.toLowerCase()} your gym no longer has` : text(option.name),
+      title: `${option.name === null ? `A ${kind.toLowerCase()} your gym no longer has` : text(option.name)}${drill ? `, ${level ?? 'no level'}` : ''}`,
       lines: [
-        `${kind}, version ${whole(identity.version)}${drill ? `, ${level ?? 'no level'}` : ''}.`,
+        `${kind}, version ${whole(identity.version)}.`,
         // A hidden drill has no current version in the list either: hidden is what is said of it.
         current === null ? (drill && drill.hidden !== false ? '' : 'It has no current version.') : current === identity.version ? '' : `The current version is ${current}.`,
         `Contact${workout ? ', the most in any step' : ''}: ${limits.contactLevel === 'not_known' ? 'not known' : wordOf(CONTACT, limits.contactLevel)}.`,
@@ -259,7 +259,11 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
       steps: workout ? rows(workout.steps).map(stepInWords) : [],
     };
   };
-  const byName = (x: DrawnOption, y: DrawnOption) => x.title.localeCompare(y.title) || x.lines[0].localeCompare(y.lines[0]);
+  // By name; one drill's versions and levels stay together, A to C.
+  const byName = (x: Row, y: Row) => {
+    const [one, two] = [row(x.identity), row(y.identity)];
+    return String(x.name).localeCompare(String(y.name)) || Number(one.version) - Number(two.version) || String(one.demandLevel).localeCompare(String(two.demandLevel));
+  };
   const all = [...rows(body.options), ...rows(body.pastALimit)];
 
   const limitsNow = row(body.limits);
@@ -289,12 +293,16 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
       ...(['heat_exposure_minutes_per_session', 'supervision'].some((limit) => !['not_set', 'not_read'].includes(text(row(limitsNow[limit]).row)))
         ? [{ text: 'The app cannot check an option against heat or supervision. The limit is here, above the list.' }] : []),
     ],
-    notes: rows(body.notes).map((note) => ({ text: say(NOTES, note.note, note, nameOf), ...(note.note === 'uncoded_drills' && note.count !== 0 ? { href: '/coach/drills' } : {}) })),
-    options: rows(body.options).map((option) => optionInWords(option, false)).sort(byName),
-    pastALimit: rows(body.pastALimit).map((option) => optionInWords(option, true)).sort(byName),
-    drillsAtALevel: all.filter((option) => row(option.identity).kind === 'drill' && row(option.identity).demandLevel !== null && option.name !== null).map((option) => {
+    // One sentence for each thing left out, however many times; none for a count of 0.
+    notes: [...new Map(rows(body.notes).filter((note) => note.note !== 'uncoded_drills' || note.count !== 0).map((note) => {
+      const words = say(NOTES, note.note, note, nameOf);
+      return [words, { text: words, ...(note.note === 'uncoded_drills' ? { href: '/coach/drills' } : {}) }] as const;
+    })).values()],
+    options: rows(body.options).sort(byName).map((option) => optionInWords(option, false)),
+    pastALimit: rows(body.pastALimit).sort(byName).map((option) => optionInWords(option, true)),
+    drillsAtALevel: all.sort(byName).filter((option) => row(option.identity).kind === 'drill' && row(option.identity).demandLevel !== null && option.name !== null).map((option) => {
       const { lineage, version, demandLevel } = row(option.identity);
       return { sent: JSON.stringify({ lineage, version, demandLevel }), words: `${option.name}, version ${version}, ${levelOf(demandLevel)}` };
-    }).sort((x, y) => x.words.localeCompare(y.words)),
+    }),
   };
 }

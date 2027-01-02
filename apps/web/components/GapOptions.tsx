@@ -98,7 +98,7 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
   return (
     <div data-surface="kiosk" data-testid="gap-options">
       <h3 className={HEAD}>Options to work on</h3>
-      <div className="field">
+      <div className="field mt-[var(--s2)]">
         <label className="t-label" htmlFor={`${id}-target`}>What to work on, for {gapName}</label>
         <select id={`${id}-target`} className="select" value={target} aria-describedby={`${id}-names`}
           onChange={(event) => { anotherQuestion(); setDrills([]); setHarder(false); setHarderThan(''); setTarget(event.target.value); }}>
@@ -113,9 +113,9 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
       </div>
       {canPickHarder ? (
         <div className="field">
-          <label className={SMALL}>
+          <label className={`${SMALL} flex min-h-[var(--tap)] items-center gap-[var(--s2)]`}>
             <input type="checkbox" checked={harder} onChange={(event) => { anotherQuestion(); setHarderThan(''); setHarder(event.target.checked); }} />
-            {' '}Look for something harder than a drill the athlete does now
+            Look for something harder than a drill the athlete does now
           </label>
           {harder ? (
             <>
@@ -132,7 +132,7 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
         Show options
       </button>
       {/* On the card from the start, so a screen reader is already listening when a line is written into it. */}
-      <p role="status" className={SMALL}>
+      <p role="status" className={`${SMALL} mt-[var(--s2)]`}>
         {asked.phase === 'asking' ? ASKING : asked.phase === 'said' ? asked.line
           : answer?.kind === 'stopped' ? answer.line : answer ? 'The list is below.' : ''}
       </p>
@@ -180,7 +180,7 @@ function stopRules(rules: readonly string[]) {
   return (
     <>
       <p className="t-body font-semibold text-[color:var(--bone-100)]">Stop rules</p>
-      <ul className="list-disc pl-[var(--s4)]">{rules.map((rule, index) => <li key={index} className={SMALL}>{rule}</li>)}</ul>
+      <ul className="list-disc pl-[var(--s5)]">{rules.map((rule, index) => <li key={index} className={SMALL}>{rule}</li>)}</ul>
     </>
   );
 }

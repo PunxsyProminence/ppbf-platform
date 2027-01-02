@@ -56,7 +56,8 @@ const press = () => act(async () => { fireEvent.click(button()); });
 const TARGET = 'What to work on, for Made-up gap';
 const pick = (value: string, label = TARGET) => act(async () => { fireEvent.change(screen.getByLabelText(label), { target: { value } }); });
 const status = () => screen.getByRole('status').textContent;
-const shown = () => screen.queryAllByRole('article').map((each) => within(each).getAllByRole('heading')[0].textContent);
+/** The option's name of each heading: every drill here is at Standard (B). */
+const shown = () => screen.queryAllByRole('article').map((each) => within(each).getAllByRole('heading')[0].textContent!.replace(/, Standard \(B\)$/, ''));
 const HARDER = 'Look for something harder than a drill the athlete does now';
 const NOW = 'The drill and level now';
 const LOST = 'No list came back. Press “Show options” again to ask for the same list.';
@@ -88,7 +89,7 @@ test('the list, as a coach reads it: limits with their links, no ranking, each o
   await press();
   await asked[0].reply(200, list(['Able'], { pastALimit: [past('Round')], notes: [{ note: 'uncoded_drills', count: 3 }], hold: 'unreadable' }));
   const headings = screen.getAllByRole('heading').map((each) => each.textContent);
-  expect(headings).toEqual(['Options to work on', 'This athlete’s limits, set by a coach', 'Options', 'Able', 'Past a limit a coach set', 'Round', 'About this list']);
+  expect(headings).toEqual(['Options to work on', 'This athlete’s limits, set by a coach', 'Options', 'Able, Standard (B)', 'Past a limit a coach set', 'Round, Standard (B)', 'About this list']);
   expect(screen.getByText('Listed by name. This is not a ranking.')).toBeVisible();
   expect(screen.getByText('Whether this athlete is under a training hold could not be read. Do not read this as “no hold”.')).toBeVisible();
   expect(screen.getAllByRole('link').map((each) => [each.textContent, each.getAttribute('href')])).toEqual([
