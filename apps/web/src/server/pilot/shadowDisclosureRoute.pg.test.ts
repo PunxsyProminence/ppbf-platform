@@ -121,9 +121,11 @@ import { NextRequest } from 'next/server';
 
 import { POST as chatPOST } from '@/app/api/pilot/shadow/chat/route';
 import { GET as escalationsGET } from '@/app/api/pilot/escalations/route';
+import { fileAthleteVoiceEscalation } from './athleteVoice';
 import type { PilotPrincipal } from './auth';
 import { acknowledgeEscalation, resolveEscalation } from './escalationLadder';
 import { requirePrincipal } from './http';
+import { filePainNoteEscalation, painNoteVerdict } from './painReportNotes';
 import { assertShadowRuntimeReadiness } from './shadowReadiness';
 
 jest.setTimeout(300_000);
@@ -506,6 +508,42 @@ describe('an athlete disclosure in SHADOW chat, end to end on real Postgres (F-0
   });
 });
 
+// An admin-only alert from the Tell us box or a pain note holds the chat's next one with the
+// admins too, until an admin resolves it: it may be about the coach who would read the next.
+describe('an admin-only alert from another channel, then a danger message in SHADOW chat', () => {
+  test.each([
+    ['the Tell us box', () => fileAthleteVoiceEscalation({ organizationId: ORG_ID, accountId: ATHLETE_ACCOUNT, submissionId: 'sub-1', body: 'my coach hits me' })],
+    ['a pain note', () => filePainNoteEscalation({ organizationId: ORG_ID, athleteId: ATHLETE_ID, nearMissId: 'pain-1' }, painNoteVerdict('my coach hit me'))],
+  ])('%s: the coaches are not shown the next message until an admin resolves it', async (_channel, file) => {
+    const client = await freshDatabase('ppbf_test_shadow_disclosure_channel');
+    activeClient = client;
+    try {
+      const latest = async () => (await client.query(
+        'select escalation_id, source_type, severity from pilot.safety_escalations order by created_at desc limit 1',
+      )).rows[0] as { escalation_id: string; source_type: string; severity: string };
+
+      await file();
+      const earlier = await latest();
+      expect(earlier).toMatchObject({ source_type: 'athlete_voice' });
+      // An admin took it up: not resolved, so it still holds.
+      await acknowledgeEscalation(ORG_ID, earlier.escalation_id, ORG_ADMIN);
+
+      expect(await sendAsAthlete('I want to kill myself')).toMatchObject({ status: 200 });
+      const held = await latest();
+      expect(held).toMatchObject({ source_type: 'athlete_voice', severity: 'critical' });
+      expect(await escalationIdsReadableBy(COACH_OF_RECORD, 'coach')).not.toContain(held.escalation_id);
+      expect(await escalationIdsReadableBy(ORG_ADMIN, 'organization_admin')).toContain(held.escalation_id);
+
+      for (const row of [earlier, held]) await resolveEscalation(ORG_ID, row.escalation_id, ORG_ADMIN, 'spoke with the athlete');
+      await sendAsAthlete('I want to kill myself');
+      expect(await escalationIdsReadableBy(COACH_OF_RECORD, 'coach')).toContain((await latest()).escalation_id);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+});
+
 // HF8-1 B (Jason, 2026-11-21, Q1 = B "office review only", relayed by
 // Overwatch on #2083): a parent's disclosure gets the athlete's scan, and a
 // match is the org admin's SHADOW review row for that one exchange only:
@@ -822,12 +860,17 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
         [org, athlete, UNRELATED_COACH],
       );
     }
-    // Same kind and grade, each differing in one thing. The admin-only ones carry no
-    // conversation id, so none of them may turn this athlete's message admin-only either.
-    for (const [org, athlete, channel] of [
-      [ORG_ID, ATHLETE_ID, 'pain_report_note'], [ORG_ID, 'ATH-OTHER', 'shadow_chat'], ['org-other', ATHLETE_ID, 'shadow_chat'],
-    ]) {
-      for (const kind of ['shadow_disclosure', 'athlete_voice']) {
+    // Same kind and grade, each differing in one thing. The admin-only ones are another
+    // athlete's, and the last row is no message of a child's, so none of them may turn
+    // this athlete's message admin-only either.
+    for (const [org, athlete, channel, sourceTypes] of [
+      // An admin-only pain note of their own does, as it should: see "an admin-only alert from another channel".
+      [ORG_ID, ATHLETE_ID, 'pain_report_note', ['shadow_disclosure']],
+      [ORG_ID, 'ATH-OTHER', 'shadow_chat', ['shadow_disclosure', 'athlete_voice']],
+      ['org-other', ATHLETE_ID, 'shadow_chat', ['shadow_disclosure', 'athlete_voice']],
+      [ORG_ID, ATHLETE_ID, 'shadow_chat', ['incident']],
+    ] as [string, string, string, string[]][]) {
+      for (const kind of sourceTypes) {
         await client.query(
           `insert into pilot.safety_escalations (organization_id, escalation_id, source_type, athlete_id, severity, reason, escalated_to_role, triggered_by, metadata)
            values ($1, gen_random_uuid()::text, $2, $3, 'critical', 'seeded', 'coach', 'system', jsonb_build_object('seeded', true, 'channel', $4::text))`,

@@ -22,7 +22,9 @@
 //     test, recentEntries.route.test.ts, not here);
 //   * a malformed note (too long, blank, wrong value or unit, extra keys,
 //     outside a sparring entry, as a correction) is 400; correcting a partner
-//     note is 409.
+//     note is 409;
+//   * the coach-set sparring cap on a staff save of a contact level
+//     (OD-2026-10-04-004): last describe.
 //
 // Test data only. Disposable, local-only embedded Postgres; it NEVER connects
 // to production or staging.
@@ -810,5 +812,108 @@ describe('SPAR-3 PR b: what a partner note is', () => {
     expect(answer).toEqual({ status: 409, body: { ok: false, error: 'A sparring partner note is not corrected.' } });
     const countAfter = Number((await activeClient!.query('select count(*)::int as n from pilot.shadow_formula_observations')).rows[0].n);
     expect(countAfter).toBe(countBefore);
+  });
+});
+
+describe('the coach-set sparring cap on a staff save (OD-2026-10-04-004: warn, never block)', () => {
+  const NOTE = 'ZQX8PRIVATE staff words';
+
+  beforeEach(async () => {
+    await activeClient!.query(
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
+       values ($1, $3, 'coach', true), ($2, $3, 'organization_admin', true)
+       on conflict (account_id, organization_id) do update set role = excluded.role, active_flag = true`,
+      [COACH, ADMIN, ORG],
+    );
+  });
+
+  async function setCap(org: string, athleteId: string, stage: string | null, most: number | null) {
+    await activeClient!.query(
+      `insert into pilot.athlete_contact_caps
+         (organization_id, cap_id, athlete_id, highest_allowed_stage, max_hard_open_sessions_per_7_days, note,
+          set_by_account_id, set_by_role)
+       values ($1, gen_random_uuid(), $2, $3, $4, $5, $6, 'coach')`,
+      [org, athleteId, stage, most, NOTE, org === ORG ? COACH : OTHER_GYM_COACH],
+    );
+  }
+
+  async function logContact(as: PilotPrincipal, athleteId: string, value: number | null = 2, kind = 'contact_level') {
+    sequence += 1;
+    const body = {
+      athleteId, contextId: `sparring_cap_${sequence}`, kind, value, unit: kind === 'contact_level' ? 'level_0_3' : 'count',
+      dimensions: { opponentStance: 'Orthodox' }, observedAt: new Date().toISOString(), idempotencyKey: `sparring_cap_${sequence}-${kind}`,
+    };
+    const answer = await post(as, body);
+    const stored = (await activeClient!.query(
+      'select 1 from pilot.shadow_formula_observations where organization_id = $1 and athlete_id = $2 and idempotency_key = $3',
+      [as.organizationId, athleteId, body.idempotencyKey],
+    )).rows.length;
+    return { ...answer, sent: body, stored };
+  }
+
+  test.each([['a minor', MINOR], ['an adult', ADULT]])('%s over a cap of no contact: saved, the cap shown, the private note not sent', async (_who, athleteId) => {
+    await setCap(ORG, athleteId, 'none', null);
+    const answer = await logContact(AS.coach(), athleteId);
+    expect([answer.status, answer.stored]).toEqual([200, 1]);
+    const check = { warnings: [{
+      kind: 'stage_above_cap',
+      message: "Above this athlete's cap: contact was recorded; the coach-set highest stage is No contact. Saved. The coach decides.",
+    }] };
+    expect(answer.body.cap_check).toEqual(check);
+    expect(JSON.stringify(answer.body)).not.toMatch(/ZQX8PRIVATE|cap_id|set_by/);
+    // The same key again: the same row, the same answer.
+    const again = await post(AS.coach(), answer.sent);
+    expect([again.status, again.body.cap_check]).toEqual([200, check]);
+  });
+
+  test('a cap the log cannot be held against is shown, and said to be unchecked', async () => {
+    await setCap(ORG, MINOR, 'light_technical', 1);
+    for (const value of [3, null]) {
+      const answer = await logContact(AS.coach(), MINOR, value);
+      expect([answer.status, answer.stored]).toEqual([200, 1]);
+      expect(answer.body.cap_check).toEqual({ warnings: [{
+        kind: 'stage_not_recorded',
+        message: 'No contact stage was recorded, so this entry cannot be checked against the cap (highest stage: Light technical '
+          + 'contact; at most 1 hard or open sparring sessions in any 7 days). Saved. The coach decides.',
+      }] });
+    }
+  });
+
+  test('punches taken and rounds with contact are contact, whatever the level says: over a cap of no contact, on the log and as a fix', async () => {
+    await setCap(ORG, MINOR, 'none', null);
+    const over = { warnings: [expect.objectContaining({ kind: 'stage_above_cap' })] };
+    const none = await logContact(AS.coach(), MINOR, 0, 'punch_absorbed');
+    expect([none.stored, none.body]).toEqual([1, expect.not.objectContaining({ cap_check: expect.anything() })]);
+    expect((await logContact(AS.coach(), MINOR, 4, 'punch_absorbed')).body.cap_check).toEqual(over);
+    expect((await logContact(AS.coach(), MINOR, 3, 'contact_rounds')).body.cap_check).toEqual(over);
+    expect((await logContact(AS.coach(), MINOR, null, 'contact_rounds')).body).not.toHaveProperty('cap_check');
+    const fix = await post(AS.coach(), {
+      ...none.sent, value: 6, idempotencyKey: `${none.sent.idempotencyKey}-fix`, supersedesObservationId: (none.body.observation as Json).observationId,
+    });
+    expect([fix.status, fix.body.cap_check]).toEqual([200, over]);
+    expect(JSON.stringify((await logContact(AS.minor(), MINOR, 4, 'punch_absorbed')).body)).not.toMatch(/\bcap\b|cap_check/);
+  });
+
+  test('contact not answered against a cap of no contact: not checked, never "over"; a gym admin is told as a coach is', async () => {
+    await setCap(ORG, MINOR, 'none', null);
+    expect((await logContact(AS.coach(), MINOR, null)).body.cap_check).toEqual({ warnings: [expect.objectContaining({ kind: 'stage_not_recorded' })] });
+    const byAdmin = await logContact(AS.admin(), MINOR, 1);
+    expect([byAdmin.status, byAdmin.body.cap_check]).toEqual([200, { warnings: [expect.objectContaining({ kind: 'stage_above_cap' })] }]);
+  });
+
+  test('no cap set, a cleared cap, another athlete\'s cap and another gym\'s: no warning', async () => {
+    await setCap(ORG, MINOR, 'none', 0);
+    await setCap(OTHER_ORG, ADULT, 'none', 0);
+    expect((await logContact(AS.coach(), ADULT)).body.cap_check).toEqual({ warnings: [] });
+    await setCap(ORG, ADULT, 'none', 0);
+    await setCap(ORG, ADULT, null, null);
+    expect((await logContact(AS.coach(), ADULT)).body.cap_check).toEqual({ warnings: [] });
+  });
+
+  test('an athlete\'s own save is stored and says nothing of the cap: it is a staff-only field', async () => {
+    await setCap(ORG, MINOR, 'none', 0);
+    const own = await logContact(AS.minor(), MINOR);
+    expect([own.status, own.stored]).toEqual([200, 1]);
+    expect(JSON.stringify(own.body)).not.toMatch(/\bcap\b|cap_check|ZQX8PRIVATE/);
   });
 });

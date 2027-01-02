@@ -67,6 +67,7 @@ function installFetch(routes: Routes): jest.Mock {
     }
     if (url.includes('/api/pilot/coach/development')) return jsonResponse({ ok: true, goals: [], activities: [] });
     if (url.includes('/api/pilot/coach/readiness-board')) return jsonResponse({ items: [] });
+    if (url.endsWith('/api/pilot/coach/safety-tags')) return jsonResponse({ held: [], restricted: [], covered: [] });
     if (url.includes('/api/pilot/athletes/list')) return jsonResponse({ items: [] });
     if (url.includes('/api/pilot/announcements')) return jsonResponse({ items: [] });
     if (url.includes('/api/pilot/escalations')) return jsonResponse({ items: [] });
