@@ -1,15 +1,20 @@
+import { createHash } from 'node:crypto';
+
 import type { PoolClient } from 'pg';
 
 import { gymDayIso } from '../../lib/gymTime';
 import { listAthleteAttendanceDays } from './attendancePrecedence';
 import { readBehaviourReadingsWithReplaced } from './behaviourObservations';
-import { query, queryOne, readOnClient, withTransaction } from './db';
-import { assertLessonEvaluation, LESSON_ALGORITHM_VERSION, ladderCutoff, type LadderSnapshotRow } from './knowledgeLadderWriter';
+import { query, queryOne, readOnClient, withPoolClient, withTransaction } from './db';
+import {
+  assertLessonEvaluation, hearing, insertLadderSnapshot, isHeldLessonRow, isKnowledgeLadderWriterEnabled, KnowledgeLadderRefusal, LADDER_ATTEMPTS, LADDER_LOCK_TIMEOUT_MS,
+  LadderRetry, LESSON_ALGORITHM_VERSION, ladderCutoff, type LadderSnapshotRow, retryReason, SUPERSEDE,
+} from './knowledgeLadderWriter';
 import { listActiveLearningPolicies, listLearningPolicies, type LearningPolicyRow } from './learningPolicies';
 import { judgeLessons, type JudgedLesson, type LessonExecution, type LessonJudgement, type LessonRecord } from './lessonJudgement';
 import { takeBacksTogether, type LessonTakeBack } from './lessonLabelStep';
 import { readLessonLedgerInputs } from './lessonLedgerInputs';
-import { lessonRow, type LessonBarIds, type UnjudgedLesson } from './lessonRow';
+import { lessonRow, type LessonBarIds, type LessonRowEvaluation, type UnjudgedLesson } from './lessonRow';
 import { isoOrNull, ledgerTime } from './patterns/fromLedger';
 import { barInForce } from './patterns/fromStore';
 import type { ImprovementDirection } from './patterns/inference/singleCase';
@@ -19,9 +24,9 @@ import type { InterventionAdherence } from './patterns/types';
 // judging in lessonJudgement.ts. For one athlete and one behaviour it gathers the record in one REPEATABLE READ, read-only
 // transaction, so nothing can change between two of its reads, and judges it once the transaction is over.
 //
-// IT WRITES NOTHING AND NOTHING CALLS IT YET. It says what each lesson's row would hold (lessonRow.ts), and no lesson row can be
-// saved while the lesson hold stands (lessonRowsHeld.ts). A caller must have cleared the gym and the athlete first: every read is of
-// the gym it is given, and no role is checked here.
+// NOTHING CALLS IT YET, AND IT KEEPS NOTHING: `saveLessons` takes each row (lessonRow.ts) to the ladder writer, which refuses every
+// one while the lesson hold stands (lessonRowsHeld.ts). A caller must have cleared the gym and the athlete first: every read is of the
+// gym it is given, and no role is checked here.
 //
 // A LESSON IS ITS LINEAGE (F10, #3005 comment 8149339760): a corrected execution goes on from the row of the one it replaced, with its
 // take-backs. A LESSON THAT WAS GIVEN A LABEL IS JUDGED UNDER THE BARS IT WAS GIVEN UNDER, all three of them, for as long as it has a
@@ -62,7 +67,13 @@ interface SavedLesson {
   readonly judgedUnder: LessonBarIds;
   readonly patternEstablishedWhenBegun: boolean;
   readonly takeBacks: readonly LessonTakeBack[];
+  /** Its current rows: one, or two of a fork. */
+  readonly current: readonly CurrentRow[];
 }
+
+/** A current row as it is stored. `later`: it was judged at a later review point than this record. */
+type CurrentRow = Omit<LadderSnapshotRow, 'organizationId' | 'athleteId' | 'behaviourKey' | 'policyKind' | 'evidenceCutoff' | 'evaluation'>
+  & { readonly snapshotId: string; readonly later: boolean; readonly evaluation: LessonRowEvaluation };
 
 interface ReadRecord extends LessonRecord {
   readonly executions: readonly ReadExecution[];
@@ -112,9 +123,15 @@ async function readExecutions({ organizationId, athleteId, behaviourKey, reviewP
  * execution names the same behaviour; if it ever does not, the row's own is named, which the table asks for. Two current rows of one
  * lesson (a fork) are read as the later one, or as the one that was given a label, with the take-backs of both.
  */
-async function readSaved({ organizationId, athleteId, behaviourKey }: LessonSubject): Promise<SavedLesson[]> {
-  const rows = await query<{ execution_id: string; on_this_behaviour: boolean; evaluation: unknown }>(
-    `select coalesce(c.execution_id, s.intervention_id) as execution_id, c.execution_id is not null as on_this_behaviour, s.evaluation
+async function readSaved({ organizationId, athleteId, behaviourKey, reviewPoint }: LessonSubject): Promise<SavedLesson[]> {
+  const rows = await query<{ execution_id: string; on_this_behaviour: boolean; stored: Omit<CurrentRow, 'evaluation'> & { evaluation: unknown } }>(
+    `select coalesce(c.execution_id, s.intervention_id) as execution_id, c.execution_id is not null as on_this_behaviour, jsonb_build_object(
+              'snapshotId', s.snapshot_id, 'later', s.evidence_cutoff > $4::timestamptz, 'policyId', s.policy_id, 'policyVersion', s.policy_version,
+              'calibrationPolicyId', s.calibration_policy_id, 'calibrationPolicyVersion', s.calibration_policy_version, 'algorithmVersion', s.algorithm_version,
+              'admittedObservationIds', s.admitted_observation_ids, 'tier', s.tier, 'evaluation', s.evaluation,
+              'lesson', jsonb_build_object('interventionId', s.intervention_id, 'outcomeId', s.outcome_id, 'patternSnapshotId', s.pattern_snapshot_id, 'label', s.lesson_label,
+                'verdicts', case when s.ruling_c_verdict is not null then jsonb_build_object(
+                  'rulingC', s.ruling_c_verdict, 'mannWhitneyNap', s.mann_whitney_nap_verdict, 'dualCriterion', s.dual_criterion_verdict) end)) as stored
        from pilot.knowledge_ladder_snapshots s
        join pilot.intervention_executions e on e.organization_id = s.organization_id and e.execution_id = s.intervention_id
        left join (pilot.intervention_executions c
@@ -124,16 +141,17 @@ async function readSaved({ organizationId, athleteId, behaviourKey }: LessonSubj
         and not exists (select 1 from pilot.knowledge_ladder_supersessions x
                          where x.organization_id = s.organization_id and x.superseded_snapshot_id = s.snapshot_id)
       order by s.ladder_sequence`,
-    [organizationId, athleteId, behaviourKey],
+    [organizationId, athleteId, behaviourKey, ladderCutoff(reviewPoint)],
   );
   const saved = new Map<string, SavedLesson>();
-  for (const { execution_id: executionId, on_this_behaviour: onThisBehaviour, evaluation } of rows) {
+  for (const { execution_id: executionId, on_this_behaviour: onThisBehaviour, stored: { evaluation, ...stored } } of rows) {
     assertLessonEvaluation(evaluation);
     const earlier = saved.get(executionId);
     const { labelled, judgedUnder, patternEstablishedWhenBegun } = earlier?.labelled && !evaluation.labelled ? earlier : evaluation;
     saved.set(executionId, {
       executionId, onThisBehaviour, labelled, judgedUnder, patternEstablishedWhenBegun,
       takeBacks: earlier ? takeBacksTogether([...earlier.takeBacks, ...evaluation.takeBacks], [], []) : evaluation.takeBacks,
+      current: [...(earlier?.current ?? []), { ...stored, evaluation }],
     });
   }
   return [...saved.values()];
@@ -219,19 +237,32 @@ function underBars(record: ReadRecord, bars: LessonBarIds): LessonRecord {
   };
 }
 
+/** A judging that ran past its time. It gives no answer. */
+class JudgingStopped extends Error {}
+
+/** A row to save, and whether it is of a lesson judged under bars since replaced. */
+interface RowToSave { readonly row: LadderSnapshotRow; readonly underReplacedBars: boolean }
+
 /**
- * Every lesson of one athlete on one behaviour, answered from the record as it stands now, as of the review point, and the row that
- * answer makes: none where there is nothing to save. Each lesson with a current row has one, so a row whose lesson is gone from the
- * record is closed. With no lesson bar in force there is none at all.
+ * Every lesson of the record, answered, and the row each answer makes: none where there is nothing to save. Each lesson with a current
+ * row has one, so a row whose lesson is gone from the record is closed. With no lesson bar in force there is none at all.
+ *
+ * `clock` gives each judging what stops it. One under the bars in force that runs out leaves `TIME_LIMIT` on the lessons that have a row.
+ * One under bars since replaced leaves their rows alone: one with no label would end the label for good, and it is not shown as current
+ * (8300803865). `outOfTime` has the lessons of both.
  */
-export async function evaluateLessons(subject: LessonSubject): Promise<LessonJudgement & { readonly rows: readonly LadderSnapshotRow[] }> {
-  const record = await withTransaction(async (client) => {
-    await client.query('set transaction isolation level repeatable read, read only');
-    return readLessonRecord(client, subject);
-  });
-  const tonight = judgeLessons(record);
+function evaluateRecord(record: ReadRecord, clock: () => () => void = () => () => undefined) {
+  const judge = (under: LessonRecord): LessonJudgement | null => {
+    try {
+      return judgeLessons(under, clock());
+    } catch (error) {
+      if (error instanceof JudgingStopped) return null;
+      throw error;
+    }
+  };
+  const tonight = judge(record);
   const [lessonBar, pattern, calibration] = (['athlete_lesson', 'pattern_formation', 'observer_calibration'] as const).map((kind) => barInForce(record.activePolicies, kind));
-  if (!lessonBar) return { ...tonight, rows: [] };
+  if (!lessonBar) return { tonight, lessons: [], rows: [], outOfTime: [] };
   const barsInForce: LessonBarIds = { lesson: lessonBar.policy_id, pattern: pattern?.policy_id ?? null, calibration: calibration?.policy_id ?? null };
   const nameOf = (bars: LessonBarIds): string => JSON.stringify([bars.lesson, bars.pattern, bars.calibration]);
   // One judging for each set of bars: every lesson of the record is in each, because one lesson bears on another.
@@ -239,35 +270,192 @@ export async function evaluateLessons(subject: LessonSubject): Promise<LessonJud
   const judgingUnder = (bars: LessonBarIds) => {
     if (!judgings.has(nameOf(bars))) {
       const under = underBars(record, bars);
-      judgings.set(nameOf(bars), { judged: judgeLessons(under), under });
+      judgings.set(nameOf(bars), { judged: judge(under), under });
     }
     return judgings.get(nameOf(bars))!;
   };
   const savedOf = new Map(record.saved.map((each) => [each.executionId, each]));
   const ids = new Set([...record.executions.filter((each) => each.behaviourKey !== null).map((each) => each.executionId), ...savedOf.keys()]);
-  const evaluated = [...ids].map((executionId) => {
+  const [lessons, rows, outOfTime]: [JudgedLesson[], RowToSave[], string[]] = [[], [], []];
+  for (const executionId of ids) {
     const saved = savedOf.get(executionId) ?? null;
     const judgedUnder = saved?.labelled ? saved.judgedUnder : barsInForce;
+    const underReplacedBars = nameOf(judgedUnder) !== nameOf(barsInForce);
     const { judged, under } = judgingUnder(judgedUnder);
+    if (judged === null) outOfTime.push(executionId);
+    if (judged === null && underReplacedBars) continue;
     const execution = under.executions.find((each) => each.executionId === executionId);
-    const given = judged.state === 'judged' ? judged.lessons.find((each) => each.executionId === executionId) : undefined;
+    const given = judged?.state === 'judged' ? judged.lessons.find((each) => each.executionId === executionId) : undefined;
+    if (given) lessons.push(given);
     const unjudged = (reason: UnjudgedLesson['reasons'][number]): UnjudgedLesson => ({ state: 'no_look', executionId, reasons: [reason], datesMoved: false, takeBacks: saved?.takeBacks ?? [] });
-    const answer = given ?? unjudged(judged.state === 'not_judged' ? judged.reason as UnjudgedLesson['reasons'][number]
+    const answer = given ?? unjudged(judged === null ? 'TIME_LIMIT' : judged.state === 'not_judged' ? judged.reason as UnjudgedLesson['reasons'][number]
       : saved?.onThisBehaviour === false ? 'LESSON_ON_ANOTHER_BEHAVIOUR' : 'NOT_BEGUN_BY_REVIEW_POINT');
     const row = lessonRow({
-      answer, barsInForce, judgedUnder, saved, readings: record.gymReadings, reviewPoint: subject.reviewPoint,
+      answer, barsInForce, judgedUnder, saved, readings: record.gymReadings, reviewPoint: record.reviewPoint,
       // What the saved row said, when tonight's record did not read the lesson: of the same pattern and calibration bars only.
       patternEstablishedWhenBegun: execution?.patternEstablishedWhenBegun
         ?? (saved !== null && samePatternBars(saved.judgedUnder, judgedUnder) && saved.patternEstablishedWhenBegun),
       outcomeId: execution?.inputs.outcome?.outcomeId ?? null,
     });
-    return { given, row: row && {
-      organizationId: subject.organizationId, athleteId: subject.athleteId, behaviourKey: subject.behaviourKey, policyKind: 'athlete_lesson' as const,
+    if (row) rows.push({ underReplacedBars, row: {
+      organizationId: record.organizationId, athleteId: record.athleteId, behaviourKey: record.behaviourKey, policyKind: 'athlete_lesson',
       policyId: lessonBar.policy_id, policyVersion: lessonBar.version, calibrationPolicyId: calibration?.policy_id ?? null, calibrationPolicyVersion: calibration?.version ?? null,
-      evidenceCutoff: ladderCutoff(subject.reviewPoint), algorithmVersion: LESSON_ALGORITHM_VERSION, tier: null, ...row,
-    } };
+      evidenceCutoff: ladderCutoff(record.reviewPoint), algorithmVersion: LESSON_ALGORITHM_VERSION, tier: null, ...row,
+    } });
+  }
+  return { tonight, lessons, rows, outOfTime };
+}
+
+const readAlone = (subject: LessonSubject): Promise<ReadRecord> => hearing(withTransaction, async (client) => {
+  await client.query('set transaction isolation level repeatable read, read only');
+  return readLessonRecord(client, subject);
+});
+
+/** Every lesson of one athlete on one behaviour, answered from the record as it stands now, as of the review point, with the rows that makes. */
+export async function evaluateLessons(subject: LessonSubject): Promise<LessonJudgement & { readonly rows: readonly LadderSnapshotRow[] }> {
+  const { tonight, lessons, rows: toSave } = evaluateRecord(await readAlone(subject));
+  const rows = toSave.map(({ row }) => row);
+  return tonight!.state === 'not_judged' ? { ...tonight!, rows } : { state: 'judged', lessons, rows };
+}
+
+// ── the saving (CG-01 to CG-04 and F9, #3005 comments 8148480631, 8149339760; design section 8f) ─────────────────────────────────────
+
+/** How long one judging of one athlete and behaviour may take (8300849594). The slowest measured is in the pull request that added it. */
+const JUDGING_LIMIT_MS = 10 * 60_000;
+
+/**
+ * `held`: a row is to be saved and the hold stands, in a dry run too. `would_write` is a dry run's `written`. `unchanged`: every row says
+ * what the current one says. `later_review_point_stands`: a row of a later night is there, and no answer of an earlier one replaces it.
+ * `busy`: the record kept changing, or the tries together took too long; nothing is written, and the next night asks again.
+ */
+export type LessonSaveOutcome = 'written' | 'would_write' | 'held' | 'unchanged' | 'later_review_point_stands' | 'nothing_to_save' | 'no_lesson_bar_in_force' | 'busy';
+export interface LessonSave {
+  readonly outcome: LessonSaveOutcome;
+  /** How many rows were written, would be, or are held. */
+  readonly rows: number;
+  /** Labels that stand under a bar since replaced. They are left as they are: no label is written again under it. */
+  readonly standingUnderReplacedBars: number;
+  /** Lessons whose judging ran out of time. */
+  readonly outOfTime: number;
+}
+
+export interface LessonSaveOptions {
+  readonly env?: Record<string, string | undefined>;
+  readonly lockTimeoutMs?: number;
+  /** Judges and checks as usual, in a READ ONLY transaction, and keeps nothing. */
+  readonly dryRun?: boolean;
+  readonly judgingLimitMs?: number;
+  /** For tests: the time in milliseconds. */
+  readonly now?: () => number;
+  /** For tests: after the judging, before the saving begins; under the lock, before the first insert; and before COMMIT's last look. */
+  readonly beforeTransaction?: (attempt: number) => Promise<void> | void;
+  readonly beforeInsert?: (attempt: number) => Promise<void> | void;
+  readonly beforeLastRead?: (attempt: number) => Promise<void> | void;
+}
+
+/**
+ * All the judging read, as one hash, but the saved rows and what hangs on them. So the check covers every read there is, with no list to
+ * keep: the gym's reports of the behaviour, replaced ones and those after the review point too, as its windows and drafts leave them, the
+ * executions with their reviews and protocols, the visits, the bars in force and the direction (F9).
+ */
+const markOf = (record: ReadRecord): string => (
+  createHash('sha256').update(JSON.stringify({ ...record, saved: null, savedTakeBacks: null, everyPolicy: null })).digest('hex'));
+/** The rows are append-only, so which ones are current says all of them. */
+const currentOf = (record: ReadRecord): string => JSON.stringify(record.saved.flatMap((each) => each.current.map(({ snapshotId }) => snapshotId)));
+
+/** What the table refuses when the record moved after the check: a report, a review, a start or a bar changed while the rows were written. */
+const LESSON_GUARD_RETRIES: ReadonlySet<string> = new Set([
+  'admitted_evidence', 'bar_in_force', 'own_intervention', 'established_in_context', 'current_when_begun', 'established_when_begun',
+].map((guard) => `pilot_knowledge_ladder_snapshots_${guard}`));
+
+/** One text per value, whatever the order of its keys (jsonb keeps its own). A list keeps its order: that of the steps is the bar's. */
+const textOf = (value: unknown): string => JSON.stringify(value, (_key, each: unknown) => (
+  each !== null && typeof each === 'object' && !Array.isArray(each) ? Object.fromEntries(Object.entries(each).sort(([left], [right]) => (left < right ? -1 : 1))) : each));
+/** What a row says: every field but its subject and its cutoff (CG-03). A field added to LadderSnapshotRow must be named here (tsc). */
+const sayingOf = (row: Omit<LadderSnapshotRow, 'organizationId' | 'athleteId' | 'behaviourKey' | 'policyKind' | 'evidenceCutoff'>): string => {
+  const said: Record<keyof typeof row, unknown> = {
+    policyId: row.policyId, policyVersion: row.policyVersion, calibrationPolicyId: row.calibrationPolicyId, calibrationPolicyVersion: row.calibrationPolicyVersion,
+    algorithmVersion: row.algorithmVersion, admittedObservationIds: [...row.admittedObservationIds].sort(), tier: row.tier, lesson: row.lesson, evaluation: row.evaluation,
+  };
+  return textOf(said);
+};
+
+async function attemptSave(subject: LessonSubject, attempt: number, started: number, options: LessonSaveOptions): Promise<LessonSave> {
+  const { now = () => performance.now(), judgingLimitMs = JUDGING_LIMIT_MS, lockTimeoutMs = LADDER_LOCK_TIMEOUT_MS } = options;
+  if (!Number.isInteger(lockTimeoutMs) || lockTimeoutMs < 1) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LOCK_TIMEOUT_INVALID');
+  const record = await readAlone(subject);
+  const { tonight, rows: toSave, outOfTime } = evaluateRecord(record, () => {
+    // A try after the first has what the first left: only a judging that runs out by itself may say so on a row (8300803865).
+    const end = (attempt === 1 ? now() : started) + judgingLimitMs;
+    return () => { if (now() > end) throw new JudgingStopped(); };
   });
-  const rows = evaluated.flatMap(({ row }) => row ?? []);
-  return tonight.state === 'not_judged' ? { ...tonight, rows }
-    : { ...tonight, lessons: evaluated.flatMap(({ given }): readonly JudgedLesson[] => (given ? [given] : [])), rows };
+  const answer = (outcome: LessonSaveOutcome, rows = 0, standing = 0): LessonSave => ({ outcome, rows, standingUnderReplacedBars: standing, outOfTime: outOfTime.length });
+  if (attempt > 1 && outOfTime.length > 0) return answer('busy');
+  if (tonight?.state === 'not_judged' && tonight.reason === 'NO_LESSON_BAR_IN_FORCE') return answer('no_lesson_bar_in_force');
+  if (toSave.length === 0) return answer('nothing_to_save');
+  await options.beforeTransaction?.(attempt);
+
+  return hearing(withPoolClient, async (client) => {
+    await client.query(`begin isolation level read committed${options.dryRun ? ' read only' : ''}`);
+    try {
+      await client.query(`set local lock_timeout = '${lockTimeoutMs}ms'`);
+      await client.query('select pilot.knowledge_ladder_lock($1, $2, $3)', [subject.organizationId, subject.athleteId, subject.behaviourKey]);
+      const fresh = await readLessonRecord(client, subject);
+      const currentRows = new Map(fresh.saved.map((each) => [each.executionId, each.current]));
+      // A label that stands is not written again under a bar since replaced; its standing or its take-backs must have changed.
+      const standsAsBefore = ({ row, underReplacedBars }: RowToSave, current: readonly CurrentRow[]): boolean => {
+        const { standing, takeBacks } = row.evaluation as LessonRowEvaluation;
+        return underReplacedBars && standing === 'standing'
+          && current.some(({ evaluation: said }) => said.standing === standing && textOf(said.takeBacks) === textOf(takeBacks));
+      };
+      const withCurrent = toSave.map((each) => ({ ...each, current: currentRows.get(each.row.lesson!.interventionId) ?? [] }));
+      const left = withCurrent.filter((each) => standsAsBefore(each, each.current));
+      const changed = withCurrent.filter((each) => !left.includes(each) && !(each.current.length === 1 && sayingOf(each.current[0]) === sayingOf(each.row)));
+      let outcome: LessonSaveOutcome = options.dryRun ? 'would_write' : 'written';
+      if (fresh.saved.some((each) => each.current.some(({ later }) => later))) {
+        outcome = 'later_review_point_stands';
+      } else if (currentOf(fresh) !== currentOf(record)) {
+        throw new LadderRetry('newer_snapshot');
+      } else if (markOf(fresh) !== markOf(record)) {
+        throw new LadderRetry('evidence_moved');
+      } else if (changed.length === 0) {
+        outcome = 'unchanged';
+      } else if (changed.some(({ row }) => isHeldLessonRow(row))) {
+        outcome = 'held';
+      } else if (!options.dryRun) {
+        await options.beforeInsert?.(attempt);
+        for (const { row, current } of changed) {
+          const snapshotId = await insertLadderSnapshot(client, row);
+          for (const earlier of current) await client.query(SUPERSEDE, [subject.organizationId, earlier.snapshotId, snapshotId]);
+        }
+        await options.beforeLastRead?.(attempt);
+        // The last look, as on the pattern side (F1-A): what changed while the rows were written rolls them back.
+        if (markOf(await readLessonRecord(client, subject)) !== markOf(record)) throw new LadderRetry('evidence_moved');
+      }
+      await client.query('commit');
+      return answer(outcome, ['written', 'would_write', 'held'].includes(outcome) ? changed.length : 0, left.length);
+    } catch (error) {
+      await client.query('rollback').catch(() => undefined);
+      throw error;
+    }
+  });
+}
+
+/**
+ * Judges one athlete on one behaviour as of the review point and saves the rows that differ from the current ones, all or none, each in
+ * place of every current row of its lesson. While the lesson hold stands it saves none and says `held`.
+ */
+export async function saveLessons(subject: LessonSubject, options: LessonSaveOptions = {}): Promise<LessonSave> {
+  if (!isKnowledgeLadderWriterEnabled(options.env)) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_WRITER_OFF');
+  const started = (options.now ?? (() => performance.now()))();
+  for (let attempt = 1; attempt <= LADDER_ATTEMPTS; attempt += 1) {
+    try {
+      return await attemptSave(subject, attempt, started, options);
+    } catch (error) {
+      const reason = retryReason(error, LESSON_GUARD_RETRIES);
+      // A table that refuses every try of a record that did not move refuses the row itself: that is a defect, and is not `busy`.
+      if (!reason || (attempt === LADDER_ATTEMPTS && LESSON_GUARD_RETRIES.has(reason))) throw error;
+    }
+  }
+  return { outcome: 'busy', rows: 0, standingUnderReplacedBars: 0, outOfTime: 0 };
 }

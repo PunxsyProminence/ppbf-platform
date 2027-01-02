@@ -84,7 +84,7 @@ import type { PatternReasonCode } from './patterns/types';
 export const KNOWLEDGE_LADDER_WRITER_ENV = 'PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER';
 /** Tries per subject; each try waits at most the lock timeout for any one lock. appNotes.ts and drillLibraryWithdraw.ts precedents. */
 export const LADDER_ATTEMPTS = 3;
-const LADDER_LOCK_TIMEOUT_MS = 2_000;
+export const LADDER_LOCK_TIMEOUT_MS = 2_000;
 
 export function isKnowledgeLadderWriterEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return env[KNOWLEDGE_LADDER_WRITER_ENV] === 'true';
@@ -282,6 +282,14 @@ const INSERT_SNAPSHOT = `insert into pilot.knowledge_ladder_snapshots (organizat
   returning snapshot_id`;
 
 /**
+ * The hold. The one insert asks it first, and the lesson saving before it writes, in a dry run too, so that both answer alike (L3). It
+ * is the writer's own: without it the database's hold would take an unlabelled lesson row whose ruling C verdict abstains (#2967).
+ */
+export function isHeldLessonRow({ policyKind, lesson }: Pick<LadderSnapshotRow, 'policyKind' | 'lesson'>): boolean {
+  return LESSON_ROWS_HELD && (policyKind !== 'pattern_formation' || lesson !== null);
+}
+
+/**
  * Inserts one snapshot on a client already inside the ladder transaction, and returns the id the database gave it. Refused
  * before any SQL: every lesson row while lesson rows are held (lessonRowsHeld.ts, D2 and D5: nothing about a lesson is saved,
  * including the component verdicts the database's hold does not check on their own), and an evaluation that is not ids and codes
@@ -289,12 +297,8 @@ const INSERT_SNAPSHOT = `insert into pilot.knowledge_ladder_snapshots (organizat
  * hole cannot slip past it).
  */
 export async function insertLadderSnapshot(client: Pick<PoolClient, 'query'>, row: LadderSnapshotRow): Promise<string> {
+  if (isHeldLessonRow(row)) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROWS_HELD');
   const { lesson } = row;
-  // This refusal is the writer's own: without it the database's hold would take an unlabelled lesson row whose ruling C verdict
-  // abstains (#2967, the lesson hold).
-  if (LESSON_ROWS_HELD && (row.policyKind !== 'pattern_formation' || lesson !== null)) {
-    throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROWS_HELD');
-  }
   const json: unknown = JSON.stringify(row.evaluation);
   if (typeof json !== 'string') throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
   if (lesson) await assertLessonRow(client, row, lesson, JSON.parse(json));
@@ -322,7 +326,7 @@ const CURRENT_SNAPSHOTS = `select s.snapshot_id, s.evidence_cutoff > $4::timesta
      and not exists (select 1 from pilot.knowledge_ladder_supersessions x
                       where x.organization_id = s.organization_id and x.superseded_snapshot_id = s.snapshot_id)
    order by s.ladder_sequence`;
-const SUPERSEDE = `insert into pilot.knowledge_ladder_supersessions (organization_id, superseded_snapshot_id, superseding_snapshot_id)
+export const SUPERSEDE = `insert into pilot.knowledge_ladder_supersessions (organization_id, superseded_snapshot_id, superseding_snapshot_id)
   values ($1, $2, $3)`;
 
 /** What a snapshot says of its subject: every stored field but the subject, the cutoff and a lesson's columns (always null here). */
@@ -437,7 +441,7 @@ const TAP_TABLES = `select to_regclass('pilot.behaviour_observations_windows') i
          to_regclass('pilot.behaviour_observations_drafts') is not null as drafts`;
 
 /** A freshness check failed under the subject lock: the attempt is rolled back, and the whole of it runs again. */
-class LadderRetry extends Error {
+export class LadderRetry extends Error {
   constructor(readonly reason: 'evidence_moved' | 'newer_snapshot') {
     super(reason);
   }
@@ -445,11 +449,11 @@ class LadderRetry extends Error {
 
 // The guard's refusals that a fresh read can cure: an admitted report revised after the mark, a bar ratified mid-write.
 const GUARD_RETRIES = new Set(['pilot_knowledge_ladder_snapshots_admitted_evidence', 'pilot_knowledge_ladder_snapshots_bar_in_force']);
-function retryReason(error: unknown): string | null {
+export function retryReason(error: unknown, guards: ReadonlySet<string> = GUARD_RETRIES): string | null {
   if (error instanceof LadderRetry) return error.reason;
   const { code, constraint } = (error ?? {}) as { code?: unknown; constraint?: unknown };
   if (code === '40P01' || code === '55P03') return code;
-  return code === '23514' && typeof constraint === 'string' && GUARD_RETRIES.has(constraint) ? constraint : null;
+  return code === '23514' && typeof constraint === 'string' && guards.has(constraint) ? constraint : null;
 }
 
 /**
@@ -489,7 +493,7 @@ export const LESSON_ALGORITHM_VERSION = `${LESSON_ENGINE_VERSION}+${LESSON_ENGIN
 
 // A connection lost while it is borrowed is an 'error' event on the client, and unheard that ends the process (gapStartDay.ts
 // settledTransaction). Heard here, the statement fails instead, so the nightly job loses one athlete and behaviour, not the run.
-async function hearing<T>(borrow: typeof withPoolClient, fn: (client: PoolClient) => Promise<T>): Promise<T> {
+export async function hearing<T>(borrow: typeof withPoolClient, fn: (client: PoolClient) => Promise<T>): Promise<T> {
   const heard = () => {};
   let held: PoolClient | null = null;
   try {
