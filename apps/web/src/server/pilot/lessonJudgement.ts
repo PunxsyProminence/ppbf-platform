@@ -244,7 +244,7 @@ export function judgeLessons(record: LessonRecord, mayGoOn: () => void = () => u
       if (!waiting.has(each)) return each;
       const { executionId, inputs } = each;
       const labelledEnd = everLabelled.get(executionId)!;
-      const endedAt = Date.parse(labelledEnd ?? '') > Date.parse(each.startedAt ?? '') ? labelledEnd : each.endedAt;
+      const endedAt = Date.parse(labelledEnd ?? '') >= Date.parse(each.startedAt ?? '') ? labelledEnd : each.endedAt;
       return { ...each, endedAt, inputs: { ...inputs, intervention: inputs.intervention && { ...inputs.intervention, endedAt }, outcome: {
         outcomeId: 'none', interventionId: executionId, matchState: 'match', reviewedByAccountId: 'nobody', reviewedAt: reviewPoint,
       } } };
