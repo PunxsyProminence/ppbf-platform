@@ -32,8 +32,8 @@ describe('the clock says each moment in words', () => {
     [{ kind: 'before', minutes: 61, startsAt: AT }, ['Starts at', '5:30 PM']],
     [{ kind: 'before', minutes: 240, startsAt: AT }, ['Starts at', '5:30 PM']],
     [{ kind: 'before', minutes: 1, startsAt: AT }, ['Starts in', '1', 'minute']],
-    [{ kind: 'before', minutes: 0, startsAt: AT }, ['Class time', '5:30 PM', 'Not started yet']],
-    [{ kind: 'before', minutes: -3, startsAt: AT }, ['Class time', '5:30 PM', 'Not started yet']],
+    [{ kind: 'before', minutes: 0, startsAt: AT }, ['Class time', '5:30 PM', 'You have no session running']],
+    [{ kind: 'before', minutes: -3, startsAt: AT }, ['Class time', '5:30 PM', 'You have no session running']],
     [{ kind: 'plan', leftSeconds: 385, ofSeconds: 480 }, ['Plan time left', '6:25', 'of 8:00']],
     [{ kind: 'plan', leftSeconds: 9, ofSeconds: 300 }, ['Plan time left', '0:09', 'Last 10']],
     [{ kind: 'plan', leftSeconds: 482, ofSeconds: 480 }, ['Plan time left', '8:00', 'of 8:00']],
@@ -159,7 +159,7 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
     for (const [face, bottom] of [
       [{ kind: 'roundReady', of: 3, roundSeconds: 180 }, 'Round 1 of 3'],
       [{ kind: 'before', minutes: 12, startsAt: AT }, 'minutes'],
-      [{ kind: 'before', minutes: -3, startsAt: AT }, 'Not started yet'],
+      [{ kind: 'before', minutes: -3, startsAt: AT }, 'You have no session running'],
     ] as [ClockFace, string][]) {
       const { container, unmount } = render(<Stopwatch face={face} stale={{ at: READ }} />);
       expect(container.querySelector('.cb-watch__b')!.textContent).toBe(bottom);
@@ -180,7 +180,7 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
     [{ kind: 'round', n: 2, of: 3, leftSeconds: 8, ofSeconds: 60, rest: false }, 'Round 2 of 30:08Last 10'],
     [{ kind: 'round', n: 2, of: 3, leftSeconds: 8, ofSeconds: 60, rest: true }, 'REST0:08Get ready'],
     [{ kind: 'before', minutes: 12, startsAt: AT }, 'Starts in12minutes'],
-    [{ kind: 'before', minutes: -3, startsAt: AT }, 'Class time5:30 PMNot started yet'],
+    [{ kind: 'before', minutes: -3, startsAt: AT }, 'Class time5:30 PMYou have no session running'],
     [{ kind: 'roundsDone' }, 'All rounds done'],
   ])('the phone bar shows the same three lines as the dial: %j', (face, text) => {
     render(<Stopwatch face={face} variant="bar" />);

@@ -112,16 +112,21 @@ describe('a parked drill', () => {
     });
     if (result.kind !== 'listed') throw new Error(result.kind);
     const options = [...result.options, ...result.pastALimit];
-    return { lineages: [...new Set(options.map((option) => option.identity.lineage))].sort(), notes: result.notes.map((note) => note.note) };
+    const facts = options.flatMap((o) => (o.drill ? [[o.identity.lineage, o.drill.hidden]] : o.workout!.steps.map((s) => [s.drill?.lineage, s.drill?.hidden])));
+    return {
+      lineages: [...new Set(options.map((option) => option.identity.lineage))].sort(), notes: result.notes.map((note) => note.note),
+      said: result.notes, hidden: Object.fromEntries(facts) as Record<string, boolean>,
+    };
   };
 
   it('is not brought in by its skill code', () => {
     expect(list({}).lineages).toEqual(['shown']);
   });
 
-  it('is not brought in by a recorded easier link, and no note says it has no current version', () => {
+  it('is not brought in by a recorded easier link, and the note says hidden, never no current version', () => {
     const got = list({ easierLinks: [link('shown', PARKED)] });
     expect(got.lineages).toEqual(['shown']);
+    expect(got.said).toContainEqual({ note: 'linked_drill_hidden', lineage: PARKED });
     expect(got.notes).not.toContain('linked_drill_has_no_current_version');
   });
 
@@ -129,21 +134,49 @@ describe('a parked drill', () => {
     const harderThan = { lineage: 'shown', version: 1, demandLevel: 'A' as const };
     const byLink = list({ harderThan, easierLinks: [link(PARKED, 'shown')] });
     expect(byLink.lineages).toEqual(['shown']);
+    expect(byLink.said).toContainEqual({ note: 'linked_drill_hidden', lineage: PARKED });
     expect(byLink.notes).not.toContain('linked_drill_has_no_current_version');
-    expect(list({ harderThan: { ...harderThan, lineage: PARKED }, templates: [workout] }).lineages).toEqual([]);
+    const byLevel = list({ harderThan: { ...harderThan, lineage: PARKED }, templates: [workout] });
+    expect(byLevel.lineages).toEqual([]);
+    expect(byLevel.said).toContainEqual({ note: 'next_demand_level_hidden', lineage: PARKED, version: 1, demandLevel: 'B' });
   });
 
   it('brings in no workout through a step on it', () => {
     expect(list({ drills: [HIDDEN], templates: [workout] }).lineages).toEqual([]);
   });
 
-  it('is not offered from earlier work once the gym runs none of it', () => {
-    expect(list({ earlierWork: done }).lineages).toEqual(['shown']);
+  it('is not offered from earlier work once the gym runs none of it, and the note says hidden', () => {
+    const twice = { state: 'read' as const, executions: [...done.executions, ...done.executions] };
+    const got = list({ earlierWork: twice });
+    expect(got.lineages).toEqual(['shown']);
+    expect(got.said).toContainEqual({ note: 'earlier_work_hidden_drill', count: 2 });
+    expect(got.notes).not.toContain('earlier_work_no_current_version');
   });
 
-  it('is offered from earlier work while the gym still runs it', () => {
+  it('is counted apart from a drill with no current version', () => {
+    const gone = { ...drill('gone'), superseded_at: '2026-11-01T00:00:00.000Z' };
+    const onGone = { option: { ...done.executions[0].option, lineage: 'gone' }, delivery: 'delivered' as const };
+    const got = list({ drills: [HIDDEN, SHOWN, gone], earlierWork: { state: 'read', executions: [...done.executions, onGone] } });
+    expect(got.said).toContainEqual({ note: 'earlier_work_hidden_drill', count: 1 });
+    expect(got.said).toContainEqual({ note: 'earlier_work_no_current_version', count: 1 });
+  });
+
+  it('is offered from earlier work while the gym still runs it, marked hidden', () => {
     const gymDrills = [{ drill_id: 'gym-parked', reference_lineage_id: PARKED, reference_version: 1, active: true, cues: ['made-up cue'] }];
-    expect(list({ earlierWork: done, gymDrills }).lineages).toEqual([PARKED, 'shown'].sort());
+    const got = list({ earlierWork: done, gymDrills });
+    expect(got.lineages).toEqual([PARKED, 'shown'].sort());
+    expect(got.hidden).toEqual({ [PARKED]: true, shown: false });
+    expect(got.notes.filter((note) => note === 'earlier_work_hidden_drill' || note === 'earlier_work_no_current_version')).toEqual([]);
+  });
+
+  it('is marked hidden on a workout step, and a shown drill is not', () => {
+    const both = { ...workout, items: [...workout.items, { ordinal: 2, drill_id: SHOWN.drill_id, drill_lineage_id: 'shown', free_text_drill: null, scale_level: 'B' as const, contact_level: 'none' }] };
+    // Only the workout's steps: the shown drill has no code here, so it is not listed on its own.
+    const got = list({ drills: [HIDDEN, { ...SHOWN, skill_id: 'SK-FAKE-02' }], templates: [both], earlierWork: { state: 'read', executions: [
+      { option: { kind: 'workout', lineage: 't-parked', version: 1, demandLevel: null }, delivery: 'delivered' },
+    ] } });
+    expect(got.lineages).toEqual(['t-parked']);
+    expect(got.hidden).toEqual({ [PARKED]: true, shown: false });
   });
 });
 
