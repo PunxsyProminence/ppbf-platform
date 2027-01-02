@@ -186,6 +186,7 @@ beforeAll(async () => {
   // The other gym has a level of it that this one does not.
   await addDrill('two', 'light_technical', { A: 'none', B: 'light_technical', C: 'controlled_sparring' }, OTHER_GYM);
   await addDrill('spar', 'open_sparring', { A: 'none', B: 'open_sparring' });
+  await addDrill('free', 'light_technical', { A: 'none', B: 'open_sparring' });
   await sql(`insert into pilot.drills (organization_id, drill_id, name, category, focus, cues, active) values
     ($1, 'gym-own', 'gym-own', 'footwork', 'Focus.', '{cue}', true), ($1, 'gym-old', 'gym-old', 'footwork', 'Focus.', '{cue}', false)`, [GYM]);
   for (const [name, level] of [['jab', 'C'], ['jab', 'B'], ['jab', null], ['two', 'C']] as const) await addWorkout(name, level);
@@ -246,12 +247,13 @@ describe.each(WRITERS)('a single drill given out %s', (name, give) => {
     const athlete = await addAthlete();
     await restrict(athlete);
     for (const [drill, level, refused] of [['gym-jab', 'C', true], ['gym-jab', 'B', false], ['gym-jab', 'A', false], ['gym-jab', null, false],
-      ['gym-spar', 'A', true], ['gym-spar', 'B', true], ['gym-spar', null, true], ['gym-two', 'B', false], ['gym-own', null, false]] as const) {
+      ['gym-spar', 'A', true], ['gym-spar', 'B', true], ['gym-spar', null, true], ['gym-two', 'B', false], ['gym-own', null, false],
+      ['gym-free', 'B', true], ['gym-free', 'A', false], ['gym-free', null, false]] as const) {
       expect([drill, level, await codeOf(give(athlete, { drill, level }))]).toEqual([drill, level, refused ? RESTRICTED : null]);
     }
     // And one who is not restricted is given all of it.
     const free = await addAthlete();
-    for (const [drill, level] of [['gym-jab', 'C'], ['gym-spar', 'A'], ['gym-spar', null]] as const) expect(await codeOf(give(free, { drill, level }))).toBeNull();
+    for (const [drill, level] of [['gym-jab', 'C'], ['gym-spar', 'A'], ['gym-spar', null], ['gym-free', 'B']] as const) expect(await codeOf(give(free, { drill, level }))).toBeNull();
   });
 
   test('on the caller\'s transaction it is kept or gone with it, and a gap is marked as worked on, there and on its own', async () => {
@@ -292,6 +294,13 @@ describe('a workout\'s step', () => {
     await restrict(athlete);
     expect(await codeOf(workout(athlete, 'wt-two-C'))).toBeNull();
   });
+});
+
+test('a card takes the drill\'s own level or the step\'s, never both', async () => {
+  const athlete = await addAthlete();
+  const both = { organizationId: GYM, athleteId: athlete, assignedByAccountId: COACH, drillId: 'gym-jab', demandLevel: 'B', stepLevel: 'C' } as const;
+  await expect(cards.issueCoachCard(both)).rejects.toThrow('one level, not two');
+  expect(await workOf(athlete)).toEqual([]);
 });
 
 test('logging: a restriction that comes after the work was given out refuses what spars at its level, and logs the rest', async () => {
