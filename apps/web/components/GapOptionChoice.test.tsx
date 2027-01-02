@@ -286,6 +286,22 @@ describe('look first', () => {
     expect(last().body).toEqual(expect.objectContaining({ limitRows: rowsOf({ [DAYS]: 'cap-2' }), confirmations: [] }));
   });
 
+  test('a limit the list said it goes over that cannot be read now: not asked, since nobody can say what it is', async () => {
+    await choosing({ options: [], pastALimit: [option('Able', limited({ pastLimits: [PAST_DAYS] }))], limits: limitsOf({ [DAYS]: 'not_read' }) });
+    expect(screen.queryByLabelText(SEEN)).toBeNull();
+  });
+
+  test('one limit named by the list and by the refusal, not changed: asked once', async () => {
+    const rows = { [STAGE]: 'cap-1', [DAYS]: 'cap-1', [SUPERVISION]: 's-1' };
+    await choosing({ options: [], pastALimit: [option('Able', limited({ pastLimits: [PAST_DAYS] }))], limits: limitsOf(rows) });
+    await tick(SEEN);
+    await tap(SAVE);
+    await last().reply(409, toConfirm({ limitRows: rowsOf({ ...rows, [SUPERVISION]: 's-2' }), changed: [SUPERVISION], pastLimits: [PAST_DAYS] }));
+    await last().reply(200, list({ options: [], pastALimit: [option('Able', limited({ pastLimits: [PAST_DAYS] }))], limits: limitsOf({ ...rows, [SUPERVISION]: 's-2' }), changed: [SUPERVISION] }));
+    expect(screen.getAllByLabelText(SEEN)).toHaveLength(1);
+    expect(screen.getByLabelText(SEEN)).toBeChecked();
+  });
+
   test('a minor\'s heat limit changed: the answer about the old one is gone, and the one about supervision stays', async () => {
     const before = { [HEAT]: 'heat-1', [SUPERVISION]: 'sup-1' };
     const now = { ...before, [HEAT]: 'heat-2' };
