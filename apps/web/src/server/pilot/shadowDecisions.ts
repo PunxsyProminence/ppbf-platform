@@ -1,4 +1,6 @@
-import { query, queryOne, withTransaction } from './db';
+import type { PoolClient } from 'pg';
+
+import { query, queryOne, readOnClient, withTransaction } from './db';
 import { effectiveMedicalStatus, type MedicalAdministrativeStatusValue } from './shadowMedicalStatus';
 import { readMedicalStatusOnFile } from './shadowRecommendations';
 import { writeShadowAuditEntry } from './shadowAuditEntries';
@@ -40,6 +42,9 @@ export class RecommendationNotActionableError extends Error {
 // Recommendation (a coach can log one directly), but if it references one,
 // that recommendation must still be live (not already expired/rejected/
 // superseded), so nobody acts on a lapsed provisional as if it were current.
+//
+// Opens its own transaction, or runs on `client`, the caller's open one, as
+// createProvisionalRecommendation does.
 export async function recordDecision(input: {
   organizationId: string;
   athleteId: string;
@@ -48,21 +53,22 @@ export async function recordDecision(input: {
   expectedOutcome: string;
   decidedByAccountId: string;
   decidedByRole: string;
-}): Promise<ShadowDecisionRow> {
+}, client?: PoolClient): Promise<ShadowDecisionRow> {
   // The athlete's medical status never refuses a decision (Jason, 2026-10-11:
   // "let the coach make those assements"; OD-2026-10-10-004 to -007; issue
   // #1474). It is recorded with it: the row's medical_status_snapshot_id and
   // the audit entry's after_state, so the history shows what was on file.
-  const onFile = await readMedicalStatusOnFile(input.organizationId, input.athleteId);
+  const readStatus = () => readMedicalStatusOnFile(input.organizationId, input.athleteId);
+  const onFile = await (client ? readOnClient(client, readStatus) : readStatus());
 
-  return withTransaction(async (client) => {
+  const run = async (tx: PoolClient) => {
     if (input.recommendationId) {
       // Scoped to THIS athlete as well as the organization. The route clears
       // only the athlete in the body, so without athlete_id here a decision
       // about one child could cite another child's recommendation -- and the
       // 409 would read out that recommendation's status (CL-A16). Someone
       // else's recommendation is reported exactly like a missing one.
-      const recommendation = await client.query<{ status: string }>(
+      const recommendation = await tx.query<{ status: string }>(
         `select status from pilot.shadow_recommendations
          where organization_id = $1 and recommendation_id = $2 and athlete_id = $3`,
         [input.organizationId, input.recommendationId, input.athleteId],
@@ -74,7 +80,7 @@ export async function recordDecision(input: {
       }
     }
 
-    const result = await client.query<ShadowDecisionRow>(
+    const result = await tx.query<ShadowDecisionRow>(
       `insert into pilot.shadow_decisions
        (organization_id, athlete_id, recommendation_id, decision_text, expected_outcome, decided_by_account_id, decided_by_role, medical_status_snapshot_id)
        values ($1,$2,$3,$4,$5,$6,$7,$8)
@@ -96,7 +102,7 @@ export async function recordDecision(input: {
       throw new Error('Unable to record SHADOW decision.');
     }
 
-    await writeShadowAuditEntry(client, {
+    await writeShadowAuditEntry(tx, {
       organizationId: input.organizationId,
       entityType: 'decision',
       entityId: row.decision_id,
@@ -107,7 +113,9 @@ export async function recordDecision(input: {
     });
 
     return row;
-  });
+  };
+
+  return client ? run(client) : withTransaction(run);
 }
 
 // Resolves which athlete a decision belongs to, so routes scoped by
