@@ -4028,7 +4028,7 @@ export default function AthleteWorkspace() {
      anything else, so it lands once (painReportLink.ts). The page is still
      being read then, and each card that arrives above pushes the report down,
      out of sight on a phone: so it is held in view until the athlete touches
-     anything or the cursor leaves it. */
+     anything, the cursor leaves it, or ten seconds are over. */
   useEffect(() => {
     const here = new URL(window.location.href);
     if (!here.searchParams.has(PAIN_REPORT_MARK)) return;
@@ -4041,6 +4041,7 @@ export default function AthleteWorkspace() {
       else held.disconnect();
     });
     ['pointerdown', 'touchstart', 'wheel', 'keydown'].forEach((touch) => window.addEventListener(touch, () => held.disconnect(), { passive: true, once: true }));
+    window.setTimeout(() => held.disconnect(), 10_000);
     held.observe(document.body);
   }, [landOnPainReport]);
 

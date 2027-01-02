@@ -372,6 +372,19 @@ describe('the link from SHADOW to the pain report', () => {
       expect(scrolls()).toBe(before);
     });
 
+    // A screen reader scrolls without any of these.
+    test('until ten seconds are over', async () => {
+      const timers = jest.spyOn(window, 'setTimeout');
+      await arrive();
+      const over = timers.mock.calls.filter(([, ms]) => ms === 10_000).map(([run]) => run as () => void);
+      timers.mockRestore();
+      const before = scrolls();
+      over.forEach((run) => run());
+      grow();
+      expect(scrolls()).toBe(before);
+      expect(watching).toBe(false);
+    });
+
     test('until the cursor leaves it', async () => {
       await arrive();
       const before = scrolls();

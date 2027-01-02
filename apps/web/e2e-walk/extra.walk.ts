@@ -165,6 +165,7 @@ job('T2', async (walk) => {
     await staff.reload();
     const pain = staff.locator('section').filter({ has: staff.getByRole('heading', { name: /pain reports/i }) }).last();
     for (const words of [athlete.name, /knees/i, painWords]) await expect(pain).toContainText(words);
+    await pain.scrollIntoViewIfNeeded();
     await walk.shot(staff, 'coach after the pain report');
   });
 
