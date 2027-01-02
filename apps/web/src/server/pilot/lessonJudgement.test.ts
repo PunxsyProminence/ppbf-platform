@@ -892,6 +892,7 @@ describe('a lesson that was ever given a label is watched on while no review of 
     };
     const once = asked({ ...waiting, everLabelled: new Set() });
     expect(asked(waiting)).toBe(2 * once);
+    expect(asked({ ...waiting, executions: [lesson()] })).toBe(asked({ ...waiting, executions: [lesson()], everLabelled: new Set() }));
     expect(() => asked(waiting, once)).toThrow('stop');
   });
 });
