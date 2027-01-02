@@ -18,6 +18,7 @@ import {
 
 import { useAnswerInSight } from '../answerInSight';
 import { type Held, inPlace, useKeyboardOnRow } from '../heldRows';
+import { INTAKE_IMPORT_OFFERED } from './importOffered';
 import o from './HouseOrders.module.css';
 
 // 'Classified' and 'Staged' were client-side theater with no backend state
@@ -2285,7 +2286,7 @@ export default function AdminShadowConsolePage() {
         status: 'Summary',
         message:
           intakeQueueNotRead
-            ?? `Queue status: ${pendingQueue.length} of ${queueTotal ?? pendingQueue.length} case(s) shown. Review documents, then APPROVE and IMPORT.`,
+            ?? `Queue status: ${pendingQueue.length} of ${queueTotal ?? pendingQueue.length} case(s) shown. Review documents, then ${INTAKE_IMPORT_OFFERED ? 'APPROVE and IMPORT' : 'APPROVE or REJECT'}.`,
         destination: 'Admin Hub',
       });
     } else if (submitted === 'approve' || submitted === 'reject') {
@@ -2554,7 +2555,7 @@ export default function AdminShadowConsolePage() {
       } else if (key === 'r') {
         event.preventDefault();
         runAction('REJECT');
-      } else if (key === 'i') {
+      } else if (key === 'i' && INTAKE_IMPORT_OFFERED) {
         event.preventDefault();
         runAction('IMPORT');
       } else if (key === 'v' && selectedItemId) {
@@ -2723,7 +2724,7 @@ export default function AdminShadowConsolePage() {
             <p className="t-eyebrow">AI/ML Telemetry Scout</p>
             <h2 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>SHADOW Data Intake + Command Console</h2>
             <p className="t-body mt-[var(--s3)]">
-              Import, classify, stage, and review external data before it enters the PPBF system.
+              Classify, stage, and review external data before it enters the PPBF system.
             </p>
           </div>
 
@@ -2762,7 +2763,7 @@ export default function AdminShadowConsolePage() {
               ))}
             </div>
             <p className="t-muted mb-[var(--s4)] font-mono">
-              Shortcuts: V view, A approve, R reject, I import on selected item.
+              Shortcuts: V view, A approve, R reject{INTAKE_IMPORT_OFFERED ? ', I import' : ''} on selected item.
             </p>
             <form onSubmit={handleCommandSubmit} className="flex flex-wrap gap-3">
               <input
@@ -2793,7 +2794,7 @@ export default function AdminShadowConsolePage() {
           {gymReads === true ? (
           <section className={glass ? o.part : 'mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]'}>
             <div className={glass ? o.head : 'mb-[var(--s4)] flex items-center justify-between gap-[var(--s4)]'}>
-              <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>PENDING IMPORT QUEUE</h3>
+              <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>PENDING REVIEW QUEUE</h3>
               <p className="t-eyebrow">Backed by SHADOW review projection</p>
             </div>
 
@@ -2880,7 +2881,7 @@ export default function AdminShadowConsolePage() {
 
                     {gone || intakeQueueNotRead ? null : (
                     <div className="mt-3 flex flex-wrap gap-2">
-                      {(['VIEW', 'APPROVE', 'REJECT', 'IMPORT'] as const).map((action) => (
+                      {(['VIEW', 'APPROVE', 'REJECT', 'IMPORT'] as const).filter((action) => action !== 'IMPORT' || INTAKE_IMPORT_OFFERED).map((action) => (
                         <button
                           key={action}
                           type="button"

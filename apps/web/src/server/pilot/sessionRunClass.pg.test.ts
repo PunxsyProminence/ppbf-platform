@@ -90,9 +90,17 @@ jest.mock('./db', () => ({
   }),
 }));
 
+// The home's tags route takes its principal from here; the rest of the module stays real.
+jest.mock('./http', () => ({ ...jest.requireActual('./http'), requirePrincipal: jest.fn() }));
+
+import { NextRequest } from 'next/server';
+
+import { GET as coachSafetyTagsGET } from '@/app/api/pilot/coach/safety-tags/route';
 import { gymDayIso } from '../../lib/gymTime';
 import type { ActorIdentity } from './access';
 import type { PilotRole } from './contracts';
+import { acknowledgeEscalation } from './escalationLadder';
+import { requirePrincipal } from './http';
 import { ATTENDANCE_UPSERT_SQL, FAMILY_ATTENDANCE_UPSERT_SQL, attendanceUpsertParams } from './schedulerDb';
 import { athletesToCheckInOwnRun, setRunAthletePresent } from './sessionRunAthletes';
 import { createRunStaffNote } from './sessionStaffNotes';
@@ -107,6 +115,7 @@ import {
   startSessionScriptRun,
   type RunActionAsked,
 } from './sessionScriptRuns';
+import { liftTrainingHold, placeTrainingHold } from './trainingHolds';
 
 jest.setTimeout(240_000);
 
@@ -2227,5 +2236,66 @@ describe('who a live session checks for a hold or a restriction before a tap', (
     await setMember(true);
     await client.query(`update pilot.session_script_runs set run_state = 'completed', ended_at = now() where organization_id = $1 and run_id = $2`, [gym.organizationId, runId]);
     expect(await refusal(athletesToCheckInOwnRun(gym.coach, runId))).toMatchObject({ message: 'SESSION_RUN_NOT_LIVE', status: 409 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// WHO THE COACH'S HOME TAGS (GET /api/pilot/coach/safety-tags)
+// ---------------------------------------------------------------------------
+
+describe("the coach's home: who in the gym is on a hold or a restriction", () => {
+  const read = async (by: ActorIdentity) => {
+    (requirePrincipal as jest.Mock).mockResolvedValue({ ...by, sessionToken: 't' });
+    const response = await coachSafetyTagsGET(new NextRequest('http://localhost/api/pilot/coach/safety-tags'));
+    const body = await response.json() as Record<string, string[]>;
+    return response.status === 200
+      ? { held: [...body.held].sort(), restricted: [...body.restricted].sort(), covered: [...body.covered].sort() }
+      : response.status;
+  };
+  const hold = (gym: Gym, athleteId: string) => placeTrainingHold({
+    organizationId: gym.organizationId, athleteId, scope: 'contact_only', reasonCategory: 'medical', reasonText: 'Sample reason.',
+    athleteExplanation: 'Rest first.', liftConditionText: 'A doctor says so.', placedByAccountId: gym.coach.accountId, placedByRole: 'coach',
+  });
+  const restrict = (gym: Gym, athleteId: string) => client.query(
+    `insert into pilot.medical_restrictions
+       (organization_id, restriction_id, athlete_id, source, loss_of_consciousness, start_date, minimum_end_date, note, recorded_by_account_id, recorded_by_role)
+     values ($1, gen_random_uuid(), $2, 'ringside_affidavit', 'none', current_date - 5, current_date + 10, 'seeded', $3, 'coach')`,
+    [gym.organizationId, athleteId, gym.coach.accountId],
+  );
+  const ALL = ['athlete-ada', 'athlete-ben', 'athlete-cy'];
+
+  test('an acknowledged notice whose hold is still active keeps its tag; the hold lifted, it is gone', async () => {
+    const gym = await newGym('home-ack');
+    // Signed up for nothing and marked nowhere: the home draws them all the same.
+    const placed = await hold(gym, gym.cy);
+    const { rows } = await client.query(`select escalation_id from pilot.safety_escalations where organization_id = $1 and source_id = $2`, [gym.organizationId, placed.hold_id]);
+    expect(await acknowledgeEscalation(gym.organizationId, rows[0].escalation_id, gym.admin.accountId)).toMatchObject({ status: 'acknowledged' });
+    for (const by of [gym.coach, gym.otherCoach, gym.admin]) expect(await read(by)).toEqual({ held: [gym.cy], restricted: [], covered: ALL });
+    await liftTrainingHold(gym.organizationId, placed.hold_id, gym.admin.accountId, 'Cleared.');
+    expect(await read(gym.coach)).toEqual({ held: [], restricted: [], covered: ALL });
+  });
+
+  test('a deleted athlete whose hold is still active is in no list', async () => {
+    const gym = await newGym('home-deleted');
+    await hold(gym, gym.ada);
+    await restrict(gym, gym.ada);
+    expect(await read(gym.coach)).toEqual({ held: [gym.ada], restricted: [gym.ada], covered: ALL });
+    await client.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [gym.organizationId, gym.ada]);
+    const { rows } = await client.query(`select status from pilot.training_holds where organization_id = $1`, [gym.organizationId]);
+    expect(rows).toEqual([{ status: 'active' }]);
+    expect(await read(gym.coach)).toEqual({ held: [], restricted: [], covered: [gym.ben, gym.cy] });
+  });
+
+  // Both gyms use the same athlete ids: only the gym tells their rows apart.
+  test("another gym's hold and restriction are not in it; a coach whose membership ended is refused", async () => {
+    const gym = await newGym('home-gym-a');
+    const other = await newGym('home-gym-b');
+    await hold(other, other.ada);
+    await restrict(other, other.ben);
+    expect(await read(gym.coach)).toEqual({ held: [], restricted: [], covered: ALL });
+    expect(await read(other.coach)).toEqual({ held: [other.ada], restricted: [other.ben], covered: ALL });
+    expect(await read({ ...other.coach, organizationId: gym.organizationId })).toBe(403);
+    await client.query(`update pilot.organization_memberships set active_flag = false where organization_id = $1 and account_id = $2`, [gym.organizationId, gym.coach.accountId]);
+    expect(await read(gym.coach)).toBe(403);
   });
 });

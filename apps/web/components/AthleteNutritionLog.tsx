@@ -31,7 +31,7 @@ import {
   type IntakeBoxKey,
 } from '@/src/shared/nutritionLogLines';
 import { WINNER_LEAD, WINNER_REPLACE_LINE } from '@/src/shared/conflictLines';
-import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
+import { RECOVERY_SEEN_BY_FOOD_LINE } from '@/src/shared/recoverySeenByLines';
 
 import AthleteLearnMore from './AthleteLearnMore';
 import AthleteIntakeNumbers from './AthleteIntakeNumbers';
@@ -46,9 +46,9 @@ import { useRereadOnReturn } from './useRereadOnReturn';
 //   * The five boxes in the plan's order, then the optional "Note for the coach about body mass", then "Save".
 //   * A blank box reads "Not reported" once saved; nothing is defaulted or filled in. A saved day shows its text and "Fix". Earlier days open from a short list by date and
 //     can be fixed too. A fix saves a NEW row and keeps the original (the server's chain); this screen never edits a row in place.
-//   * For an athlete NOT known to be an adult, the line "who can see this" (RECOVERY_SEEN_BY_CARD_LINE, reused unchanged) shows once above the log and once directly under
-//     the body-mass note box. Today a parent reading these entries (PR 10) is not built yet, so the line names more readers than can see them: the safe side for a privacy
-//     notice (App Overwatch 2026-12-19; OD-2026-12-16-005 rules that parents read).
+//   * For an athlete NOT known to be an adult, the line "who can see this" (RECOVERY_SEEN_BY_FOOD_LINE) shows once above the log and once directly under
+//     the body-mass note box. A parent reading these entries (PR 10; OD-2026-12-16-005 rules that parents read) is not built yet, so the line says a parent cannot see them
+//     in the app yet.
 //   * No calories, no score, no band, no colour for a value, no warning: it shows what the athlete wrote (the plan's last bullet of 4.3).
 //
 // NOTHING IS SHOWN AS SAVED UNTIL THE SERVER SAYS SO. A late answer for an older read is dropped (useRereadOnReturn aborts the one before it and the panel checks the
@@ -394,7 +394,7 @@ export default function AthleteNutritionLog({ isAdult, isAdultKnown = true }: { 
           className="input input--kiosk"
         />
         <p style={{ fontSize: 'var(--t-md)', color: 'var(--bone-400)' }}>{fields.body_mass_coach_note.length}/{INTAKE_COACH_NOTE_MAX}</p>
-        {!isAdult && isAdultKnown ? <p className="t-data" data-seen-by-line="body_mass_note">{RECOVERY_SEEN_BY_CARD_LINE}</p> : null}
+        {!isAdult && isAdultKnown ? <p className="t-data" data-seen-by-line="body_mass_note">{RECOVERY_SEEN_BY_FOOD_LINE}</p> : null}
       </div>
       <div className="flex gap-[var(--s3)]">
         <button type="button" onClick={() => void save()} disabled={saving || awaitingWinner} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">
@@ -414,7 +414,7 @@ export default function AthleteNutritionLog({ isAdult, isAdultKnown = true }: { 
       <h3 className="t-label">{NUTRITION_CARD_TITLE}</h3>
       <div className="space-y-[var(--s4)]">
         <h4 className="t-label">{FOOD_LOG_HEADING}</h4>
-        {!isAdult && isAdultKnown ? <p className="t-data" data-seen-by-line="food_log">{RECOVERY_SEEN_BY_CARD_LINE}</p> : null}
+        {!isAdult && isAdultKnown ? <p className="t-data" data-seen-by-line="food_log">{RECOVERY_SEEN_BY_FOOD_LINE}</p> : null}
         {savedLine !== '' && <p className="t-data" role="status">{savedLine}</p>}
         {/* At card level, not inside the form: a refusal's words must stay readable when the re-read changes which form (or saved day) shows. */}
         {saveError !== '' && <p className="t-data" role="alert">{saveError}</p>}
