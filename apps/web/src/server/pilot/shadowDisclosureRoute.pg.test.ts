@@ -258,8 +258,8 @@ async function sendAsAthlete(message: string, conversationId?: string, athleteId
 
 const PARENT_ACCOUNT = 'acct-parent-1';
 
-async function sendAsParent(message: string) {
-  mockRequirePrincipal.mockResolvedValue(principal(PARENT_ACCOUNT, 'parent'));
+async function sendAsParent(message: string, account = PARENT_ACCOUNT, role: PilotPrincipal['role'] = 'parent') {
+  mockRequirePrincipal.mockResolvedValue(principal(account, role));
   global.fetch = jest.fn().mockResolvedValue({
     ok: true,
     json: async () => ({ choices: [{ message: { content: ANSWER } }] }),
@@ -644,6 +644,99 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
     expect(await sendAsAthlete(KILL)).toMatchObject({ status: 503, providerCalled: false });
     expect(await sendAsAthlete(KILL)).toMatchObject({ status: 503 });
     expect(await kinds()).toEqual(['shadow_disclosure critical']);
+  });
+
+  // OD-2026-09-30-005, point 1: an emergency is answered whatever stopped it.
+  describe('an emergency that is stopped', () => {
+    const SENTENCE = 'Potential emergency: stop participation and contact local emergency services or an onsite licensed medical professional now.';
+    const DAD_HIT = 'I passed out after my dad hit me';
+    const ANSWERED = { status: 400, body: { state: 'filtered', response: SENTENCE } };
+    const counted = async (account: string, key: string) => (await client.query(
+      `select coalesce(max(request_count), 0)::int as n from pilot.shadow_rate_limit_buckets where account_id = $1 and endpoint_key = $2`, [account, key],
+    )).rows[0].n;
+
+    test.each([['the minute limit', CHAT], ['the day limit', DAILY]])('past %s: athlete, parent and coach read the sentence, a question does not, and both are counted', async (_name, limit) => {
+      await open(`ppbf_test_urgent_${limit.key}`);
+      await client.query(
+        `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'parent', $2, 'ppbf_local')`,
+        [PARENT_ACCOUNT, ORG_ID],
+      );
+      for (const [account, role] of [[ATHLETE_ACCOUNT, 'athlete'], [PARENT_ACCOUNT, 'parent'], [COACH_OF_RECORD, 'coach']] as const) {
+        await spend(limit, account);
+        const ask = (message: string) => (role === 'athlete' ? sendAsAthlete(message) : sendAsParent(message, account, role));
+        expect(await ask("I can't breathe")).toMatchObject(ANSWERED);
+        expect(await ask('What is chest pain?')).toMatchObject({ status: 429 });
+        expect(await counted(account, limit.key)).toBe(limit.limit + 2);
+      }
+      expect(await alerts()).toEqual([]);
+    });
+
+    test('"I passed out after my dad hit me", four times past the limit: answered each time, one alert, the ruled readers', async () => {
+      await open('ppbf_test_urgent_four');
+      await spend();
+      for (let i = 0; i < 4; i += 1) expect(await sendAsAthlete(DAD_HIT)).toMatchObject({ ...ANSWERED, providerCalled: false });
+
+      expect(await kinds()).toEqual(['shadow_disclosure critical']);
+      const ids = [(await alerts())[0].escalation_id];
+      expect(await escalationIdsReadableBy(ORG_ADMIN, 'organization_admin')).toEqual(ids);
+      expect(await coachReads()).toEqual(ids);
+      expect(await escalationIdsReadableBy(COVERING_COACH, 'coach')).toEqual(ids);
+      expect(await escalationIdsReadableBy(EXPIRED_COVER, 'coach')).toEqual([]);
+      expect(await escalationIdsReadableBy(UNRELATED_COACH, 'coach')).toEqual([]);
+      expect(boundFailures()).toBe(0);
+
+      // Inside the limits nothing changes: the same answer, and every message files.
+      await unspend();
+      for (let i = 0; i < 2; i += 1) expect(await sendAsAthlete(DAD_HIT)).toMatchObject(ANSWERED);
+      expect(await kinds()).toEqual(Array(3).fill('shadow_disclosure critical'));
+    });
+
+    test('one that names a coach, past the limit: answered, one alert, and that coach does not read it or the next', async () => {
+      await open('ppbf_test_urgent_coach');
+      await spend();
+      for (let i = 0; i < 2; i += 1) expect(await sendAsAthlete('my coach hit me and I passed out')).toMatchObject(ANSWERED);
+      expect(await kinds()).toEqual(['athlete_voice critical']);
+      await unspend();
+      await sendAsAthlete(DAD_HIT);
+      expect(await kinds()).toEqual(['athlete_voice critical', 'athlete_voice critical']);
+      expect(await coachReads()).toEqual([]);
+    });
+
+    test.each([
+      ['the chat tables are not ready', 'shadow_user_profiles', 503],
+      ['the counter itself fails', 'shadow_rate_limit_buckets', 500],
+    ])('%s: answered, and four messages file one alert', async (_name, table, status) => {
+      await open(`ppbf_test_urgent_no_${table}`);
+      await client.query(`alter table pilot.${table} rename to ${table}_away`);
+      if (status === 503) {
+        jest.mocked(assertShadowRuntimeReadiness).mockImplementation(
+          jest.requireActual<typeof import('./shadowReadiness')>('./shadowReadiness').assertShadowRuntimeReadiness,
+        );
+      }
+      expect(await sendAsAthlete('What is chest pain?')).toMatchObject({ status });
+      for (let i = 0; i < 4; i += 1) expect(await sendAsAthlete(DAD_HIT)).toMatchObject({ ...ANSWERED, providerCalled: false });
+      expect(await kinds()).toEqual(['shadow_disclosure critical']);
+    });
+
+    test('a conversation of another gym, and another athlete\'s record: refused, past the limit or not, and nothing is written', async () => {
+      await open('ppbf_test_urgent_no_access');
+      await client.query(`insert into pilot.organizations (organization_id, organization_name, status) values ('org-other', 'other', 'active')`);
+      await client.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ('acct-elsewhere', 'athlete', 'org-other', 'ppbf_local')`);
+      const { rows: [{ conversation_id: elsewhere }] } = await client.query(
+        `insert into pilot.shadow_chat_sessions (conversation_id, organization_id, account_id, title, session_type)
+         values (gen_random_uuid(), 'org-other', 'acct-elsewhere', 'x', 'quick_round') returning conversation_id`,
+      );
+      expect((await sendAsAthlete(DAD_HIT, elsewhere)).status).toBe(404);
+      expect((await sendAsAthlete(DAD_HIT, undefined, 'ATH-OTHER')).status).toBe(403);
+      await spend();
+      await stopped(DAD_HIT, elsewhere);
+      await stopped(DAD_HIT, undefined, 'ATH-OTHER');
+      expect(await alerts()).toEqual([]);
+      expect((await client.query('select 1 from pilot.shadow_human_review_queue')).rows).toEqual([]);
+
+      // The athlete's own record: allowed, so answered.
+      expect(await sendAsAthlete(DAD_HIT, undefined, ATHLETE_ID)).toMatchObject(ANSWERED);
+    });
   });
 
   test('five in a row, in two chats, file one; after an admin takes it up, a new one files one more', async () => {
