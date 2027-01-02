@@ -82,7 +82,8 @@ test.each(['0', '-2'])('a weight of %s is refused before anything is sent, and e
   expect(await screen.findByText('Enter a weight above 0.')).toBeTruthy();
   expect(sent).toEqual([]);
   expect(weightBox().value).toBe(typed);
-  expect(screen.getByText('Nothing logged yet')).toBeTruthy();
+  expect(screen.getByText('None found')).toBeTruthy();
+  expect(screen.queryByText('Last saved')).toBeNull();
 });
 
 test('a weight above 0 is sent as before', async () => {
@@ -106,6 +107,7 @@ test('a weight the server refuses is said as refused, the rest is on record, and
   expect(first.textContent).toContain('Everything else is on your record.');
   expect(first.textContent).toContain('Fix the weight, or clear it, and press Log This Session again');
   expect(first.textContent).not.toMatch(/check your connection|Nothing saved/);
+  expect(screen.getByText('Last saved')).toBeTruthy();
   expect(weightBox().value).toBe('0.04');
 
   const firstTry = [...sent];

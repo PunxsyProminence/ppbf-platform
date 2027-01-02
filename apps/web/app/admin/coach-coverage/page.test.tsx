@@ -103,6 +103,20 @@ test('lists active coverage grants', async () => {
   expect(document.body.textContent ?? '').not.toContain('@example.org');
 });
 
+test('says a grant adds to lists and alerts, not to what a coach can see, before and after the confirm', async () => {
+  window.confirm = jest.fn().mockReturnValue(false);
+  routedFetch();
+
+  render(<CoachCoveragePage />);
+  await screen.findAllByText('Sample Athlete One');
+
+  expect(screen.getByText('Every coach in your gym can already see every athlete. A coverage grant puts one athlete on a covering coach’s own lists and alerts for a while -- a sub, a guest instructor, a coach filling in on short notice. Grants expire on their own; revoke ends one immediately.')).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/lets a covering coach read/);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+  expect(window.confirm).toHaveBeenCalledWith('Revoke this coverage grant? The cover ends immediately. Every coach can still see every athlete in the gym.');
+});
+
 test('no active grants renders the empty state, not a blank table', async () => {
   global.fetch = jest.fn().mockResolvedValue(jsonResponse({ coverage: [] })) as unknown as typeof fetch;
 
