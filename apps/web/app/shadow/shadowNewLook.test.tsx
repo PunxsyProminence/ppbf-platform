@@ -304,6 +304,15 @@ describe('an answer that hands somebody over to a person, or that was not given'
     }
   });
 
+  it.each(['old', 'new'] as const)('in the %s look stays where the reader is when they say whether it helped', async (look) => {
+    await open(look, { rating: 'kept', chat: { state: 'filtered', response: URGENT, handoff: HAND } });
+    await ask();
+    const { times } = went();
+    await press('Yes');
+    expect(screen.getByText('Feedback recorded.')).toBeTruthy();
+    expect(went().times).toBe(times);
+  });
+
   it('is kept in sight while the bar over the page comes and goes, until the reader moves', async () => {
     tall = { row: 2000, part: 200 };
     await open('new', { chat: { response: LONG, handoff: HAND } });

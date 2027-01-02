@@ -891,17 +891,20 @@ function ShadowChatPageContent() {
   });
 
   useEffect(() => {
+    const said = lastSaid ? `${messages.length} ${lastSaid.id} ${lastSaid.state} ${lastSaid.handoff} ${lastSaid.text}` : '';
     if (!newLook) {
       const end = messagesEndRef.current;
       const card = end?.previousElementSibling as HTMLElement | null | undefined;
       if (toTheTop && card) {
+        // Once: a rating changes this message and says nothing new, and then the page stays where the reader is.
+        if (said === lastSaidRef.current) return;
+        lastSaidRef.current = said;
         // Clear of the app's bar, which stays over the top of this look and grows as the phone gets narrower.
         card.style.scrollMarginTop = `${(document.querySelector<HTMLElement>('header[data-session-bar]')?.offsetHeight ?? 0) + 14}px`;
         card.scrollIntoView({ behavior: 'smooth', block: 'start' });
       } else end?.scrollIntoView({ behavior: 'smooth' });
       return;
     }
-    const said = lastSaid ? `${messages.length} ${lastSaid.id} ${lastSaid.state} ${lastSaid.handoff} ${lastSaid.text}` : '';
     // A rating changes a message without saying anything new, and then the page stays where the reader is. The saved
     // chats arrive after the talk does and push it down a phone's screen: until somebody touches the page it is brought
     // back into sight.
