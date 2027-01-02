@@ -489,7 +489,7 @@ describe('the engine version saved in algorithm_version', () => {
   describe('the lesson judging and its reads', () => {
     const PILOT = 'src/server/pilot/';
     const LESSON_HISTORY = {
-      'lessons@1': '40a404677d335237a35bee1711b2432d82d08f7f61682a1f0aae120ba08b42d4',
+      'lessons@1': '07906a595e7a8bc98c66f260f0c0eacf22e4f416934df3864b832b6f0aa97a65',
     };
     const LESSONS: Scope = {
       roots: [`${PILOT}lessonJudgement.ts`, `${PILOT}lessonLedgerInputs.ts`, `${PILOT}lessonRow.ts`],
@@ -498,7 +498,7 @@ describe('the engine version saved in algorithm_version', () => {
         'src/lib/gymTime.ts': (text) => text,
         [`${PILOT}lessonEvaluator.ts`]: (text) => [
           region(text, 'async function readExecutions('), region(text, 'async function readSaved('), region(text, 'async function readVisitDays('),
-          region(text, 'export async function readLessonRecord('), region(text, 'function underBars('), region(text, 'export async function evaluateLessons('),
+          region(text, 'export async function readLessonRecord('), statement(text, 'const samePatternBars = '), region(text, 'function underBars('), region(text, 'export async function evaluateLessons('),
         ].join('\n'),
         [`${PILOT}attendancePrecedence.ts`]: (text) => [statement(text, 'const FIELDS = '), region(text, 'export async function listAthleteAttendanceDays(')].join('\n'),
         [`${PILOT}behaviourObservations.ts`]: (text) => [

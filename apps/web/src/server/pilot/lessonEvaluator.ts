@@ -199,6 +199,10 @@ export async function readLessonRecord(client: PoolClient, subject: LessonSubjec
   });
 }
 
+/** Whether a pattern was established is asked of these two bars; a lesson bar has no part in it. */
+const samePatternBars = (one: Pick<LessonBarIds, 'pattern' | 'calibration'>, other: Pick<LessonBarIds, 'pattern' | 'calibration'>): boolean => (
+  one.pattern === other.pattern && one.calibration === other.calibration);
+
 /**
  * The record as it is judged under one set of bars. They are marked as in force in the copy, because the judging takes no other
  * (8300849594), and a pattern counts as established when its snapshot was saved as such under those two bars. That is what
@@ -210,7 +214,7 @@ function underBars(record: ReadRecord, bars: LessonBarIds): LessonRecord {
   return {
     ...record, activePolicies: record.everyPolicy.filter((policy) => named.has(policy.policy_id)).map((policy) => ({ ...policy, status: 'active' as const })),
     executions: record.executions.map((each) => ({
-      ...each, patternEstablishedWhenBegun: each.establishedUnder !== null && each.establishedUnder.pattern === bars.pattern && each.establishedUnder.calibration === bars.calibration,
+      ...each, patternEstablishedWhenBegun: each.establishedUnder !== null && samePatternBars(each.establishedUnder, bars),
     })),
   };
 }
@@ -252,8 +256,9 @@ export async function evaluateLessons(subject: LessonSubject): Promise<LessonJud
       : saved?.onThisBehaviour === false ? 'LESSON_ON_ANOTHER_BEHAVIOUR' : 'NOT_BEGUN_BY_REVIEW_POINT');
     const row = lessonRow({
       answer, barsInForce, judgedUnder, saved, readings: record.gymReadings, reviewPoint: subject.reviewPoint,
-      // What the saved row said, when tonight's record did not read the lesson: of the same bars only.
-      patternEstablishedWhenBegun: execution?.patternEstablishedWhenBegun ?? (saved !== null && nameOf(saved.judgedUnder) === nameOf(judgedUnder) && saved.patternEstablishedWhenBegun),
+      // What the saved row said, when tonight's record did not read the lesson: of the same pattern and calibration bars only.
+      patternEstablishedWhenBegun: execution?.patternEstablishedWhenBegun
+        ?? (saved !== null && samePatternBars(saved.judgedUnder, judgedUnder) && saved.patternEstablishedWhenBegun),
       outcomeId: execution?.inputs.outcome?.outcomeId ?? null,
     });
     return { given, row: row && {

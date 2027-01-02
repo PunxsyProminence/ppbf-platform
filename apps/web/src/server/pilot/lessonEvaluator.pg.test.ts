@@ -689,18 +689,23 @@ describe('with both holds out of the way: what is saved, and the next night from
     expect((await evaluateLessons({ ...unsaved, reviewPoint: endOf(60) })).rows).toEqual([]);
   });
 
-  test('a lesson that never had a label, which the night does not read: what its row said of the pattern is kept under the same bars only', async () => {
+  test('a lesson that never had a label, which the night does not read: what its row said of the pattern is kept under the same pattern and calibration bars', async () => {
     const { org, bars } = await ownGym();
     const of = await lessonThatWorked({ org }, bars);
     await db.query("update pilot.intervention_outcome_reviews set hypothesis_result = 'unresolved' where execution_id = $1", [lessonOf(of)]);
     const unlabelled = await rowAt(of, 50);
     expect(evaluationOf(unlabelled)).toMatchObject({ standing: 'no_label', labelled: false, judgedUnder: bars, patternEstablishedWhenBegun: true });
     await save([unlabelled]);
-    await corrected(of, { actual_start: at(61), actual_end: at(61, '18:30:00') });
-    expect(evaluationOf(await rowAt(of, 60))).toMatchObject({ standing: 'not_answered', judgedUnder: bars, patternEstablishedWhenBegun: true });
-    // Under a newer bar the pattern was not established when the lesson began, which is what the database answers too.
-    const pattern = await ratify(org, 'pattern');
-    expect(evaluationOf(await rowAt(of, 60))).toMatchObject({ standing: 'not_answered', judgedUnder: { ...bars, pattern }, patternEstablishedWhenBegun: false });
+    const id = await corrected(of, { actual_start: at(61), actual_end: at(61, '18:30:00') });
+    // What the row says is what the database says: a newer lesson bar changes nothing, a newer pattern or calibration bar does.
+    let inForce = bars;
+    for (const [bar, kept] of [[null, true], ['lesson', true], ['calibration', false], ['pattern', false]] as const) {
+      if (bar) inForce = { ...inForce, [bar]: await ratify(org, bar) };
+      const { said } = (await db.query<{ said: boolean }>('select pilot.knowledge_ladder_established_when_begun($1, $2) as said', [org, id])).rows[0];
+      expect([bar, evaluationOf(await rowAt(of, 60)), said]).toEqual([
+        bar, expect.objectContaining({ standing: 'not_answered', judgedUnder: inForce, patternEstablishedWhenBegun: kept }), kept,
+      ]);
+    }
   });
 
   test('a compared report named by a failed capture is left out of the admitted ids, which the table would refuse, and a take-back may name a revised one (F3)', async () => {
