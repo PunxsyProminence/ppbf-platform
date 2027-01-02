@@ -1,7 +1,8 @@
 /**
  * The writer and the read of pilot.improvement_drafts' first row (docs/current/SHADOW_IMPROVE_DESIGN.md 7.2, "Options
  * shown"; slice 12 of section 10, PR b; App Overwatch's GO 8252841291 items 14 to 16 and GO 8257046563 on #3005).
- * NOTHING IN THE APP CALLS IT YET: the route is slice 15's, the outcomes slice 13's.
+ * NOTHING IN THE APP CALLS IT YET: the route is slice 15's. The outcomes are improvementOutcomes.ts's (slice 13), which
+ * uses the gate and the key rule below.
  *
  * WHO. The roles of the SHADOW recommendation routes (DECISION_LOOP_ROLES), an active staff membership in this gym
  * (its role is the one used), then the athlete chokepoint, assertActorCanAccessAthlete: the writer on the athlete asked
@@ -9,7 +10,8 @@
  * is not the reader's. The gym is always the signed-in person's.
  *
  * ORDER (GO 15). After the gate, a request key already used returns its draft as it was stored, even if a limit has
- * changed since; the same key with another athlete, target, gap or harder option is a conflict that names the draft.
+ * changed since; the same key with another athlete, target, gap or harder option is a conflict that names the draft, and
+ * so is a key that an outcome used.
  * Only then is the list gathered (loadImprovementGatherWithLimits), never taken from the caller. A stopped list writes
  * nothing. Two requests with one key at once write one row, and both get it. When the gather stops, or the insert
  * writes nothing, the gate and then the key are looked at again before the answer (Overwatch 8260070274): a seat
@@ -137,7 +139,7 @@ export function limitRowsOf(read: ImprovementLimitsReading): Record<LimitName, s
 }
 
 /** The membership role this actor holds here, if it is staff and reaches the athlete; else null. */
-async function reaches(actor: ActorIdentity, athleteId: string): Promise<PilotRole | null> {
+export async function reaches(actor: ActorIdentity, athleteId: string): Promise<PilotRole | null> {
   if (!DECISION_LOOP_ROLES.includes(actor.role)) return null;
   const seat = await queryOne<{ role: PilotRole }>(
     `select om.role from pilot.organization_memberships om join pilot.accounts a on a.account_id = om.account_id
@@ -156,11 +158,21 @@ async function reaches(actor: ActorIdentity, athleteId: string): Promise<PilotRo
 }
 
 const notPermitted = () => new ForbiddenError('This account may not ask for options for this athlete.', 'IMPROVEMENT_DRAFT_NOT_PERMITTED');
-const hidden = () => new NotFoundError('That list of options was not found.', 'IMPROVEMENT_DRAFT_NOT_FOUND');
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const hidden = () => new NotFoundError('That list of options was not found.', 'IMPROVEMENT_DRAFT_NOT_FOUND');
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // 1 to 200 printable ASCII characters, no space (Overwatch 8260070274). The table's own check (1 to 200 after btrim)
 // takes more than this, so it never refuses a key the writer takes.
 const REQUEST_KEY = /^[\x21-\x7e]{1,200}$/;
+export function assertRequestKey(key: unknown): asserts key is string {
+  if (typeof key !== 'string' || !REQUEST_KEY.test(key)) {
+    throw new ValidationError('A request key of 1 to 200 printable ASCII characters, with no space, is required.', 'IMPROVEMENT_DRAFT_REQUEST_KEY');
+  }
+}
+/** A key already used for something else. The draft is named only to a caller who could read it (the read's own rule). */
+export async function keyReused(actor: ActorIdentity, used: { athlete_id: string; draft_id: string }): Promise<ConflictError> {
+  const named = (await reaches(actor, used.athlete_id)) ? ` (${used.draft_id})` : '';
+  return new ConflictError(`This request was already used for another list of options${named}.`, 'IMPROVEMENT_DRAFT_REQUEST_KEY_REUSED');
+}
 
 interface DraftRow {
   draft_id: string; athlete_id: string; created_at: string; asked_on: string; target_chosen_on: string; target_kind: 'behaviour' | 'energy';
@@ -210,13 +222,13 @@ async function draftOf(organizationId: string, row: DraftRow): Promise<Improveme
 
 /** A key used before: its draft, if this is the same request; a conflict naming the draft if it is another. */
 async function repeatOf(actor: ActorIdentity, request: ImprovementDraftRequest): Promise<AskedDraft | null> {
-  const row = await queryOne<DraftRow>(`${FIRST_ROW} and d.request_key = $2`, [actor.organizationId, request.requestKey]);
+  // One key for the whole gym, and an outcome keeps the one it was sent with: that row is never this request's list.
+  const row = await queryOne<DraftRow & { row_kind: 'asked' | 'outcome' }>(
+    `select ${FIELDS}, d.row_kind from pilot.improvement_drafts d where d.organization_id = $1 and d.request_key = $2`,
+    [actor.organizationId, request.requestKey],
+  );
   if (!row) return null;
-  if (!sameRequest(row, request)) {
-    // The draft is named only to a caller who could read it (the read's own rule).
-    const named = (await reaches(actor, row.athlete_id)) ? ` (${row.draft_id})` : '';
-    throw new ConflictError(`This request was already used for another list of options${named}.`, 'IMPROVEMENT_DRAFT_REQUEST_KEY_REUSED');
-  }
+  if (row.row_kind !== 'asked' || !sameRequest(row, request)) throw await keyReused(actor, row);
   return { kind: 'listed', created: false, draft: await draftOf(actor.organizationId, row) };
 }
 
@@ -238,9 +250,7 @@ const REFUSALS: Readonly<Record<string, () => Error>> = {
 /** Gathers a list for one athlete and keeps it as a draft (or returns the draft its request key already made). */
 export async function askImprovementDraft(actor: ActorIdentity, request: ImprovementDraftRequest): Promise<AskedDraft> {
   const key = request.requestKey;
-  if (typeof key !== 'string' || !REQUEST_KEY.test(key)) {
-    throw new ValidationError('A request key of 1 to 200 printable ASCII characters, with no space, is required.', 'IMPROVEMENT_DRAFT_REQUEST_KEY');
-  }
+  assertRequestKey(key);
   const role = await reaches(actor, request.athleteId);
   if (!role) throw notPermitted();
   const repeat = await repeatOf(actor, request);
