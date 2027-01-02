@@ -11,7 +11,6 @@ import { readBehaviourReadingsForEvaluation } from '../src/server/pilot/behaviou
 import { readOnClient, withTransaction } from '../src/server/pilot/db';
 import { lastClosedReviewPoint } from '../src/server/pilot/knowledgeLadderWriter';
 import { listActiveLearningPolicies } from '../src/server/pilot/learningPolicies';
-import { busiestWeek, LESSON_TESTED_RANGE } from '../src/server/pilot/lessonTestedRange';
 import { evaluateStoredPatternStanding, standingBars } from '../src/server/pilot/patterns/fromStore';
 
 export const MAX_ATHLETES = 5;
@@ -237,9 +236,6 @@ async function loadAfterLesson(client: PoolClient, organizationId: string, numbe
   const isOwn = since.every((report) => own.has(named(report.session_key, report.observed_at, report.observer_account_id, report.polarity)));
   if (since.length === own.size && isOwn) return { ...said, result: 'already_there' };
 
-  const coded = [...reports.map((report) => ({ sessionId: report.session_key, observedAt: report.observed_at.toISOString() })),
-    ...sessions.map(({ day }) => ({ sessionId: `day:${day}`, observedAt: timeOf(day, 0).toISOString() }))];
-  const fifthAt = timeOf(fifth, 0);
   const refusals: readonly (readonly [boolean, string])[] = [
     [!lesson.on_behaviour, 'LESSON_NAMES_NO_BEHAVIOUR'],
     [lesson.decision_id === null, 'LESSON_HAS_NO_DECISION'],
@@ -247,10 +243,12 @@ async function loadAfterLesson(client: PoolClient, organizationId: string, numbe
     [lesson.status !== 'completed' || end === null, 'LESSON_NOT_FINISHED'],
     [lesson.adherence !== 'delivered_as_planned', 'LESSON_NOT_DELIVERED_AS_PLANNED'],
     // What it showed has to hold a day after it ended (retentionWindowDays, lessonPolicyApprovedV2.ts), on a day it is judged on.
-    [end !== null && end.getTime() > fifthAt.getTime() - DAY_MS, 'LESSON_ENDED_TOO_LATE'],
+    [end !== null && end.getTime() > timeOf(fifth, 0).getTime() - DAY_MS, 'LESSON_ENDED_TOO_LATE'],
     [!lesson.established, 'NOT_ESTABLISHED_WHEN_THE_LESSON_BEGAN'],
     [since.length > 0, 'REPORTS_SINCE_THE_LESSON'],
-    [busiestWeek(coded, new Date(0).toISOString(), fifthAt.toISOString()) > LESSON_TESTED_RANGE.maximumSessionsInAWeek, 'MORE_THAN_TWO_SESSIONS_IN_SEVEN_DAYS'],
+    // A coach's report would change what the lesson is compared with, and a third session in one week shuts it out (lessonTestedRange.ts). Five
+    // sessions written for an earlier start of a lesson since corrected are beside it too.
+    [reports.length !== REPORTS_PER_ATHLETE.history, 'REPORTS_BESIDE_THE_HISTORY'],
     // Last, so that a dry run before that day says that everything else is as it has to be.
     [timeOf(fifth, SETTINGS.length - 1) > now, 'FIFTH_SESSION_NOT_OVER_YET'],
   ];
