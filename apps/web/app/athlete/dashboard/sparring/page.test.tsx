@@ -2346,20 +2346,21 @@ describe('what the page says before and after a save', () => {
     expect(screen.queryByText(/The cap check did not come back/)).toBeNull();
   });
 
-  test('Fix a number: staff who raise the punches taken are warned; an athlete is told nothing of a cap', async () => {
+  test.each([['punch_absorbed', 'Punches taken'], ['contact_rounds', 'Rounds with contact']])(
+    'Fix a number: staff who raise %s are warned; an athlete is told nothing of a cap', async (kind, label) => {
     const counted = {
       contextId: 'sparring_1', observedAt: AT,
-      observations: [{ observationId: 'ob-1', kind: 'punch_absorbed', value: 0, unit: 'count', dimensions: {}, observedAt: AT }],
+      observations: [{ observationId: 'ob-1', kind, value: null, unit: 'count', dimensions: {}, observedAt: AT }],
     };
     const fix = async () => {
       await waitFor(() => expect((screen.getByRole('button', { name: 'Show recent entries' }) as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(screen.getByRole('button', { name: 'Show recent entries' }));
       fireEvent.click(await screen.findByRole('button', { name: 'Fix' }));
-      fireEvent.change(screen.getByLabelText('Punches taken'), { target: { value: '5' } });
+      fireEvent.change(screen.getByLabelText(label), { target: { value: '5' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save fix' }));
       await screen.findByText(/^Fixed\./);
     };
-    const staff = install({ role: 'coach', onRecord: () => [counted], answer: byKind({ punch_absorbed: [OVER] }) });
+    const staff = install({ role: 'coach', onRecord: () => [counted], answer: byKind({ [kind]: [OVER] }) });
     await screen.findByLabelText('Which athlete is this for');
     pick('ath-rosa');
     await fix();
