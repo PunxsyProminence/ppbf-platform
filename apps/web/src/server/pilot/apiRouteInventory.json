@@ -16377,6 +16377,35 @@
     }
   },
   {
+    "id": "app/api/pilot/shadow/options/issue/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/shadow/options/issue",
+    "gate": "requirePrincipal + requireRole (DECISION_LOOP_ROLES) + the saving account must be the signed-in one + reaches (improvementDrafts.ts: a live seat, then assertActorCanAccessAthlete) on the STORED athlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "A coach gives an accepted option out to its athlete, once (SHADOW_IMPROVE_DESIGN 7.2). issueImprovementOption asks for access before its transaction, under its locks and after its last insert, on the acceptance's athlete; refused reach, another gym's acceptance and no acceptance are one 404. One assignment, by the writers of progression/assignments and coach/cards, and one link row; no audit row, as for those. The answer carries the hold, the medical restriction note and the app notes, as progression/assignments does.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...DECISION_LOOP_ROLES]>"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/shadow/recommendations/decide/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/shadow/recommendations/decide",

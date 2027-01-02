@@ -525,11 +525,15 @@ export const IMPROVEMENT_ISSUE_COLUMNS = [
 ] as const;
 const IMPROVEMENT_ISSUE_TIER: FieldTierEntry = {
   tier: 'organization',
-  enforcedBy: ['wallDisplayPrivacy.test.ts', 'wallOfNamesPrivacy.test.ts', 'improvementIssueStorage.pg.test.ts'],
+  enforcedBy: [
+    'wallDisplayPrivacy.test.ts', 'wallOfNamesPrivacy.test.ts', 'improvementDrafts.ts#reaches', 'access.ts#assertActorCanAccessAthlete',
+    'improvementIssueStorage.pg.test.ts', 'improvementIssue.pg.test.ts',
+  ],
   note:
     'Which work was issued for an option a coach accepted for one athlete (SHADOW_IMPROVE_DESIGN.md 7.2): ids, the limit rows '
-    + 'shown at issue and what the coach confirmed, from two fixed lists; no words and no limit\'s value. STAFF ONLY: nothing reads or '
-    + 'writes it yet, and slice 14b, which does, names its gate here. Never edited. Deleted with the athlete (ON DELETE CASCADE), '
+    + 'shown at issue and what the coach confirmed, from two fixed lists; no words and no limit\'s value. STAFF ONLY: written and read by '
+    + 'improvementIssue.ts (slice 14b), through app/api/pilot/shadow/options/issue and no other route, behind DECISION_LOOP_ROLES, an '
+    + 'active staff seat and the athlete chokepoint, on the athlete stored on the acceptance. Never edited. Deleted with the athlete (ON DELETE CASCADE), '
     + 'not de-identified: the record that stays after the final purge is the acceptance, on improvement_drafts, under its token.',
 };
 

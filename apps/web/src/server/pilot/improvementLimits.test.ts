@@ -262,10 +262,11 @@ describe('the modules of the app that call it', () => {
     expect(withTests.found).toEqual(expect.arrayContaining(['src/server/pilot/improvementLimits.test.ts', 'src/server/pilot/improvementLimitsGolden.test.ts']));
   });
 
-  // Four callers: slice 11's improvementGather.ts and its loader, slice 12's draft writer, and slice 13's outcomes, which
-  // read every limit again before an option is accepted. Their gather suite names whatever in the app calls any of them.
-  it('no non-test source under apps/web imports the module or its loader, but the gather module, its loader, the writer and the outcomes', () => {
+  // Five callers: slice 11's improvementGather.ts and its loader, slice 12's draft writer, and the two that read every limit
+  // again: slice 13's outcomes before an option is accepted, and slice 14's issue before it is given out. The gather suite
+  // names whatever in the app calls any of them.
+  it('no non-test source under apps/web imports the module or its loader, but the gather module, its loader, the writer, the outcomes and the issue', () => {
     expect([...scan.found].sort()).toEqual(['src/server/pilot/improvementDrafts.ts', 'src/server/pilot/improvementGather.ts',
-      'src/server/pilot/improvementGatherLoader.ts', 'src/server/pilot/improvementOutcomes.ts']);
+      'src/server/pilot/improvementGatherLoader.ts', 'src/server/pilot/improvementIssue.ts', 'src/server/pilot/improvementOutcomes.ts']);
   });
 });

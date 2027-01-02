@@ -99,15 +99,15 @@ const STORED_FOR = `select ${STORED} from pilot.improvement_drafts
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** Refuses a field nobody reads, so a caller never believes one was kept. */
-function onlyThese(request: unknown, fields: readonly string[]): void {
+export function onlyThese(request: unknown, fields: readonly string[]): void {
   if (!isRecord(request)) throw new ValidationError('This request could not be read.', 'IMPROVEMENT_OUTCOME_REQUEST_INVALID');
   if (Object.keys(request).some((field) => !fields.includes(field))) {
     throw new ValidationError('This request has a field that is not used here.', 'IMPROVEMENT_OUTCOME_UNKNOWN_FIELD');
   }
 }
 
-/** The list's id as the table writes it; what cannot be one is a list that is not there. */
-function draftIdOf(value: unknown): string {
+/** A row's id as the table writes it; what cannot be one is a list that is not there. */
+export function draftIdOf(value: unknown): string {
   if (typeof value !== 'string' || !UUID.test(value)) throw hidden();
   return value.toLowerCase();
 }
@@ -137,16 +137,18 @@ function assertReason<T extends string>(list: Readonly<Record<T, string>>, sent:
   if (reason === undefined) throw new ValidationError('That reason is not one of those a coach can pick here.', 'IMPROVEMENT_OUTCOME_REASON');
   return reason;
 }
-const tryAgain = () => new ConflictError('Something else was being saved at the same moment. Nothing was saved. Try again.', 'IMPROVEMENT_DRAFT_TRY_AGAIN');
+export const tryAgain = () => new ConflictError('Something else was being saved at the same moment. Nothing was saved. Try again.', 'IMPROVEMENT_DRAFT_TRY_AGAIN');
 
+const NO_LONGER_MAY = ['pilot_improvement_drafts_live_athlete', 'pilot_improvement_drafts_maker_of_this_gym',
+  'pilot_improvement_issues_live_athlete', 'pilot_improvement_issues_issuer_of_this_gym'];
 /** What the database ended or refused, in the words a person is given; anything else is a fault. */
-function asAnswer(error: unknown): unknown {
+export function asAnswer(error: unknown): unknown {
   const { code, constraint } = (error ?? {}) as { code?: unknown; constraint?: unknown };
   if (code === '40P01' || code === '55P03' || code === '40001') return tryAgain();
   // A read failed and its loader went on, so the transaction had already ended (acceptImprovementOption).
   if (code === '25P02') return new ConflictError('Something could not be read just now. Nothing was saved. Try again.', 'IMPROVEMENT_DRAFT_TRY_AGAIN');
   // The athlete was deleted, or this person's seat ended, after access was last asked.
-  if (constraint === 'pilot_improvement_drafts_live_athlete' || constraint === 'pilot_improvement_drafts_maker_of_this_gym') return hidden();
+  if (NO_LONGER_MAY.includes(constraint as string)) return hidden();
   return error;
 }
 
@@ -289,22 +291,24 @@ export type AcceptAnswer =
     };
 
 /** What the gym holds today for one option. Read before the locks, to know what to lock, and again after them. */
-interface OptionToday {
+export interface OptionToday {
   /** The lineage's current version, as the library lists it: null when there is none, or the drill is hidden. */
   currentVersion: number | null;
   /** The option's drills, each at the version and level it would be issued at: one for a drill, one a step for a workout. */
   drills: Array<{ lineage: string; version: number; demandLevel: ScaleLevel | null } | null>;
   contact: ImprovementOption;
   standing: DrillStanding[];
+  /** For a drill: the gym's own drill that runs this version, which is what an assignment names. */
+  gymDrillId: string | null;
 }
 interface DrillToday { drill_id: string; lineage_id: string; version: number; current: boolean; contact_level: string; discipline: string; levels: Record<string, string>; cues: string[] }
 
 const TABLES = { drill: ['pilot.drill_library', 'drill_id'], workout: ['pilot.workout_templates', 'template_id'] } as const;
 
 /** A hidden drill is not in the library's lists, so it has no current version here (REVIEW 8299813540, point 4). */
-const isHidden = (lineage: string) => Object.hasOwn(PARKED_DRILL_LINEAGES, lineage);
+export const isHidden = (lineage: string) => Object.hasOwn(PARKED_DRILL_LINEAGES, lineage);
 
-async function optionToday(org: string, option: OptionIdentity): Promise<OptionToday | null> {
+export async function optionToday(org: string, option: OptionIdentity): Promise<OptionToday | null> {
   const [table, id] = TABLES[option.kind];
   const versions = await query<{ id: string; version: number; current: boolean }>(
     `select ${id} as id, version, active and superseded_at is null as current from ${table}
@@ -323,8 +327,8 @@ async function optionToday(org: string, option: OptionIdentity): Promise<OptionT
                        where s.organization_id = d.organization_id and s.drill_id = d.drill_id), '{}'::jsonb) as levels,
             array(select c.cue_text from pilot.drill_cues c where c.organization_id = d.organization_id and c.drill_id = d.drill_id) as cues
        from pilot.drill_library d where d.organization_id = $1 and d.drill_id = any($2::text[])`, [org, ids]);
-  const gymDrills = await query<{ lineage_id: string; version: number; active: boolean; cues: string[] | null }>(
-    `select l.lineage_id, l.version, g.active, g.cues from pilot.drills g
+  const gymDrills = await query<GymDrill & { lineage_id: string }>(
+    `select g.drill_id, l.lineage_id, l.version, g.active, g.cues from pilot.drills g
        join pilot.drill_library l on l.organization_id = g.organization_id and l.drill_id = g.reference_drill_id
       where g.organization_id = $1 and l.lineage_id = any($2::text[])`, [org, drills.map((drill) => drill.lineage_id)]);
   const byId = (drillId: string | null) => (drillId === null ? null : drills.find((drill) => drill.drill_id === drillId) ?? null);
@@ -343,20 +347,25 @@ async function optionToday(org: string, option: OptionIdentity): Promise<OptionT
       items: items.map((item) => ({ ...contactOf(byId(item.drill_id), item.scale_level as ScaleLevel | null), storedLevel: item.contact_level as ContactStage, freeText: byId(item.drill_id) === null })),
     } : { key, kind: 'drill', ...contactOf(drills[0], option.demandLevel) },
     standing: drills.map((drill) => standingOf(drill, gymDrills.filter((row) => row.lineage_id === drill.lineage_id))),
+    gymDrillId: items ? null : runs(drills[0], gymDrills)?.drill_id ?? null,
   };
+}
+interface GymDrill { drill_id: string; version: number; active: boolean; cues: string[] | null }
+
+/** The gym's drill that runs this version: one that meets the cue rule, when there is one. */
+function runs(drill: DrillToday, gymDrills: GymDrill[]): GymDrill | undefined {
+  const onThis = gymDrills.filter((row) => row.active && row.version === drill.version);
+  return onThis.find((row) => !breaksCueRule({ conditioning: isConditioningLabel(drill.discipline), cues: row.cues ?? [] })) ?? onThis[0];
 }
 
 /** As the list says it (improvementGather.ts drillFacts). */
-function standingOf(drill: DrillToday, gymDrills: Array<{ version: number; active: boolean; cues: string[] | null }>): DrillStanding {
-  const conditioning = isConditioningLabel(drill.discipline);
-  const live = gymDrills.filter((row) => row.active);
-  const onThis = live.filter((row) => row.version === drill.version);
-  const own = onThis.find((row) => !breaksCueRule({ conditioning, cues: row.cues ?? [] })) ?? onThis[0];
+function standingOf(drill: DrillToday, gymDrills: GymDrill[]): DrillStanding {
+  const own = runs(drill, gymDrills);
   return {
     lineage: drill.lineage_id, version: drill.version,
-    gym: own ? 'runs_this_version' : live.length > 0 ? 'runs_another_version' : gymDrills.length > 0 ? 'retired_by_gym'
+    gym: own ? 'runs_this_version' : gymDrills.some((row) => row.active) ? 'runs_another_version' : gymDrills.length > 0 ? 'retired_by_gym'
       : drill.current && !isHidden(drill.lineage_id) ? 'not_in_gym_drills_yet' : 'cannot_be_picked',
-    needsCue: breaksCueRule({ conditioning, cues: own ? own.cues ?? [] : drill.cues }),
+    needsCue: breaksCueRule({ conditioning: isConditioningLabel(drill.discipline), cues: own ? own.cues ?? [] : drill.cues }),
   };
 }
 
@@ -364,7 +373,7 @@ function standingOf(drill: DrillToday, gymDrills: Array<{ version: number; activ
  * Locks 2 to 5 of section 7.2, in its order; the gym's drills without waiting (the head of this file). Every version of a lineage, so that an edit of the current one waits too.
  * Whether the athlete was deleted meanwhile is for the caller to ask again, with access.
  */
-async function lockForAccept(client: PoolClient, org: string, athleteId: string, option: OptionIdentity, lineages: string[]): Promise<void> {
+export async function lockOption(client: PoolClient, org: string, athleteId: string, option: OptionIdentity, lineages: string[]): Promise<void> {
   const library = `from pilot.drill_library where organization_id = $1 and lineage_id = any($2::text[])`;
   await client.query(`select 1 ${library} order by drill_id for share`, [org, lineages]);
   if (option.kind === 'workout') {
@@ -375,16 +384,29 @@ async function lockForAccept(client: PoolClient, org: string, athleteId: string,
   await client.query('select 1 from pilot.medical_restrictions where organization_id = $1 and athlete_id = $2 order by restriction_id for share', [org, athleteId]);
 }
 
+export type LimitAnswers = Readonly<Record<LimitName, readonly string[]>>;
 /** PostgreSQL text cannot hold it. */
 const NUL = '\u0000';
-const ANSWERS: Readonly<Record<LimitName, readonly string[]>> = {
+/** The answers an acceptance takes about each limit. */
+const ANSWERS: LimitAnswers = {
   heat_exposure_minutes_per_session: ['fits', 'does_not_fit'], supervision: ['fits', 'does_not_fit'], weight_cut_max_percent_body_weight: [],
   highest_allowed_stage: ['confirmed'], max_hard_open_sessions_per_7_days: ['confirmed'],
 };
+/** The limits the coach was shown, each by its row, and at most one answer about each. */
+export function assertLimitAnswers(limitRows: unknown, confirmations: unknown, allowed: LimitAnswers): void {
+  if (!isRecord(limitRows) || Object.keys(limitRows).length !== LIMIT_NAMES.length || LIMIT_NAMES.some((name) => typeof limitRows[name] !== 'string')) {
+    throw new ValidationError('Send the limits the coach was shown.', 'IMPROVEMENT_OPTION_LIMITS_INVALID');
+  }
+  if (!Array.isArray(confirmations) || new Set(confirmations.map((c) => (c as { limit?: unknown } | null)?.limit)).size !== confirmations.length
+    || confirmations.some((c) => !isRecord(c) || Object.keys(c).length !== 2 || typeof c.limit !== 'string' || !Object.hasOwn(allowed, c.limit)
+      || !allowed[c.limit as LimitName].includes(c.answer as string))) {
+    throw new ValidationError('An answer about a limit was not understood.', 'IMPROVEMENT_OPTION_CONFIRMATIONS_INVALID');
+  }
+}
 /** The request's own shape, before anything is read. */
 function assertAcceptRequest(request: AcceptOptionRequest): void {
   onlyThese(request, ['draftId', 'requestKey', 'option', 'limitRows', 'confirmations', 'withoutSevenDayNumber', 'recommendationText', 'expectedOutcome', 'reason']);
-  const { option, limitRows, confirmations } = request;
+  const { option } = request;
   const invalid = (message: string, code: string) => new ValidationError(message, code);
   if (!isRecord(option) || (option.kind !== 'drill' && option.kind !== 'workout') || typeof option.lineage !== 'string' || !option.lineage || option.lineage.includes(NUL)
     || !Number.isInteger(option.version) || option.version < 1 || Object.keys(option).length !== 4
@@ -394,13 +416,7 @@ function assertAcceptRequest(request: AcceptOptionRequest): void {
   if (option.kind === 'drill' && option.demandLevel === null) {
     throw invalid('Say at which level, A, B or C. A drill that has none cannot be accepted here.', 'IMPROVEMENT_OPTION_HAS_NO_LEVEL');
   }
-  if (!isRecord(limitRows) || Object.keys(limitRows).length !== LIMIT_NAMES.length || LIMIT_NAMES.some((name) => typeof limitRows[name] !== 'string')) {
-    throw invalid('Send the limits the coach was shown.', 'IMPROVEMENT_OPTION_LIMITS_INVALID');
-  }
-  if (!Array.isArray(confirmations) || new Set(confirmations.map((c) => (c as { limit?: unknown } | null)?.limit)).size !== confirmations.length
-    || confirmations.some((c) => !isRecord(c) || Object.keys(c).length !== 2 || typeof c.limit !== 'string' || !Object.hasOwn(ANSWERS, c.limit) || !ANSWERS[c.limit].includes(c.answer))) {
-    throw invalid('An answer about a limit was not understood.', 'IMPROVEMENT_OPTION_CONFIRMATIONS_INVALID');
-  }
+  assertLimitAnswers(request.limitRows, request.confirmations, ANSWERS);
   if (typeof request.withoutSevenDayNumber !== 'boolean') throw invalid('Say whether the coach goes on without a 7-day number.', 'IMPROVEMENT_OPTION_CONFIRMATIONS_INVALID');
   // The lengths the recommendation route takes.
   for (const [text, most] of [[request.recommendationText, 4000], [request.expectedOutcome, 2000]] as const) {
@@ -436,7 +452,7 @@ interface ListedOption {
   workout: { steps: Array<{ drill: { lineage: string; version: number; demandLevel: ScaleLevel | null } | null }> } | null;
 }
 /** What accepting reads of a stored list (improvementDrafts.ts KEEP). */
-interface StoredList { options: ListedOption[]; pastALimit: ListedOption[] }
+export interface StoredList { options: ListedOption[]; pastALimit: ListedOption[] }
 
 /**
  * Accepts one option: the recommendation, the decision on it, the coach's decision record, the outcome and the audit row,
@@ -459,7 +475,7 @@ export async function acceptImprovementOption(actor: ActorIdentity, request: Acc
     const read = () => readOnClient(client, () => optionToday(org, option));
     const planned = await read();
     const lineagesOf = (facts: OptionToday | null) => [...new Set((facts?.drills ?? []).flatMap((drill) => (drill ? [drill.lineage] : [])))].sort();
-    await lockForAccept(client, org, athleteId, option, lineagesOf(planned));
+    await lockOption(client, org, athleteId, option, lineagesOf(planned));
     const role = await stillReaches();
     const today = await read();
     if (JSON.stringify(lineagesOf(today)) !== JSON.stringify(lineagesOf(planned))) throw tryAgain();

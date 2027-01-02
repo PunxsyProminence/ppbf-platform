@@ -153,6 +153,7 @@
       "POST /api/pilot/shadow/library/documents",
       "POST /api/pilot/shadow/library/search",
       "POST /api/pilot/shadow/options/accept",
+      "POST /api/pilot/shadow/options/issue",
       "POST /api/pilot/shadow/recommendations/draft",
       "POST /api/pilot/shadow/research-projection",
       "POST /api/pilot/shadow/upload",
