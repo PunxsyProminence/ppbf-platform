@@ -27,6 +27,7 @@ import { useCardsToVerify } from './useCardsToVerify';
 import { PAIN_READ_FAILED, usePainReports } from './usePainReports';
 import { useCoachBoardSteps } from './useCoachBoardSteps';
 import { useCoachFloorRead } from './useCoachFloorRead';
+import { useGymSafetyTags } from './useSafetyTags';
 import { useRereadOnReturn } from './useRereadOnReturn';
 import AthleteGoalsReadOnly from './AthleteGoalsReadOnly';
 import GoalOverlapPanel from './GoalOverlapPanel';
@@ -35,7 +36,7 @@ import GymTvPanel from './GymTvPanel';
 import ProfilePortrait from './ProfilePortrait';
 import SessionStaffNotesPanel from './SessionStaffNotesPanel';
 import WorkAxis from './WorkAxis';
-import { CoachSummaryPanel, HelpPanel, RoleSpecificShadow } from './RoleSummaryPanels';
+import { CoachSummaryPanel, HelpPanel, InjuriesElsewhere, RoleSpecificShadow } from './RoleSummaryPanels';
 import { useRoomLook } from './look/roomLook';
 import { playGymSound } from './useGymSound';
 import { cx, ui } from './uiStyles';
@@ -2082,6 +2083,13 @@ export default function CoachWorkspace() {
      the schedule reply holds on one of today's classes, not cancelled, with its start: before the start the
      board's tag says "Checked in, class not started" (a family's check-in counts from then). */
   const floorRead = useCoachFloorRead();
+  /* WHO IS ON A HOLD OR A RESTRICTION, for a tag on everyone the board draws: the roster, and whoever the floor
+     read names who is not on it. The server asks about its own roster; this list only says when somebody is new. */
+  const floorNames = floorRead.names.last;
+  const safetyTags = useGymSafetyTags(useMemo(
+    () => [...athletes.map((athlete) => athlete.id), ...(floorNames ?? []).map((athlete) => athlete.athlete_id)],
+    [athletes, floorNames],
+  ));
   const todayPresent = useMemo(() => {
     const starts = new Map(todayClasses.filter((item) => item.status !== 'cancelled').map((item) => [item.class_id, item.start_at]));
     return scheduleMarks.flatMap((row) => {
@@ -3674,6 +3682,7 @@ export default function CoachWorkspace() {
     stepsReading: stepsRead.reading || liveReading,
     register: registerRead,
     floor: floorRead.names,
+    safety: safetyTags,
     todayPresent,
     shownClass,
     day: boardDay,
@@ -4187,8 +4196,7 @@ export default function CoachWorkspace() {
                     </>
                   ) : (
                     <>
-                      <p className="mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-400)]">Not tracked</p>
-                      <p className="t-muted">No backend injury feed yet -- do not read this as &quot;no injuries&quot;</p>
+                      <InjuriesElsewhere className="t-body mt-[var(--s3)]" />
                       <p className="t-muted mt-[var(--s2)]">Pain an athlete reported themselves is a separate feed, higher up this page.</p>
                     </>
                   )}
