@@ -4,7 +4,7 @@
 
 import { act, render, screen } from '@testing-library/react';
 
-import WallDisplay, { SESSION_STRIP_MAX, WALL_STALE_MS, pickLiveSession, stripWindow, type WallSessionBlock } from './WallDisplay';
+import WallDisplay, { SESSION_STRIP_MAX, WALL_POLL_MS, WALL_STALE_MS, pickLiveSession, stripWindow, type WallSessionBlock } from './WallDisplay';
 import type { WallBoard } from '@/src/server/pilot/wallDisplay';
 
 /**
@@ -191,6 +191,49 @@ describe('the session on a paired TV', () => {
     expect(screen.getByRole('region', { name: 'On the floor' }).textContent).toContain('A.B.');
     expect(screen.queryByRole('region', { name: 'Now' })).toBeNull();
     expect(strip(container)).toHaveLength(0);
+  });
+
+  describe('a plain session, which has no steps (issue 1523)', () => {
+    const plain = { ...session(), script_name: null, blocks: [], current_block: null, next_block: null };
+
+    it('says that a session is on, and keeps the workout-ready board', async () => {
+      global.fetch = paired({ session: plain, board: board(), quotes: [] }) as unknown as typeof fetch;
+      render(<WallDisplay />);
+      await settle();
+      const clock = screen.getByRole('region', { name: 'Round clock' });
+      expect(clock.textContent).toBe('Session is on');
+      expect(screen.queryByText('Waiting for coach')).toBeNull();
+      expect(screen.queryByRole('region', { name: 'Now' })).toBeNull();
+      expect(screen.getByRole('region', { name: 'Today' }).textContent).toContain('Open Gym');
+      expect(screen.getByRole('region', { name: 'On the floor' }).textContent).toContain('A.B.');
+    });
+
+    it('goes back to "Waiting for coach" when it comes off the TV', async () => {
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ session: plain, board: board(), quotes: [] }) })
+        .mockResolvedValue({ ok: true, status: 200, json: async () => ({ session: null, board: board(), quotes: [] }) }) as unknown as typeof fetch;
+      render(<WallDisplay />);
+      await settle();
+      expect(screen.getByText('Session is on')).toBeTruthy();
+      await act(async () => { jest.advanceTimersByTime(WALL_POLL_MS); });
+      await settle();
+      expect(screen.queryByText('Session is on')).toBeNull();
+      expect(screen.getByText('Waiting for coach')).toBeTruthy();
+    });
+
+    it('claims nothing once the board is no longer fresh', async () => {
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ session: plain, board: board(), quotes: [] }) })
+        .mockRejectedValue(new Error('network')) as unknown as typeof fetch;
+      render(<WallDisplay />);
+      await settle();
+      expect(screen.getByText('Session is on')).toBeTruthy();
+      await act(async () => { jest.advanceTimersByTime(WALL_STALE_MS); });
+      await settle();
+      expect(screen.queryByRole('region', { name: 'Round clock' })).toBeNull();
+    });
   });
 
   it('stops saying "Waiting for coach" once the board is no longer fresh', async () => {
