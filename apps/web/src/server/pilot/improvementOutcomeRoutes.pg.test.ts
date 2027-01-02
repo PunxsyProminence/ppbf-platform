@@ -7,8 +7,9 @@
 //   - the gym and the person are the session's, and a save made by one person is not stored as another's;
 //   - each answer, field by field, and that none is cached.
 //
-// Nothing is stubbed: every person has a real session, and the routes resolve it. Every id is made up. Spins up the
-// disposable local-only embedded Postgres the other suites use. It NEVER connects to production or staging.
+// Every person has a real session, and the routes resolve it. One thing is stubbed, once: a limit that cannot be read.
+// Every id is made up. Spins up the disposable local-only embedded Postgres the other suites use. It NEVER connects to
+// production or staging.
 
 import { type ChildProcessByStdio, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -53,6 +54,7 @@ let server: ChildProcessByStdio<null, Readable, Readable>;
 let db: Client;
 let pilotDb: typeof import('./db');
 let drafts: typeof import('./improvementDrafts');
+let limitsLoader: typeof import('./improvementLimitsLoader');
 const routes = {} as Record<Which, (request: NextRequest) => Promise<Response>>;
 const sql = async (text: string, params: unknown[] = []): Promise<Row[]> => (await db.query(text, params)).rows;
 
@@ -112,7 +114,7 @@ const NOT_FOUND = { status: 404, cache: NO_STORE, body: { error: 'Not found' } }
 const refused = (status: number, code?: string) => ({ status, cache: NO_STORE, body: { error: expect.any(String), ...(code ? { code } : {}) } });
 
 /** Every row either route can write, in both gyms. */
-const WRITES = ['improvement_drafts', 'shadow_recommendations', 'shadow_decisions', 'shadow_audit_entries', 'audit_events'];
+const WRITES = ['improvement_drafts', 'shadow_recommendations', 'shadow_decisions', 'shadow_audit_entries', 'audit_events', 'shadow_events', 'shadow_telemetry_events'];
 const stored = async () => Object.fromEntries(await Promise.all(WRITES.map(async (table) => [table, (await sql(`select to_jsonb(t)::text as row from pilot.${table} t order by 1`)).map(({ row }) => row)])));
 /** Sends, and checks that not one row was written or changed. */
 async function sendsNothing(which: Which, person: Person | null, body: unknown): Promise<Answer> {
@@ -167,6 +169,7 @@ beforeAll(async () => {
       [org, KEY, accountOf(org === GYM ? 'coach' : 'coach of the other gym')]);
   }
   await addDrill('jab', GYM, 'conditioned');
+  await addDrill('spar', GYM, 'controlled_sparring');
   // The same drill id in the other gym, at another contact level there.
   await addDrill('jab', OTHER_GYM, 'open_sparring');
 
@@ -174,6 +177,7 @@ beforeAll(async () => {
   process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
   pilotDb = await import('./db');
   drafts = await import('./improvementDrafts');
+  limitsLoader = await import('./improvementLimitsLoader');
   routes.accept = (await import('@/app/api/pilot/shadow/options/accept/route')).POST;
   routes.close = (await import('@/app/api/pilot/shadow/options/close/route')).POST;
 });
@@ -190,15 +194,23 @@ afterAll(async () => {
   await fsp.rm(DATA_DIR, { recursive: true, force: true }).catch(() => {});
 });
 
+/** What this answers while that table is not there. */
+async function whileAway<T>(table: string, work: () => Promise<T>): Promise<T> {
+  await sql(`alter table pilot.${table} rename to ${table}_away`);
+  return work().finally(() => sql(`alter table pilot.${table}_away rename to ${table}`));
+}
+
 // First: once it has seen the tables, the check does not look again.
-test.each(['accept', 'close'] as const)('%s: while its tables are not there it says so, and when the database fails it says nothing of it; neither is cached', async (which) => {
+test.each([
+  ['accept', ['improvement_drafts', 'shadow_recommendations', 'shadow_decisions', 'shadow_audit_entries', 'shadow_medical_administrative_status']],
+  ['close', ['improvement_drafts']],
+] as const)('%s: while one of its tables is not there it says so, and when the database fails it says nothing of it; neither is cached', async (which, tables) => {
   const log = jest.spyOn(console, 'error').mockImplementation(() => {});
   const list = await listFor(ATHLETE);
-  const without = async () => {
-    await sql('alter table pilot.improvement_drafts rename to improvement_drafts_away');
-    return send(which, 'coach', ending(which, list)).finally(() => sql('alter table pilot.improvement_drafts_away rename to improvement_drafts'));
-  };
-  expect(await without()).toEqual({ status: 503, cache: NO_STORE, body: { error: 'SHADOW is temporarily unavailable. Please try again later.' } });
+  const without = (table: string = 'improvement_drafts') => whileAway(table, () => send(which, 'coach', ending(which, list)));
+  for (const table of tables) {
+    expect([table, await without(table)]).toEqual([table, { status: 503, cache: NO_STORE, body: { error: 'SHADOW is temporarily unavailable. Please try again later.' } }]);
+  }
   expect((await send(which, 'coach', ending(which, { ...list, id: randomUUID() }))).status).toBe(404);
   expect(await without()).toEqual({ status: 500, cache: NO_STORE, body: { error: 'Internal server error' } });
   log.mockRestore();
@@ -331,10 +343,11 @@ describe('each answer, field by field', () => {
     const stage = await setCap(athlete, 'none');
     const request = ending('accept', list);
     const asked = await sendsNothing('accept', 'coach', request);
+    asked.body.changed = [...asked.body.changed as string[]].sort();
     const limitRows = { ...old, heat_exposure_minutes_per_session: heat, highest_allowed_stage: stage };
     expect(asked).toEqual({ status: 409, cache: NO_STORE, body: {
       error: "Nothing was saved yet. Look at this athlete's limits as they are now before you go on.", code: 'IMPROVEMENT_OPTION_TO_CONFIRM', limitRows,
-      changed: expect.arrayContaining(['heat_exposure_minutes_per_session', 'highest_allowed_stage']),
+      changed: ['heat_exposure_minutes_per_session', 'highest_allowed_stage'],
       pastLimits: [{ limit: 'highest_allowed_stage', limitId: stage, highestAllowedStage: 'none', optionLevel: 'conditioned' }],
       toAnswer: ['heat_exposure_minutes_per_session', 'supervision'], noSevenDayNumber: false,
     } });
@@ -343,6 +356,39 @@ describe('each answer, field by field', () => {
     expect(await send('accept', 'coach', again)).toEqual({ status: 200, cache: NO_STORE, body: expect.objectContaining({ ok: true, created: true }) });
     expect(await sendsNothing('accept', 'coach', again)).toEqual({ status: 200, cache: NO_STORE, body: expect.objectContaining({ ok: true, created: false }) });
     expect(await outcomesOf(list)).toEqual([expect.objectContaining({ limit_rows: limitRows })]);
+  });
+
+  /** A minor with every limit but the 7-day number, who may go this far. */
+  async function minorWithLimits(athlete: string, stage: string): Promise<string> {
+    await addAthlete(athlete, { dob: '2012-04-03' });
+    await setLimit(athlete, 'heat_exposure_minutes_per_session', 20, null, 'minutes');
+    await setLimit(athlete, 'weight_cut_max_percent_body_weight', 2, null, 'percent_body_weight');
+    await setLimit(athlete, 'supervision', null, 'Made-up supervision words', 'text');
+    await setCap(athlete, stage);
+    return athlete;
+  }
+  const FITS = [{ limit: 'heat_exposure_minutes_per_session', answer: 'fits' }, { limit: 'supervision', answer: 'fits' }];
+
+  test('accept: a minor, sparring work and no 7-day number: saved only once the coach says they go on without one', async () => {
+    const list = await listFor(await minorWithLimits('ath-or-no-number', 'open_sparring'));
+    const request = ending('accept', list, 'coach', { option: { kind: 'drill', lineage: 'spar', version: 1, demandLevel: 'B' }, confirmations: FITS });
+    expect(await sendsNothing('accept', 'coach', request)).toEqual({ status: 409, cache: NO_STORE, body: {
+      error: expect.any(String), code: 'IMPROVEMENT_OPTION_TO_CONFIRM', limitRows: list.rows, changed: [], pastLimits: [], toAnswer: [], noSevenDayNumber: true } });
+    expect(await send('accept', 'coach', { ...request, withoutSevenDayNumber: true })).toEqual({ status: 200, cache: NO_STORE, body: expect.objectContaining({ ok: true, created: true }) });
+  });
+
+  test('accept: a limit that could not be read stops a minor\'s, and is named', async () => {
+    const list = await listFor(await minorWithLimits('ath-or-unread', 'light_technical'));
+    const read = limitsLoader.loadImprovementLimits;
+    const reading = jest.spyOn(limitsLoader, 'loadImprovementLimits').mockImplementation(async (...args) => {
+      const limits = await read(...args);
+      return { ...limits, reading: limits.reading && { ...limits.reading, contactCap: 'unavailable' as const } };
+    });
+    expect(await sendsNothing('accept', 'coach', ending('accept', list, 'coach', { confirmations: FITS }))).toEqual({ status: 409, cache: NO_STORE, body: {
+      error: 'Nothing was saved. The limits for this athlete are not all set, or could not be checked.', code: 'IMPROVEMENT_LIMITS_STOP', reason: 'limits_unavailable', missing: [],
+      unreadable: ['highest_allowed_stage', 'max_hard_open_sessions_per_7_days'],
+    } });
+    reading.mockRestore();
   });
 
   test('accept: a limit that is missing stops a minor\'s, and is named', async () => {

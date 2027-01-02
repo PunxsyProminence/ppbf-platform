@@ -23,6 +23,9 @@ export const runtime = 'nodejs';
   athlete's limits as they are now and show them before it asks the coach and sends the same request again.
 */
 
+// A decision records the medical status on file with it, so that table too (as shadow/decisions does).
+const REQUIRED_TABLES = ['improvement_drafts', 'shadow_recommendations', 'shadow_decisions', 'shadow_audit_entries', 'shadow_medical_administrative_status'];
+
 /** Never cached, refusals included: a possibly minor athlete's record on a shared tablet. */
 function uncached(response: NextResponse): NextResponse {
   response.headers.set('Cache-Control', 'private, no-store');
@@ -63,7 +66,7 @@ export async function POST(request: NextRequest) {
     if (typeof madeBy !== 'string') throw new ValidationError(`${SAVE_MADE_BY_FIELD} is required.`);
     refuseSaveMadeByAnotherAccount(body, principal);
 
-    await assertShadowRuntimeReadiness({ requiredTables: ['improvement_drafts', 'shadow_recommendations', 'shadow_decisions', 'shadow_audit_entries'] });
+    await assertShadowRuntimeReadiness({ requiredTables: REQUIRED_TABLES });
     return uncached(answerOf(await acceptImprovementOption(principal, sent as unknown as AcceptOptionRequest)));
   } catch (error) {
     // A list that is not there, and one this person may not read: one answer.
