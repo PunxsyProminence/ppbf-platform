@@ -139,6 +139,8 @@ const MAY_NAME_THE_TABLE = new Set([
   'apps/web/src/server/pilot/formulas/checkInBaseline.ts',
   'apps/web/src/server/pilot/privacyTiers.ts',
   'apps/web/components/SessionScriptLiveDelivery.tsx',
+  // The walk script's read-back (e2e-walk): it reads the made-up people of the offline copy, and never ships.
+  'apps/web/e2e-walk/readBack.ts',
   READINESS_BOARD,
 ]);
 
