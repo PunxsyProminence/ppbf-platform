@@ -458,6 +458,17 @@ describe('what a link takes', () => {
     expect(await refusal(insertRow('improvement_issues', await row()))).toEqual(expected);
   });
 
+  test.each(['organization_admin', 'admin'])('takes work issued by an %s of the gym, until that account is marked deleted', async (role) => {
+    const office = `acct-id-${role}`;
+    await db.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, $2, $3, 'microsoft')`, [office, role, ORG]);
+    await db.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, $3, true)`, [office, ORG, role]);
+    const byOffice = async () => insertRow('improvement_issues', linkRow(await decide('drill'), { assignment_id: await assign() }, { issued_by_account_id: office }));
+    expect(await byOffice()).toEqual(expect.objectContaining({ issued_by_account_id: office }));
+    // Marked deleted with its seat and its active flag left on.
+    await db.query('update pilot.accounts set deleted_at = now() where account_id = $1', [office]);
+    expect(await refusal(byOffice())).toEqual(refused('pilot_improvement_issues_issuer_of_this_gym'));
+  });
+
   test('refuses limits and confirmations of another shape', async () => {
     const [acceptance, assignment_id] = [await decide('drill'), await assign()];
     const four = Object.fromEntries(Object.entries(LIMITS).filter(([limit]) => limit !== 'supervision'));

@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 
 import { query, queryOne, withTransaction } from './db';
+import type { DrillScaleLevel } from './drillLibraryV3';
 import { assertDrillMeetsCueRule } from './drills';
 import { ConflictError, ForbiddenError, ValidationError } from './errors';
 import type { PilotRole } from './contracts';
@@ -57,7 +58,7 @@ export interface DrillAssignment {
   // The level of a single drill issued from the options screen; null for all
   // other work, and absent only on a row not read through ASSIGNMENT_FIELDS. A
   // workout's step has its own, on the step.
-  demand_level?: 'A' | 'B' | 'C' | null;
+  demand_level?: DrillScaleLevel | null;
   rep_count: number | null;
   duration_minutes: number | null;
   frequency_per_week: number | null;
@@ -377,6 +378,42 @@ export function drillNotAssignable(): ValidationError {
 }
 
 /**
+ * Work given out at a level (ALGO-IMPROVE slice 14b): the drill's library row
+ * has that level. Part of the insert itself, so the level cannot go in between.
+ * Only then does a write name the library (see THE FIXTURE FIREWALL above).
+ */
+export function drillHasLevel(levelParam: string): string {
+  return `exists (select 1 from pilot.drill_scale_levels s
+                   where s.organization_id = d.organization_id and s.drill_id = d.reference_drill_id and s.scale_level = ${levelParam})`;
+}
+
+/** Why an insert at a level wrote nothing: read where it was written, and only to say it. */
+export async function whyNotAtLevel(organizationId: string, drillId: string, client?: PoolClient): Promise<ValidationError> {
+  const text = `select 1 as found from pilot.drills d where ${assignableDrillPredicate('$1', '$2')}`;
+  const found = client ? (await client.query(text, [organizationId, drillId])).rows[0] : await queryOne(text, [organizationId, drillId]);
+  return found
+    ? new ValidationError('That drill does not have that level, so nothing was given out.', 'DRILL_LEVEL_NOT_THERE')
+    : drillNotAssignable();
+}
+
+/**
+ * The level a row of pilot.drill_assignments was given out at: a single drill's
+ * own, or that of the workout step it is; null when neither has one. Read
+ * through to_jsonb for the reason ASSIGNMENT_FIELDS does.
+ */
+const LEVEL_OF_WORK = `coalesce(to_jsonb(drill_assignments) ->> 'demand_level',
+              (select s.scale_level from pilot.workout_issue_steps s
+                where s.organization_id = drill_assignments.organization_id and s.assignment_id = drill_assignments.assignment_id))`;
+
+export async function readLevelOfWork(organizationId: string, assignmentId: string): Promise<DrillScaleLevel | null> {
+  const row = await queryOne<{ level: DrillScaleLevel | null }>(
+    `select ${LEVEL_OF_WORK} as level from pilot.drill_assignments where organization_id = $1 and assignment_id = $2`,
+    [organizationId, assignmentId],
+  );
+  return row?.level ?? null;
+}
+
+/**
  * The cue rule on a NEW assignment (OD-2026-10-06-026 ruling 2: a technique
  * drill needs at least one coaching cue before it can be used; conditioning
  * does not). An active drill of this gym with no cue cannot be newly assigned
@@ -441,6 +478,13 @@ export async function assertNewAssignmentMeetsCueRule(
  * later edited. drillDifficulty is the one piece of drill wording a caller may
  * still set: an explicitly supplied difficulty overrides the drill's own, as it
  * always has, and otherwise the drill's difficulty is used.
+ *
+ * demandLevel gives the drill out at one of its library levels, which is stored
+ * and counts for the medical check; a level the drill does not have is refused.
+ * NO ROUTE PASSES ONE YET (ALGO-IMPROVE slice 14b-1; 14b-2 checks it first).
+ *
+ * `client` puts all of it on the caller's transaction, which then commits or
+ * rolls back with the rest of what it writes. Omitted, it opens its own.
  */
 export async function assignDrill(params: {
   organizationId: string;
@@ -453,9 +497,12 @@ export async function assignDrill(params: {
   durationMinutes?: number;
   frequencyPerWeek?: number;
   dueDate?: string;
-}): Promise<DrillAssignment> {
+  demandLevel?: DrillScaleLevel | null;
+}, onClient?: PoolClient): Promise<DrillAssignment> {
   const drillId = requireAssignableDrillId(params.drillId);
-  await assertNewAssignmentMeetsCueRule(params.organizationId, drillId);
+  const demandLevel = params.demandLevel ?? null;
+  const ownOrCallers: typeof withTransaction = onClient ? (write) => write(onClient) : withTransaction;
+  await assertNewAssignmentMeetsCueRule(params.organizationId, drillId, ...(onClient ? [onClient] as const : []));
 
   // Using crypto.randomUUID for secure randomness
   const assignmentId = `assignment_${Date.now()}_${randomUUID().substring(0, 8)}`;
@@ -463,12 +510,13 @@ export async function assignDrill(params: {
   // One transaction: a drill assigned against a gap still marked 'identified'
   // keeps showing up as unaddressed work, so the pair must commit together or
   // not at all.
-  return withTransaction(async (client) => {
+  return ownOrCallers(async (client) => {
     // P22b: a sparring-level drill is not assigned to a restricted member.
     await assertDrillClearOfMedicalRestriction({
       organizationId: params.organizationId,
       athleteId: params.athleteId,
       drillId,
+      demandLevel,
       client,
     });
 
@@ -486,7 +534,7 @@ export async function assignDrill(params: {
         insert into pilot.drill_assignments (
           assignment_id, organization_id, gap_id, athlete_id, assigned_by_account_id,
           drill_name, drill_description, drill_difficulty, rep_count, duration_minutes,
-          frequency_per_week, due_date, drill_id, status, completion_percentage
+          frequency_per_week, due_date, drill_id, status, completion_percentage${demandLevel === null ? '' : ', demand_level'}
         )
         -- EXPLICIT CASTS. Unlike VALUES, a parameter in an INSERT ... SELECT
         -- list does not take its type from the target column: an untyped
@@ -495,13 +543,13 @@ export async function assignDrill(params: {
         select $1::text, d.organization_id, $4::text, $5::text, $6::text,
                d.name, d.focus, coalesce($7::text, d.difficulty),
                $8::integer, $9::integer, $10::integer, $11::date,
-               d.drill_id, 'assigned', 0
+               d.drill_id, 'assigned', 0${demandLevel === null ? '' : ', $12::text'}
         from pilot.drills d
-        where ${assignableDrillPredicate('$2', '$3')}
+        where ${assignableDrillPredicate('$2', '$3')}${demandLevel === null ? '' : ` and ${drillHasLevel('$12')}`}
         returning assignment_id, organization_id, gap_id, athlete_id, drill_id, drill_name,
                  drill_description, drill_difficulty, rep_count, duration_minutes,
                  frequency_per_week, due_date, status, completion_percentage,
-                 assigned_by_account_id, assigned_at, created_at
+                 assigned_by_account_id, assigned_at, created_at${demandLevel === null ? '' : ', demand_level'}
       )
       select ${ASSIGNMENT_FIELDS}
       from a
@@ -518,13 +566,15 @@ export async function assignDrill(params: {
         params.durationMinutes || null,
         params.frequencyPerWeek || null,
         params.dueDate || null,
+        ...(demandLevel === null ? [] : [demandLevel]),
       ],
     );
 
-    // Nothing was inserted: the drill is not an active drill in this gym.
-    // Thrown BEFORE the gap update, so the rollback leaves the gap untouched.
+    // Nothing was inserted: the drill is not an active drill in this gym, or
+    // does not have the level asked for. Thrown BEFORE the gap update, so the
+    // rollback leaves the gap untouched.
     if (result.rows.length === 0) {
-      throw drillNotAssignable();
+      throw demandLevel === null ? drillNotAssignable() : await whyNotAtLevel(params.organizationId, drillId, client);
     }
 
     // Update gap status to assigned. Scoped by organization_id so a gap_id
@@ -671,8 +721,8 @@ export async function recordCompletion(params: {
     // Only a NEW log is refused. Completions already logged against the work
     // are its history and are not read or touched here. A missing row is left
     // to the insert's foreign key, exactly as before this check existed.
-    const locked = await client.query<{ status: string; drill_id: string | null }>(
-      `select status, drill_id
+    const locked = await client.query<{ status: string; drill_id: string | null; level?: DrillScaleLevel | null }>(
+      `select status, drill_id, ${LEVEL_OF_WORK} as level
        from pilot.drill_assignments
        where organization_id = $1 and assignment_id = $2
        for update`,
@@ -728,13 +778,15 @@ export async function recordCompletion(params: {
 
     // P22b: sparring-level drill work is not logged as done by a restricted
     // member on today's gym day, even when it was assigned before the
-    // restriction. Lower-level work still logs.
+    // restriction. Lower-level work still logs. Work given out at a level is
+    // checked at it: the assignment's own, or that of the workout step it is.
     const lockedDrillId = locked.rows[0]?.drill_id;
     if (lockedDrillId) {
       await assertDrillClearOfMedicalRestriction({
         organizationId: params.organizationId,
         athleteId: params.athleteId,
         drillId: lockedDrillId,
+        demandLevel: locked.rows[0].level ?? null,
         client,
       });
     }

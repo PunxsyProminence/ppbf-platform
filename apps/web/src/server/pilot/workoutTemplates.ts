@@ -6,7 +6,7 @@ import { issueOrder } from '../../lib/templateIssueOrder';
 import { writePilotAuditEvent } from './audit';
 import { issueCoachCard } from './coachCards';
 import type { PilotRole } from './contracts';
-import { query, queryOne, withTransaction } from './db';
+import { query, queryOne, readOnClient, withTransaction } from './db';
 import { listFloorValidations } from './drillFloorValidations';
 import {
   getDrillWithDetail,
@@ -1065,9 +1065,14 @@ export interface WorkoutTemplateIssueParams {
  * request whose key already issued this workout. Throws ConflictError for a
  * template that is withdrawn or has no steps, for a write that lost a race,
  * and for a request key already used for a different workout.
+ *
+ * `onClient` puts every read and write of it on the caller's transaction, which
+ * commits or rolls back with the rest. A write that lost a race has then ended
+ * that transaction: it throws even for a repeat, and the caller's own retry is
+ * answered as the repeat it is.
  */
-export async function issueWorkoutTemplate(params: WorkoutTemplateIssueParams): Promise<TemplateIssueResult> {
-  return issueReadingSteps(params, {});
+export async function issueWorkoutTemplate(params: WorkoutTemplateIssueParams, onClient?: PoolClient): Promise<TemplateIssueResult> {
+  return issueReadingSteps(params, {}, onClient);
 }
 
 /**
@@ -1078,12 +1083,12 @@ export async function issueWorkoutTemplate(params: WorkoutTemplateIssueParams): 
  * stepLevels is null for anything but an issue written now (a refusal, a
  * repeat, not found), and a step missing from it is not read.
  */
-export async function issueWorkoutTemplateWithLevels(params: WorkoutTemplateIssueParams): Promise<{
+export async function issueWorkoutTemplateWithLevels(params: WorkoutTemplateIssueParams, onClient?: PoolClient): Promise<{
   result: TemplateIssueResult;
   stepLevels: ReadonlyMap<string, WorkoutTemplateItemContactLevel> | null;
 }> {
   const read: { items?: readonly WorkoutTemplateItemWithDrillHead[] } = {};
-  const result = await issueReadingSteps(params, read);
+  const result = await issueReadingSteps(params, read, onClient);
   return {
     result,
     stepLevels: result.outcome === 'issued' && read.items
@@ -1096,17 +1101,20 @@ export async function issueWorkoutTemplateWithLevels(params: WorkoutTemplateIssu
 async function issueReadingSteps(
   params: WorkoutTemplateIssueParams,
   read: { items?: readonly WorkoutTemplateItemWithDrillHead[] },
+  onClient?: PoolClient,
 ): Promise<TemplateIssueResult> {
+  const ownOrCallers: typeof withTransaction = onClient ? (write) => write(onClient) : withTransaction;
+  const reading = <T>(reads: () => Promise<T>): Promise<T> => (onClient ? readOnClient(onClient, reads) : reads());
   // FIRST, before the template is read: a request whose key already names an
   // issue is a repeat, and is answered with that issue whatever has happened
   // to the template since.
   const requestKey = params.requestKey ?? null;
   if (requestKey !== null) {
-    const repeat = await repeatOfIssuedRequest(params.organizationId, requestKey, params.athleteId, params.templateId);
+    const repeat = await reading(() => repeatOfIssuedRequest(params.organizationId, requestKey, params.athleteId, params.templateId));
     if (repeat) return repeat;
   }
 
-  const detail = await getWorkoutTemplateWithItems(params.organizationId, params.templateId);
+  const detail = await reading(() => getWorkoutTemplateWithItems(params.organizationId, params.templateId));
   if (!detail) {
     return { outcome: 'not_found' };
   }
@@ -1121,7 +1129,7 @@ async function issueReadingSteps(
     throw new ConflictError('This workout template has no steps to issue.', 'WORKOUT_TEMPLATE_EMPTY');
   }
 
-  const plan = await planTemplateIssue(params.organizationId, detail.items);
+  const plan = await reading(() => planTemplateIssue(params.organizationId, detail.items));
   // The steps as the plan judged them (head, or the gym's running version); the
   // writer reads the same resolved ids.
   const items = plan.items;
@@ -1131,7 +1139,7 @@ async function issueReadingSteps(
   }
 
   try {
-    return await withTransaction(async (client) => {
+    return await ownOrCallers(async (client) => {
       await assertIssueStillCurrent(
         client,
         params.organizationId,
@@ -1234,6 +1242,7 @@ async function issueReadingSteps(
             drillId,
             repCount: item.rep_count ?? undefined,
             durationMinutes: item.duration_minutes ?? undefined,
+            stepLevel: item.scale_level,
           },
           client,
         );
@@ -1330,7 +1339,7 @@ async function issueReadingSteps(
       || error instanceof DrillNameTakenError
       || error instanceof ReferenceDrillAlreadyPromotedError
       || changedUnderLock;
-    if (lostARace && requestKey !== null) {
+    if (lostARace && requestKey !== null && !onClient) {
       const repeat = await repeatOfIssuedRequest(params.organizationId, requestKey, params.athleteId, params.templateId);
       if (repeat) return repeat;
     }

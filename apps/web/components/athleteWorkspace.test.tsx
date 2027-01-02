@@ -3790,6 +3790,21 @@ describe('a Floor card starts closed and opens in place, level by level (RH-1)',
     expect(within(card).queryByText('Contact: No contact')).toBeNull();
   });
 
+  test('a drill issued at a level with LESS contact than its own says the level\'s first, and the higher one as the drill\'s', async () => {
+    const atA = { scale_levels: [{ level: 'A', is_starting_point: false, contact_level: 'none' }] };
+    instructionAnswer = async (id: string) => {
+      const { drill, ...rest } = await libraryDrill(id).json();
+      return jsonResponse({ ...rest, drill: { ...drill, contact_level: 'controlled_sparring', scale_levels: [{ ...LIBRARY_AT_C, scale_level: 'A', contact_level: 'none' }] } });
+    };
+    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder', demand_level: 'A' })],
+      { cards: { 'as-1': lines({ contact_level: 'controlled_sparring', ...atA }) }, top: top() });
+    expect(cardOf('Jab Ladder').textContent).toContain("Jab LadderScale: Easier (A)Contact: No contactDrill's contact level: Controlled sparring");
+    fireEvent.click(doIt('Jab Ladder'));
+    const opened = (await within(cardOf('Jab Ladder')).findByText('Live rounds.')).closest('details') as HTMLDetailsElement;
+    // The level says its own contact too, because it is not the drill's.
+    expect(opened.querySelector('summary')?.textContent).toBe('Easier (A) · set for this drill · No contact');
+  });
+
   const LIBRARY_AT_C = { scale_level: 'C', is_starting_point: false, demand_description: 'Live rounds.', constraint_applied: '', contact_level: 'controlled_sparring', coach_watch_point: '' };
   const withLevelC = async (id: string) => {
     const { drill, ...rest } = await libraryDrill(id).json();
