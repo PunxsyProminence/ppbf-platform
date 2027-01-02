@@ -80,10 +80,13 @@ export interface ParentFamilyThreadsState {
   send: (key: string, body: { athlete_id: string } | { thread_id: string }) => Promise<void>;
   /** Replies whose seen-write was sent on this visit (a failed one leaves). */
   readsSent: { readonly current: Set<string> };
+  /** PMD-1c: the server says the coach-side SHADOW draft is on, so the line about it shows. False until a read says true. */
+  aiDraftNotice: boolean;
 }
 
 export function useParentFamilyThreads(): ParentFamilyThreadsState {
   const [read, setRead] = useState<ThreadsRead>({ state: 'loading' });
+  const [aiDraftNotice, setAiDraftNotice] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -110,12 +113,14 @@ export function useParentFamilyThreads(): ParentFamilyThreadsState {
       const failed = () => setRead((held) => (held.state === 'loaded' ? { ...held, stale: true } : { state: 'failed' }));
       try {
         const response = await fetch(`${apiBase()}/api/pilot/parent/family-threads`, { credentials: 'include' });
-        const payload = (await response.json().catch(() => ({}))) as { items?: unknown };
+        const payload = (await response.json().catch(() => ({}))) as { items?: unknown; ai_draft_notice?: unknown };
         if (mine !== seq.current) return;
         if (!response.ok || !Array.isArray(payload.items)) {
           failed();
           return;
         }
+        // Only an exact true shows the line; a missing or odd value is off.
+        setAiDraftNotice(payload.ai_draft_notice === true);
         const items = payload.items as GuardianThreadView[];
         for (const post of items.flatMap((thread) => thread.posts)) {
           if (post.from === 'staff' && post.new_to_me) newThisVisit.current.add(post.post_id);
@@ -186,7 +191,7 @@ export function useParentFamilyThreads(): ParentFamilyThreadsState {
       }
     }
   }
-  return { read, reload, seen, markSeen, unseenByChild, drafts, setDraft, notes, sending, send, readsSent };
+  return { read, reload, seen, markSeen, unseenByChild, drafts, setDraft, notes, sending, send, readsSent, aiDraftNotice };
 }
 
 function when(at: string): string {
@@ -210,7 +215,7 @@ export default function ParentFamilyThreads({
   childNames: ReadonlyMap<string, string>;
   activeChildId: string | null;
 }>) {
-  const { read, reload, seen, markSeen, drafts, setDraft, notes, sending, send, readsSent } = threads;
+  const { read, reload, seen, markSeen, drafts, setDraft, notes, sending, send, readsSent, aiDraftNotice } = threads;
   const listRef = useRef<HTMLDivElement>(null);
   // Read when a watch starts: a reply recorded as seen is not watched again.
   const seenRef = useRef(seen);
@@ -309,6 +314,14 @@ export default function ParentFamilyThreads({
       <p className="t-muted mt-[var(--s1)]">
         Only you and the gym&apos;s staff see what you write here, and the replies.
       </p>
+      {/* PMD-1c: shown every time, not once, and only while the feature is on (App Overwatch's words, 2026-12-20). */}
+      {aiDraftNotice ? (
+        <p className="t-muted mt-[var(--s1)]" data-ai-draft-notice>
+          Gym staff read your messages. A coach may use SHADOW, an AI helper, to draft a reply; SHADOW reads the messages in the
+          thread as written. The coach reads every draft, and nothing is sent without them. The AI service&apos;s provider may
+          review samples of messages to prevent abuse.
+        </p>
+      ) : null}
       {activeChildId ? (
         <form
           className="mt-[var(--s3)] space-y-[var(--s2)]"

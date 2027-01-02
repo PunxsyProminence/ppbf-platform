@@ -56,7 +56,7 @@ describe('GET /api/pilot/parent/family-threads (W4 item 4)', () => {
     mockList.mockResolvedValue([]);
     const response = await GET(new NextRequest('http://localhost/api/pilot/parent/family-threads?account_id=someone-else'));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, items: [] });
+    expect(await response.json()).toEqual({ ok: true, items: [], ai_draft_notice: false });
     expect(mockList).toHaveBeenCalledWith('org-1', 'parent-1');
   });
 
@@ -65,6 +65,43 @@ describe('GET /api/pilot/parent/family-threads (W4 item 4)', () => {
     const response = await GET(new NextRequest('http://localhost/api/pilot/parent/family-threads'));
     expect(response.status).toBe(403);
     expect(mockList).not.toHaveBeenCalled();
+  });
+});
+
+// PMD-1c: the family-facing line about SHADOW shows only while the feature is on.
+describe('GET /api/pilot/parent/family-threads: ai_draft_notice (PMD-1c)', () => {
+  const OLD_ENV = process.env;
+  afterEach(() => {
+    process.env = OLD_ENV;
+  });
+  const get = async () => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+    mockList.mockResolvedValue([]);
+    return (await GET(new NextRequest('http://localhost/api/pilot/parent/family-threads'))).json();
+  };
+
+  test.each([
+    ['both absent', {}],
+    ['the flag is not exactly "true"', { PPBF_SHADOW_FAMILY_REPLY_DRAFT: 'TRUE', PPBF_SHADOW_FAMILY_REPLY_FROM: '2026-12-01T00:00:00Z' }],
+    ['the flag is on and the floor is absent', { PPBF_SHADOW_FAMILY_REPLY_DRAFT: 'true' }],
+    ['the floor is unreadable', { PPBF_SHADOW_FAMILY_REPLY_DRAFT: 'true', PPBF_SHADOW_FAMILY_REPLY_FROM: 'soon' }],
+    ['the floor is in the future', { PPBF_SHADOW_FAMILY_REPLY_DRAFT: 'true', PPBF_SHADOW_FAMILY_REPLY_FROM: '2999-01-01T00:00:00Z' }],
+  ])('false when %s', async (_label, env) => {
+    process.env = { ...OLD_ENV, PPBF_SHADOW_FAMILY_REPLY_DRAFT: undefined, PPBF_SHADOW_FAMILY_REPLY_FROM: undefined, ...env };
+    expect((await get()).ai_draft_notice).toBe(false);
+  });
+
+  test('true only with the flag exactly "true" and a go-live floor that has passed', async () => {
+    process.env = { ...OLD_ENV, PPBF_SHADOW_FAMILY_REPLY_DRAFT: 'true', PPBF_SHADOW_FAMILY_REPLY_FROM: '2026-12-01T00:00:00Z' };
+    expect((await get()).ai_draft_notice).toBe(true);
+  });
+
+  test.each(['coach', 'organization_admin', 'admin', 'athlete'])('%s gets no such field: the read is refused before it is built', async (role) => {
+    process.env = { ...OLD_ENV, PPBF_SHADOW_FAMILY_REPLY_DRAFT: 'true', PPBF_SHADOW_FAMILY_REPLY_FROM: '2026-12-01T00:00:00Z' };
+    mockRequirePrincipal.mockResolvedValue(principal(role));
+    const response = await GET(new NextRequest('http://localhost/api/pilot/parent/family-threads'));
+    expect(response.status).toBe(403);
+    expect(JSON.stringify(await response.json())).not.toContain('ai_draft_notice');
   });
 });
 

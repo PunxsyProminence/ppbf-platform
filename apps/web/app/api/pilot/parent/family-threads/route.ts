@@ -18,6 +18,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { listOwnFamilyThreads, startFamilyThread, writeAgainInFamilyThread } from '@/src/server/pilot/familyThreads';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal, requireRole } from '@/src/server/pilot/http';
+import { familyReplyDraftFloor } from '@/src/server/pilot/shadowFamilyReplyDraft';
 
 export const runtime = 'nodejs';
 
@@ -27,7 +28,11 @@ export async function GET(request: NextRequest) {
     requireRole(principal, ['parent']);
 
     const items = await listOwnFamilyThreads(principal.organizationId, principal.accountId);
-    return NextResponse.json({ ok: true, items });
+    // PMD-1c: whether the family-facing line about SHADOW shows. It is true only while the feature is on (the flag, and a
+    // go-live floor that has passed), so the line never describes something that is not running. The state reaches the guardian
+    // only as this field on a read the screen already makes, behind the parent role gate above: no other role gets it, and there
+    // is no separate route a signed-in person of any role could call to learn the feature exists.
+    return NextResponse.json({ ok: true, items, ai_draft_notice: familyReplyDraftFloor() !== null });
   } catch (error) {
     return jsonError(error);
   }
