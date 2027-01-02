@@ -1420,6 +1420,8 @@ describe('the migration and its readiness check', () => {
     // So does pilot.athlete_track_session_issues (PLANPROG-1b).
     await client.query('drop table if exists pilot.athlete_track_session_issues');
     await client.query('drop table if exists pilot.workout_issue_steps');
+    // So does the link from an accepted option to the workout issued for it (slice 14a), empty here.
+    await client.query('drop table if exists pilot.improvement_issues');
     await client.query('drop table if exists pilot.workout_issues');
     await applyMigrationTransaction(client, migrationSql);
   }

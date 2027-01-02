@@ -357,7 +357,7 @@ describe('the level on an assignment', () => {
   test('every read carries it, a family\'s and a cancelled one too, and null where none was set', async () => {
     const [levelled, plain] = [await assign({ level: 'C' }), await assign()];
     const all = await progression.getAthleteAssignments(ORG, ATHLETE);
-    const levelOf = (rows: { assignment_id: string; demand_level: string | null }[], id: string) => rows.find((row) => row.assignment_id === id)?.demand_level;
+    const levelOf = (rows: { assignment_id: string; demand_level?: string | null }[], id: string) => rows.find((row) => row.assignment_id === id)?.demand_level;
     expect([levelOf(all, levelled), levelOf(all, plain)]).toEqual(['C', null]);
     const family = await progression.toFamilyAssignments(all, async () => 'Fixture Coach');
     expect([levelOf(family, levelled), levelOf(family, plain)]).toEqual(['C', null]);
