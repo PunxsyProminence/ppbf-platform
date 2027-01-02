@@ -483,7 +483,7 @@ export async function assertNewAssignmentMeetsCueRule(
  * and counts for the medical check; a level the drill does not have is refused.
  * NO ROUTE PASSES ONE YET (ALGO-IMPROVE slice 14b-1; 14b-2 checks it first).
  *
- * `client` puts all of it on the caller's transaction, which then commits or
+ * `onClient` puts all of it on the caller's transaction, which then commits or
  * rolls back with the rest of what it writes. Omitted, it opens its own.
  */
 export async function assignDrill(params: {
