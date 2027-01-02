@@ -230,11 +230,9 @@ describe('an answer that hands somebody over to a person, or that was not given'
   const live = (chat: object): [Server, () => Promise<void>] => [{ chat }, ask];
   const reopened = (more: object): [Server, () => Promise<void>] => [{ open: [TALK[0], TALK[2], TALK[0], said('last', LONG, more)] }, () => press(/^Where my jab goes/)];
   it.each([
-    ['live, with a refusal', ...live({ state: 'filtered', response: URGENT, handoff: HAND }), HAND],
     ['live, under a long answer', ...live({ response: LONG, handoff: HAND }), HAND],
     ['live, when it was only not answered', ...live({ state: 'filtered', response: LONG }), 'Not answered'],
     ['live, when SHADOW could not answer', ...live({ state: 'degraded', response: LONG }), 'SHADOW could not answer'],
-    ['reopened, with a refusal', ...reopened({ responseState: 'filtered', handoff: HAND }), HAND],
     ['reopened, under a long answer', ...reopened({ handoff: HAND }), HAND],
     ['reopened, when it was only not answered', ...reopened({ responseState: 'filtered' }), 'Not answered'],
   ])('%s: the page goes to that part of a card that does not fit, and the box lets go', async (_how, server, then, says) => {
@@ -247,15 +245,56 @@ describe('an answer that hands somebody over to a person, or that was not given'
     expect(stool()).toBe('stool letGo');
   });
 
+  /** The words of the card that was gone to, in the order they stand in and a screen reader gets them. */
+  const inOrder = (...words: string[]) => {
+    const at = words.map((one) => went().says.indexOf(one));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+  };
+
+  it.each([
+    ['live', ...live({ state: 'filtered', response: LONG, handoff: HAND })],
+    ['reopened', ...reopened({ responseState: 'filtered', handoff: HAND })],
+  ])('%s, with no answer given: the page goes to the top of the card, where that part now stands, and the box lets go', async (_how, server, then) => {
+    tall = { row: 2000, part: 200 };
+    await open('new', server);
+    await then();
+    expect(went()).toMatchObject({ part: false, block: 'start' });
+    expect(went().says).toContain(HAND);
+    inOrder('Talk to someone about this', HAND, 'A long answer.', 'Not answered');
+    expect(stool()).toBe('stool letGo');
+    // And it is brought back there when the app's bar comes or goes.
+    const { times } = went();
+    document.documentElement.setAttribute('data-bar-away', '');
+    await settle();
+    expect(went()).toMatchObject({ part: false, block: 'start', times: times + 1 });
+  });
+
   it('is shown whole when it fits, and from its first line when even that part does not', async () => {
     tall = { row: 300, part: 200 };
     await open('new', { chat: { state: 'filtered', response: URGENT, handoff: HAND } });
     await ask();
     expect(went()).toMatchObject({ part: false, block: 'nearest' });
     expect(went().says).toContain(URGENT);
+    await open('new', { chat: { response: LONG, handoff: HAND } });
     tall = { row: 2000, part: 1500 };
     await ask();
     expect(went()).toMatchObject({ part: true, block: 'start' });
+  });
+
+  it('in the old look too, goes to the card and not past it when no answer was given', async () => {
+    await open('old', { chat: { state: 'filtered', response: URGENT, handoff: HAND } });
+    await ask();
+    expect(went().block).toBe('nearest');
+    // Clear of the app's bar, which stays over the top of this look.
+    expect(((Element.prototype.scrollIntoView as jest.Mock).mock.contexts.at(-1) as HTMLElement).className).toContain('scroll-mt-[var(--s8)]');
+    inOrder('Talk to someone about this', HAND, URGENT);
+    // Under an answer, or with nobody to go to, it goes to the end of the talk as before.
+    for (const chat of [{ response: URGENT, handoff: HAND }, { state: 'filtered', response: URGENT }]) {
+      await open('old', { chat });
+      await ask();
+      expect(went()).toMatchObject({ says: '', block: undefined });
+    }
   });
 
   it('is kept in sight while the bar over the page comes and goes, until the reader moves', async () => {
@@ -297,5 +336,43 @@ describe('an answer that hands somebody over to a person, or that was not given'
     expect(box.querySelector('.canvas:has(.talk form) .stool')).toBeNull();
     await press('Not yet');
     expect(box.querySelector('.canvas:has(.talk form) .stool')).not.toBeNull();
+  });
+});
+
+// A child who wrote about hurting themselves must meet the person to talk to before the line that says there is no answer.
+// Under a real answer the block stays where it was, for everybody (OD-2026-10-10-007).
+describe.each(['old', 'new'] as const)('where "Talk to someone about this" stands, in the %s look', (look) => {
+  const WORDS = 'No verified evidence is loaded.';
+  const HAND = 'Bring this to your coach directly.';
+  const ways: [string, (state: string, handoff: string | null) => [Server, () => Promise<void>]][] = [
+    ['live', (state, handoff) => [{ chat: { state, response: WORDS, handoff: handoff ?? undefined } }, ask]],
+    ['opened again', (state, handoff) => [{ open: [TALK[0], said('last', WORDS, { responseState: state, handoff })] }, () => press(/^Where my jab goes/)]],
+  ];
+  const cases = ways.flatMap(([way, how]) => ['athlete', 'parent', 'coach', 'admin'].map((role) => [way, role, how] as const));
+
+  it.each(cases)('%s, to %s: above the words when no answer was given, under them when one was, and once', async (_way, role, how) => {
+    for (const [state, first] of [['filtered', true], ['ok', false]] as const) {
+      const [server, then] = how(state, HAND);
+      await open(look, { ...server, role });
+      screen.getByLabelText('Your question').focus();
+      await then();
+      const log = screen.getByRole('log');
+      expect(screen.getAllByText('Talk to someone about this')).toHaveLength(1);
+      const block = screen.getAllByText(HAND);
+      expect(block).toHaveLength(1);
+      const words = screen.getByText(WORDS);
+      expect(Boolean(block[0].compareDocumentPosition(words) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(first);
+      // Read out as part of the talk, in that order, and nobody's place on the page is taken from them.
+      expect(log.contains(block[0]) && log.contains(words)).toBe(true);
+      expect(document.activeElement).toBe(screen.getByLabelText('Your question'));
+    }
+  });
+
+  it.each(ways)('%s: an answer not given that names nobody has no such block', async (_way, how) => {
+    const [server, then] = how('filtered', null);
+    await open(look, server);
+    await then();
+    expect(screen.getByText('Not answered')).toBeTruthy();
+    expect(screen.queryByText('Talk to someone about this')).toBeNull();
   });
 });

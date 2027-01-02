@@ -204,8 +204,18 @@ const DEGRADED_RESPONSE = 'SHADOW is temporarily unavailable. No generated guida
  * where a question that merely matched nothing gets a labelled answer instead.
  * That is why this copy can afford to name an operator action: by the time
  * anyone reads it, the operator is the only person who can help.
+ *
+ * Not to an athlete or a parent: they can do nothing with a setup step, and the
+ * question may have been about being in danger.
  */
-const EMPTY_LIBRARY_RESPONSE = 'No verified evidence is loaded in the Library yet, so SHADOW will not answer from guesswork. This is a platform setup step, not something you did — ask an administrator to load and approve the evidence baseline.';
+const EMPTY_LIBRARY_SENTENCE = 'No verified evidence is loaded in the Library yet, so SHADOW will not answer from guesswork.';
+
+function emptyLibraryResponse(role: PilotRole): string {
+  // The last sentence of the SafeSport box on the same page (askShadowWords.ts); a test keeps the two the same.
+  if (role === 'athlete') return `${EMPTY_LIBRARY_SENTENCE} Tell a coach or a trusted adult in person about anything urgent or unsafe.`;
+  if (role === 'parent') return EMPTY_LIBRARY_SENTENCE;
+  return `${EMPTY_LIBRARY_SENTENCE} This is a platform setup step, not something you did — ask an administrator to load and approve the evidence baseline.`;
+}
 
 /**
  * A reasoning deployment spends completion budget on reasoning tokens before it
@@ -1575,7 +1585,7 @@ async function handleShadowChat(
       });
     }
 
-    const interceptedLlmResponse = libraryEmpty ? EMPTY_LIBRARY_RESPONSE : llmResponse;
+    const interceptedLlmResponse = libraryEmpty ? emptyLibraryResponse(userRole) : llmResponse;
 
     // Step 7: Validate response BEFORE displaying to user
     const contextEvidenceIds = roleBasedContext.evidenceIds ?? [];
