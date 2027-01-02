@@ -24,8 +24,8 @@ import type { InterventionAdherence } from './patterns/types';
 // judging in lessonJudgement.ts. For one athlete and one behaviour it gathers the record in one REPEATABLE READ, read-only
 // transaction, so nothing can change between two of its reads, and judges it once the transaction is over.
 //
-// NOTHING CALLS IT YET, AND IT KEEPS NOTHING: `saveLessons` takes each row (lessonRow.ts) to the ladder writer, which refuses every
-// one while the lesson hold stands (lessonRowsHeld.ts). A caller must have cleared the gym and the athlete first: every read is of the
+// THE NIGHTLY JOB CALLS IT (knowledgeLadderSweep.ts), AND IT KEEPS NOTHING YET: `saveLessons` takes each row (lessonRow.ts) to the ladder
+// writer, which refuses every one while the lesson hold stands (lessonRowsHeld.ts). A caller must have cleared the gym and the athlete first: every read is of the
 // gym it is given, and no role is checked here.
 //
 // A LESSON IS ITS LINEAGE (F10, #3005 comment 8149339760): a corrected execution goes on from the row of the one it replaced, with its

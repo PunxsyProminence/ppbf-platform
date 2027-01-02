@@ -20,7 +20,7 @@ import type { BehaviourObservation, InterventionAdherence, PatternIntervention }
 // The lesson evaluator's judging: every lesson of one athlete on one behaviour, from the record as it stands at one review
 // point (docs/current/SHADOW_LESSON_CONVERTER_DESIGN.md section 8d). Pure: no database and no clock. It reads the bars, finds
 // each lesson's window and its one look, works out whose readings count, asks the engine, names every tested limit the lesson
-// is outside, and asks the label step. It saves nothing. lessonEvaluator.ts reads the record and asks; nothing calls that yet.
+// is outside, and asks the label step. It saves nothing. lessonEvaluator.ts reads the record and asks.
 
 /** One current execution of this athlete's, as the ledger holds it, begun by the review point or with no start recorded. */
 export interface LessonExecution {

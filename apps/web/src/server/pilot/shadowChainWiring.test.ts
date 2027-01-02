@@ -11,7 +11,7 @@
  *   "SIA-nn today"  what the sources hold today, pinned exactly, so any new mention is seen;
  *   test.failing    looks for the thing the fix needs: a call, a write, a key in a request body, a route's handler.
  *                   Jest reports it green while that is missing and red once it is there.
- * A break since fixed on main has one ordinary case in their place, which names the PR and pins the new caller, writer
+ * Since the nightly job calls the lesson evaluator no such pair is left here. A break fixed on main has one ordinary case in their place, which names the PR and pins the new caller, writer
  * or screen (so far the controls that add and retire a behaviour name, SIA-01; the nightly save of the knowledge ladder, SIA-02,
  * #3097; the knowledge page's ladder, SIA-03, #2993; the colleague's Join list, SIA-18, #3067; and what the intervention
  * ledger records, SIA-05 and SIA-19, #3072).
@@ -111,40 +111,12 @@ const ROOT_FILES = fs.readdirSync(WEB_ROOT, { withFileTypes: true })
   .filter((entry) => entry.isFile() && SOURCE.test(entry.name) && !TEST.test(entry.name)).map((entry) => entry.name).sort();
 const SERVER = [...sources(['app', 'src', 'scripts']), ...ROOT_FILES];
 
-// ── a server function that nothing calls ────────────────────────────────────
-interface Probe {
-  readonly id: string;
-  /** The state the audit's fix asks for, as the expected-failure case is named. */
-  readonly fixed: string;
-  readonly needle: string;
-  /** The files whose code names it today: where it is defined and re-exported, and nowhere else. */
-  readonly today: readonly string[];
-}
-
-const UNCALLED: readonly Probe[] = [
-  {
-    id: 'SIA-04',
-    fixed: 'something calls the lesson evaluator',
-    needle: 'evaluateLessons',
-    today: ['src/server/pilot/lessonEvaluator.ts'],
-  },
-];
-
-describe.each(UNCALLED)('$id: $needle', ({ id, fixed, needle, today }) => {
-  test(`${id} today: the non-test sources whose code names it are exactly the pinned ones`, () => {
-    expect(naming(SERVER, needle)).toEqual([...today]);
-  });
-
-  test.failing(`${id}: ${fixed}`, () => {
-    expect(calling(SERVER, needle).filter((file) => !today.includes(file)).length).toBeGreaterThan(0);
-  });
-});
-
+// ── the lesson stage: who calls each step ───────────────────────────────────
 // Three of SIA-04's pairs, each looking for a caller of one lesson step. The judging (PR 5a of #3005's lesson-evaluator item)
 // is that caller, so this case replaced them. A fourth looked for one of decideLessonLabel, which only the step beside it in its
-// own file calls, so it could never be found; that call is pinned here instead. SIA-04 is still open, because nothing calls the
-// evaluator yet (its own pair is above), so this title does not begin with the id: research/sim/tests/test_replay.py reads one
-// that does as a break closed.
+// own file calls, so it could never be found; that call is pinned here instead. SIA-04 is still open, because lesson rows are held
+// (lessonRowsHeld.ts) and no screen shows a lesson's answer, so this title does not begin with the id:
+// research/sim/tests/test_replay.py reads one that does as a break closed.
 test('part of SIA-04: the lesson evaluator\'s judging is the one caller of the bar converter, the engine and the label step', () => {
   const judging = 'src/server/pilot/lessonJudgement.ts';
   expect(naming(SERVER, 'convertLessonBar')).toEqual([judging, 'src/server/pilot/lessonPolicyConverter.ts']);
@@ -162,6 +134,14 @@ test('part of SIA-04: the lesson evaluator is the one caller of the judging and 
   expect(naming(SERVER, 'judgeLessons')).toEqual([evaluator, 'src/server/pilot/lessonJudgement.ts']);
   expect(naming(SERVER, 'readLessonLedgerInputs')).toEqual([evaluator, 'src/server/pilot/lessonLedgerInputs.ts']);
   for (const step of ['judgeLessons', 'readLessonLedgerInputs']) expect(calling(SERVER, step)).toContain(evaluator);
+});
+
+// The last of SIA-04's pairs, which looked for a caller of the evaluator: the nightly job, whose own caller is SIA-02's case below.
+test('part of SIA-04: the nightly job is the one caller of the lesson evaluator', () => {
+  const [nightly, evaluator] = ['src/server/pilot/knowledgeLadderSweep.ts', 'src/server/pilot/lessonEvaluator.ts'];
+  expect(naming(SERVER, 'saveLessons')).toEqual([nightly, evaluator]);
+  expect(calling(SERVER, 'saveLessons')).toContain(nightly);
+  expect(naming(SERVER, 'evaluateLessons')).toEqual([evaluator]);
 });
 
 test('SIA-07: one client file names the bars route, and its lesson bar has no "Put in force" until the evaluator is built (#3013 comment 8125884498)', () => {

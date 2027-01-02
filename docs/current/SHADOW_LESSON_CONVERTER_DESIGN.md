@@ -241,7 +241,7 @@ Pure: the record of one athlete and one behaviour in, every lesson's answer out,
 
 - An engine is asked once for each state of the record it reads. For the tier a coded day can be two states, because readings also leave its 84-day window. A day on which neither happens is none.
 - The look is not asked for before the fifth coded session after the lesson. Each lesson has its own look; the tier's answers are shared by all the lessons of the night.
-- The search for the first reach ends when it is found.
+- The search for the first reach ends when it is found, or at the day the first saved snapshot was for.
 - An uncertain last session adds one judging for each further day it may have been held on. At worst that is one for each day with a reading of a session that ties, so a lesson's look costs that many times as much; the tier's answers are still shared. The label step then runs once for each way the uncertain days behind a lesson's answer can fall, with no more engine runs.
 - **Which uncertain days count for a lesson:** its own, and those of a lesson given earlier that was delivered, when it is the same lesson and had its look on one of its days, or when its days give it different closing times. No other can change the label: a later lesson is open to this one from its start whatever its look, and one not delivered is no lesson to the label step. A session is one doubt, however many lessons it is the last before.
 - **One of those that passed on none of its days, and closes at one time, can only refuse** (step 6), and nothing but its own look decides that. So its days are not multiplied: round one takes the first day of each such lesson, round two the second, for each day of this lesson's own (8250802210). They come on top of the 64 below, but only add up.
@@ -259,13 +259,13 @@ Measured on made-up records in the builder's container, for one lesson of one at
 | two years, 2 athletes | 4,992 | 1.0 s | 22 s | 6.1 s |
 | two years, 11 athletes | 27,456 | 2.8 s | 116 s | 49 s |
 
-The middle column is the hard case: today's record never gives the tier, though a saved snapshot does, so every new state of the record before the lesson is asked. The last is a lesson whose coach never counts; it has a few reports fewer. **The nightly job must keep time in mind when it calls this:** on a long record such a lesson costs minutes, every night. Much of it is `gymDayIso`, which builds a formatter on every call; `lib/gymTime.ts` is part of the pattern engine's saved version (`PATTERN_ENGINE_VERSION` in `knowledgeLadderWriter.ts`), so it is not changed here.
+The middle column is the hard case: today's record never gives the tier, though a saved snapshot does, so every new state of the record before the lesson is asked. The last is a lesson whose coach never counts; it has a few reports fewer. **The nightly job has a time limit for this (8h):** on a long record such a lesson costs minutes, every night. When the snapshot is much older than the lesson it costs less now, because the search for the first reach ends at the day that snapshot was saved for (8a): of the two counts the larger is used, and a later day never gives a larger one. Much of it is `gymDayIso`, which builds a formatter on every call; `lib/gymTime.ts` is part of the pattern engine's saved version (`PATTERN_ENGINE_VERSION` in `knowledgeLadderWriter.ts`), so it is not changed here.
 
 No outside source was opened for any call in this section, and none is cited.
 
 ### 8e. The evaluator's reads (`lessonEvaluator.ts`)
 
-For one athlete and one behaviour, the record 8d judges, read in one REPEATABLE READ, read-only transaction and judged once it is over. With each answer it gives the row that answer makes (8f), and `saveLessons` takes those to the table (8g). Nothing in the app calls either. The caller clears the gym and the athlete; no role is checked here.
+For one athlete and one behaviour, the record 8d judges, read in one REPEATABLE READ, read-only transaction and judged once it is over. With each answer it gives the row that answer makes (8f), and `saveLessons` takes those to the table (8g). The nightly job calls `saveLessons` (8h); nothing else in the app calls either. The caller clears the gym and the athlete; no role is checked here.
 
 - **Lessons:** every current execution on the behaviour, undelivered ones too, and every one whose protocol names no behaviour. One begun after the review point is left out; one with no readable start is not. Each comes with the pattern snapshot that was current when it began, as the database answers it now.
 - **Reports:** the gym's reports of the behaviour with the replaced ones, less what the pattern evaluation also hides (open windows, open drafts, de-identified athletes).
@@ -295,9 +295,18 @@ It saves nothing while the holds stand: it judges, checks, and says `held`, in a
 - **Ten minutes for one judging.** The ten minutes are for both when a lesson waits for its review (8d, step 4). A judging under the bars in force that runs out by itself leaves `TIME_LIMIT` on the lessons that have a row, with their take-backs whole, and the next judging that ends gives the answer again, the label too unless a bar was replaced in between. One under bars since replaced leaves the row alone, because a row without a label would end that label for good; it is not shown as current, so nothing untrue stays on a screen. A later try has only what the first one left, and running out then is `busy`. The judging asks whether it may go on before every run of an engine and of the label step. On made-up records of two years, eleven athletes and 27,588 reports, in the builder's container, one judging took 91 seconds, 177 with one chance a day off, and 222 with four lessons and twelve such sessions, with at most 8 seconds between two asks.
 - **When the table refuses a row, the record is read again.** If it has moved, the lesson is judged again. If not, the row itself is wrong or the athlete was deleted meanwhile, and that is an error, not `busy`. The database's error holds the row, with the athlete's id, so whoever calls this logs its code and never its text.
 
+### 8h. The nightly job (`runKnowledgeLadderSweep`, `knowledgeLadderSweep.ts`)
+
+It asks `saveLessons` for every athlete with a lesson on a behaviour, or with a current lesson row of one, in every gym, behind the same switch as the patterns. Rulings: 8149626265 (CG-02), 8150056638 (L3), 8302087255.
+
+- **After the last pattern save, from a list of their own.** The list is read then, so an athlete deleted meanwhile is not on it, and a gym with no pattern bar is asked too. No pattern save waits for a lesson.
+- **A limit for the night.** No judging begins later than 20 minutes into the run, and none goes on past 24; the job itself is stopped at 30. A lesson the night has no time for keeps its row as it is. It is counted (`not_reached`), and the run stays green.
+- **Labels that stand go first,** because a lesson that is not judged is not watched. `not_reached` has two numbers, with such a label and without. Within both the order is another one each night, from a hash of the review date and the pair, so the same slow lessons do not hold up the same others.
+- **The log is public,** so it has counts and fixed codes only: how many lessons were looked at, why the others were not, and what was saved. It never says how many got a label. A lesson that fails is counted by its code, turns the run red, and stops no other.
+
 ## 9. The screen where a coach sees the lesson answer (design only)
 
-Nothing shows a lesson's answer today: nothing imports `lessonEvaluator.ts` (`sessionRunPresenceStaffOnly.convention.test.ts` holds it). These are AI calls under OD-2026-12-20-003, for the owner's end-of-build review. The states are those the judging and the label step return, those the record shows by itself, and those the saving adds (PR 6b's plan, 8300709927 and 8300830657). If 6b saves something else, this section follows it.
+Nothing shows a lesson's answer today: only the nightly job imports `lessonEvaluator.ts` (`sessionRunPresenceStaffOnly.convention.test.ts` holds it). These are AI calls under OD-2026-12-20-003, for the owner's end-of-build review. The states are those the judging and the label step return, those the record shows by itself, and those the saving adds (PR 6b's plan, 8300709927 and 8300830657). If 6b saves something else, this section follows it.
 
 **Where it sits.** On "What We Learned" (`/coach/intervention-review`), on that lesson's own card, as one line under "Learned", named **"Lesson result"**.
 

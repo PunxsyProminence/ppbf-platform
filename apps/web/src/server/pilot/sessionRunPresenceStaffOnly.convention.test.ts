@@ -491,7 +491,7 @@ describe('who was in a session, and notes on a run, are reached only from staff 
     ]) expect(WRITER_IMPORT.test(line)).toBe(true);
     expect(WRITER_IMPORT.test("import { x } from './knowledgeLadderWriterNotes';")).toBe(false);
     // Four modules import it: the staff route; the nightly job, which nothing under app, components or src imports; the raw-facts
-    // module, held below to the writer's pure pieces; and the lesson evaluator, held below to its list. Neither of the two has an importer.
+    // module, held below to the writer's pure pieces; and the lesson evaluator, held below to its list. The nightly job is the evaluator's one importer.
     expect(ALL_SOURCE.filter((file) => /\bknowledgeLadderWriter(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative))
       .toEqual(['app/api/pilot/coach/knowledge-ladder/route.ts', 'src/server/pilot/improvementRawFacts2.ts', 'src/server/pilot/knowledgeLadderSweep.ts',
         'src/server/pilot/lessonEvaluator.ts']);
@@ -548,7 +548,7 @@ describe('who was in a session, and notes on a run, are reached only from staff 
       .toContain("export const DECISION_LOOP_ROLES: readonly PilotRole[] = [\n  'coach',\n  'organization_admin',\n  'admin',\n];");
   });
 
-  it('the lesson evaluator takes one read of the reports from the behaviour writer, and from the ladder\'s what it saves a row with, and nothing imports the evaluator', () => {
+  it('the lesson evaluator takes one read of the reports from the behaviour writer, and from the ladder\'s what it saves a row with, and only the nightly job imports the evaluator', () => {
     const text = source(path.join(PILOT_DIR, 'lessonEvaluator.ts'));
     expect(text.split('\n').filter((line) => WRITER_IMPORT.test(line))).toEqual([
       "import { readBehaviourReadingsWithReplaced } from './behaviourObservations';",
@@ -579,7 +579,7 @@ describe('who was in a session, and notes on a run, are reached only from staff 
     const everywhere = [...ALL_SOURCE, ...filesUnder(path.join(WEB_DIR, 'scripts'), isSource),
       ...fs.readdirSync(WEB_DIR).map((name) => path.join(WEB_DIR, name)).filter((file) => fs.statSync(file).isFile() && isSource(file))];
     for (const file of ['scripts/pilot-save-knowledge-ladder.ts', 'instrumentation.ts']) expect(everywhere.map(relative)).toContain(file);
-    expect(everywhere.filter((file) => /\blessonEvaluator(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative)).toEqual([]);
+    expect(everywhere.filter((file) => /\blessonEvaluator(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative)).toEqual(['src/server/pilot/knowledgeLadderSweep.ts']);
   });
 
   it.each(WRITER_ROUTES)('%s admits only coach, organization admin and the legacy admin name, on every handler', (route) => {
