@@ -112,16 +112,21 @@ describe('a parked drill', () => {
     });
     if (result.kind !== 'listed') throw new Error(result.kind);
     const options = [...result.options, ...result.pastALimit];
-    return { lineages: [...new Set(options.map((option) => option.identity.lineage))].sort(), notes: result.notes.map((note) => note.note) };
+    const facts = options.flatMap((o) => (o.drill ? [[o.identity.lineage, o.drill.hidden]] : o.workout!.steps.map((s) => [s.drill?.lineage, s.drill?.hidden])));
+    return {
+      lineages: [...new Set(options.map((option) => option.identity.lineage))].sort(), notes: result.notes.map((note) => note.note),
+      said: result.notes, hidden: Object.fromEntries(facts) as Record<string, boolean>,
+    };
   };
 
   it('is not brought in by its skill code', () => {
     expect(list({}).lineages).toEqual(['shown']);
   });
 
-  it('is not brought in by a recorded easier link, and no note says it has no current version', () => {
+  it('is not brought in by a recorded easier link, and the note says hidden, never no current version', () => {
     const got = list({ easierLinks: [link('shown', PARKED)] });
     expect(got.lineages).toEqual(['shown']);
+    expect(got.said).toContainEqual({ note: 'linked_drill_hidden', lineage: PARKED });
     expect(got.notes).not.toContain('linked_drill_has_no_current_version');
   });
 
@@ -129,21 +134,49 @@ describe('a parked drill', () => {
     const harderThan = { lineage: 'shown', version: 1, demandLevel: 'A' as const };
     const byLink = list({ harderThan, easierLinks: [link(PARKED, 'shown')] });
     expect(byLink.lineages).toEqual(['shown']);
+    expect(byLink.said).toContainEqual({ note: 'linked_drill_hidden', lineage: PARKED });
     expect(byLink.notes).not.toContain('linked_drill_has_no_current_version');
-    expect(list({ harderThan: { ...harderThan, lineage: PARKED }, templates: [workout] }).lineages).toEqual([]);
+    const byLevel = list({ harderThan: { ...harderThan, lineage: PARKED }, templates: [workout] });
+    expect(byLevel.lineages).toEqual([]);
+    expect(byLevel.said).toContainEqual({ note: 'next_demand_level_hidden', lineage: PARKED, version: 1, demandLevel: 'B' });
   });
 
   it('brings in no workout through a step on it', () => {
     expect(list({ drills: [HIDDEN], templates: [workout] }).lineages).toEqual([]);
   });
 
-  it('is not offered from earlier work once the gym runs none of it', () => {
-    expect(list({ earlierWork: done }).lineages).toEqual(['shown']);
+  it('is not offered from earlier work once the gym runs none of it, and the note says hidden', () => {
+    const twice = { state: 'read' as const, executions: [...done.executions, ...done.executions] };
+    const got = list({ earlierWork: twice });
+    expect(got.lineages).toEqual(['shown']);
+    expect(got.said).toContainEqual({ note: 'earlier_work_hidden_drill', count: 2 });
+    expect(got.notes).not.toContain('earlier_work_no_current_version');
   });
 
-  it('is offered from earlier work while the gym still runs it', () => {
+  it('is counted apart from a drill with no current version', () => {
+    const gone = { ...drill('gone'), superseded_at: '2026-11-01T00:00:00.000Z' };
+    const onGone = { option: { ...done.executions[0].option, lineage: 'gone' }, delivery: 'delivered' as const };
+    const got = list({ drills: [HIDDEN, SHOWN, gone], earlierWork: { state: 'read', executions: [...done.executions, onGone] } });
+    expect(got.said).toContainEqual({ note: 'earlier_work_hidden_drill', count: 1 });
+    expect(got.said).toContainEqual({ note: 'earlier_work_no_current_version', count: 1 });
+  });
+
+  it('is offered from earlier work while the gym still runs it, marked hidden', () => {
     const gymDrills = [{ drill_id: 'gym-parked', reference_lineage_id: PARKED, reference_version: 1, active: true, cues: ['made-up cue'] }];
-    expect(list({ earlierWork: done, gymDrills }).lineages).toEqual([PARKED, 'shown'].sort());
+    const got = list({ earlierWork: done, gymDrills });
+    expect(got.lineages).toEqual([PARKED, 'shown'].sort());
+    expect(got.hidden).toEqual({ [PARKED]: true, shown: false });
+    expect(got.notes.filter((note) => note === 'earlier_work_hidden_drill' || note === 'earlier_work_no_current_version')).toEqual([]);
+  });
+
+  it('is marked hidden on a workout step, and a shown drill is not', () => {
+    const both = { ...workout, items: [...workout.items, { ordinal: 2, drill_id: SHOWN.drill_id, drill_lineage_id: 'shown', free_text_drill: null, scale_level: 'B' as const, contact_level: 'none' }] };
+    // Only the workout's steps: the shown drill has no code here, so it is not listed on its own.
+    const got = list({ drills: [HIDDEN, { ...SHOWN, skill_id: 'SK-FAKE-02' }], templates: [both], earlierWork: { state: 'read', executions: [
+      { option: { kind: 'workout', lineage: 't-parked', version: 1, demandLevel: null }, delivery: 'delivered' },
+    ] } });
+    expect(got.lineages).toEqual(['t-parked']);
+    expect(got.hidden).toEqual({ [PARKED]: true, shown: false });
   });
 });
 
@@ -153,9 +186,9 @@ describe('nothing in the app calls it yet', () => {
   const WEB_ROOT = path.resolve(__dirname, '../../..');
   const SOURCE = /\.[cm]?[jt]sx?$/;
   const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
-  // The module, its loader, and the draft writer that calls the loader (slice 12), as a path: the purge's "improvementDrafts"
-  // flag is not one.
-  const NAMED = /\/improvement(Gather(Loader)?|Drafts)(\.[cm]?[jt]sx?)?['"`]/;
+  // The module, its loader, the draft writer that calls the loader (slice 12) and the outcomes (slice 13), as a path: the
+  // purge's "improvementDrafts" flag is not one.
+  const NAMED = /\/improvement(Gather(Loader)?|Drafts|Outcomes)(\.[cm]?[jt]sx?)?['"`]/;
   const walk = (folder: string, scan: { visited: Set<string>; found: string[] }, withTests = false) => {
     for (const entry of fs.readdirSync(path.join(WEB_ROOT, folder), { withFileTypes: true })) {
       const relative = folder ? `${folder}/${entry.name}` : entry.name;
@@ -172,7 +205,7 @@ describe('nothing in the app calls it yet', () => {
 
   it('the scan sees each way of naming the files, and not the golden suite', () => {
     for (const text of ["from './improvementGather'", 'from "../pilot/improvementGatherLoader"', "require('./improvementGather.js')",
-      'import(`./improvementGatherLoader.ts`)', "from './improvementDrafts'"]) expect([text, NAMED.test(text)]).toEqual([text, true]);
+      'import(`./improvementGatherLoader.ts`)', "from './improvementDrafts'", "from './improvementOutcomes'"]) expect([text, NAMED.test(text)]).toEqual([text, true]);
     expect(NAMED.test("from './improvementGatherGolden'")).toBe(false);
     expect(NAMED.test('is not null as "improvementDrafts",')).toBe(false);
   });
@@ -188,9 +221,10 @@ describe('nothing in the app calls it yet', () => {
     expect(withTests.found).toEqual(expect.arrayContaining(['src/server/pilot/improvementGather.test.ts', 'src/server/pilot/improvementGatherGolden.test.ts']));
   });
 
-  // A chain with nothing at its end: the loader (PR 2a), which reads the module's rows, and the draft writer (slice 12),
-  // which runs the loader. A caller of the loader or of the writer is found here.
-  it('no non-test source under apps/web imports the module, its loader or the writer, but the loader and the writer', () => {
-    expect(scan.found).toEqual(['src/server/pilot/improvementDrafts.ts', 'src/server/pilot/improvementGatherLoader.ts']);
+  // A chain with nothing at its end: the loader (PR 2a), which reads the module's rows, the draft writer (slice 12), which
+  // runs the loader, and the outcomes (slice 13), which use the writer's gate. A caller of any of them is found here.
+  it('no non-test source under apps/web imports the module, its loader, the writer or the outcomes, but each other', () => {
+    expect([...scan.found].sort()).toEqual(['src/server/pilot/improvementDrafts.ts', 'src/server/pilot/improvementGatherLoader.ts',
+      'src/server/pilot/improvementOutcomes.ts']);
   });
 });

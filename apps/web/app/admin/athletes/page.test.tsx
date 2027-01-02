@@ -525,6 +525,24 @@ describe('/admin/athletes', () => {
 // its absence is stated rather than left silent, and the note field says
 // plainly what it is.
 describe('CT-15: the structured emergency contact record is shown as authoritative, not the note', () => {
+  test('the section says where a contact comes from, and sends nobody to intake review for one', async () => {
+    global.fetch = consoleFetch() as unknown as typeof fetch;
+    render(<AthleteRecordsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /correct record/i }));
+
+    expect(await screen.findByText('Name, relationship and phone number, when one was brought in by an import. Otherwise there is only the note below.')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/entered through intake\s+review|what an emergency read should trust/);
+  });
+
+  test('the coach picker says every coach sees every athlete, and what changing it moves', async () => {
+    global.fetch = consoleFetch() as unknown as typeof fetch;
+    render(<AthleteRecordsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /correct record/i }));
+
+    expect(await screen.findByText('Every coach in your gym can see every athlete. Changing the coach here puts this athlete on the new coach’s own lists and alerts.')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/only sees the athletes assigned|what their old coach can read/);
+  });
+
   test('a structured contact renders with its verified details, marked primary', async () => {
     const fetchMock = consoleFetch((url) =>
       url.includes('/api/pilot/intake/domain-get')

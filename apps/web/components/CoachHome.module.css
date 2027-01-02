@@ -109,6 +109,8 @@
 /* Small enough that a long surname stays whole on a phone's narrowest tag. */
 .face > b { font: 400 19.2px/1.14 var(--head); text-transform: uppercase; overflow-wrap: anywhere; }
 .face > small { font: 700 var(--t-md)/1.15 var(--font-body); }
+/* A hold or a restriction, ruled off from Here: the words say it, in the plate's own ink. */
+.face > .flag { justify-self: stretch; padding: 4px 4px 0; border-top: 2px solid currentcolor; overflow-wrap: anywhere; }
 .here > .face { text-shadow: 0 1px 0 rgb(255 234 176 / .75); }
 .tag:hover { filter: brightness(1.1) drop-shadow(0 7px 5px rgb(0 0 0 / .65)); }
 
