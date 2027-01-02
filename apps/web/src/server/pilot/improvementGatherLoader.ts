@@ -47,6 +47,7 @@ import {
 import type { ScaleLevel } from './improvementLimits';
 import { type ImprovementLimitsReading, loadImprovementLimits } from './improvementLimitsLoader';
 import { type InterventionExecutionRow, listExecutions } from './interventionExecutions';
+import { NOT_PARKED } from './parkedDrills';
 import { getWorkoutTemplateWithItems, listWorkoutTemplates, resolveTemplateStepsAsIssued } from './workoutTemplates';
 
 export interface ImprovementGatherRequest {
@@ -196,12 +197,13 @@ async function workTemplates(org: string, options: OptionIdentity[]): Promise<st
   return found.map((row) => row.template_id);
 }
 
-/** Current drills (listDrillLibrary's terms) with no primary code and no secondary one: no target can match them. */
+/** Current drills (listDrillLibrary's terms, hidden ones left out) with no primary code and no secondary one: no target can match them. */
 async function countUncodedDrills(org: string): Promise<number> {
   const row = await queryOne<{ count: number }>(
     `select count(*)::int as count from pilot.drill_library d
       where d.organization_id = $1 and d.active and d.superseded_at is null and d.skill_id is null
-        and not exists (select 1 from pilot.drill_secondary_skills s where s.organization_id = d.organization_id and s.drill_id = d.drill_id)`,
+        and not exists (select 1 from pilot.drill_secondary_skills s where s.organization_id = d.organization_id and s.drill_id = d.drill_id)
+        and${NOT_PARKED}`,
     [org],
   );
   if (!row) throw new Error('uncoded_drills_not_counted');

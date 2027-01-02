@@ -1,0 +1,190 @@
+# load-made-up-lesson-history: made-up athletes' history on the TEST SITE ONLY, so
+# a lesson can be judged there (GO 8298879324 on #3005). App Overwatch runs it.
+#
+# ITS LIMITS, held by apps/web/scripts/pilot-load-made-up-lesson-history.test.ts
+# and .pg.test.ts:
+#   * The test site only. The resource group, the app and the database name are
+#     fixed in this file and no input chooses any of them. The script then checks
+#     the target twice more, before it connects.
+#   * Dry run unless a person types APPLY (in any letter case: GitHub's ==
+#     ignores it). A dry run writes every row, asks the app's engine for each
+#     athlete's standing, and rolls back.
+#   * Reports cannot be taken back, so APPLY keeps an athlete only when that
+#     answer is "established". A second run leaves an athlete already there alone.
+#   * It puts no bar in force and saves no standing and no lesson.
+#   * The log is public. The gym's id is masked before anything can print it.
+#
+# AFTER AN APPLY, run knowledge-ladder-save.yml by hand with staging and APPLY:
+# its schedule does not save the test site. While the app's ladder switch is off
+# that run ends green and saves nothing. A lesson can start once it has saved.
+#
+# ONE CHECK TURNS RED AND STAYS RED. Nobody can sign in as the two made-up
+# coaches, on purpose, so the stranded-guardians check of run-checks.yml lists
+# them. It prints account ids and the gym's id, in a public log.
+#
+# FROM THAT FIRST SAVE UNTIL THE LESSON IS JUDGED, about 15 days:
+#   * Put no new pattern or calibration bar in force in that gym. A lesson can
+#     carry a label only while both bars of the standing it began under are in
+#     force. `first_saved_bars_in_force` in a dry run says whether the bars of
+#     the first saved "established" standing still are.
+#   * Leave the two made-up coaches and their memberships active. Every later
+#     report needs them, and each made-up athlete's coach is one of them.
+#
+# TAKING IT AWAY: delete the made-up athletes in the app and retire the made-up
+# behaviour; this gym can then not be loaded again. The retention purge later
+# removes the athletes and keeps their reports without an athlete's name or id.
+# The two coaches stay.
+#
+# The `staging` environment and its credential, and the launch job, are
+# go-back-check.yml's. Read that file's note on what the credential can reach.
+
+name: load-made-up-lesson-history
+run-name: "load-made-up-lesson-history: test site, ${{ inputs.apply == 'APPLY' && 'APPLY' || 'dry run' }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      organization_id:
+        description: The test-site gym to load into. Its pattern and calibration bars must be in force.
+        required: true
+        type: string
+      athletes:
+        description: How many made-up athletes the gym should have (1 to 5). Those already there are left alone.
+        required: true
+        default: '1'
+        type: string
+      apply:
+        description: Type APPLY (any letter case) to keep the rows. Anything else is a dry run that rolls everything back.
+        required: true
+        default: DRY_RUN
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: load-made-up-lesson-history
+  cancel-in-progress: false
+
+jobs:
+  load:
+    needs: launch
+    environment: staging
+    runs-on: ${{ fromJSON(needs.launch.outputs.runs-on) }}
+    timeout-minutes: 20
+    env:
+      RESOURCE_GROUP: rg-ppbf-enterprise-staging
+      CONTAINER_APP_NAME: app-ppbf-staging
+      PPBF_EXPECTED_POSTGRES_DATABASE: ppbf_staging
+    steps:
+      - name: Verify Running From Main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::load-made-up-lesson-history runs from main only, not $REF. Nothing was changed."
+            exit 1
+          fi
+
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Locked Dependencies
+        run: npm ci
+
+      - name: Authenticate via Azure OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # From the app named in this file. The host is read from the same string, so
+      # the script's own rule for the test site's host is what checks it.
+      - name: Resolve Test Site Database Connection
+        run: |
+          CONN="$(az containerapp secret show \
+            --name "$CONTAINER_APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --secret-name azure-postgres-connection-string \
+            --query value -o tsv)"
+          test -n "$CONN"
+          echo "::add-mask::$CONN"
+          echo "AZURE_POSTGRES_CONNECTION_STRING=$CONN" >> "$GITHUB_ENV"
+          HOST="$(CONN="$CONN" node -e 'process.stdout.write(new URL(process.env.CONN).hostname.toLowerCase())')"
+          test -n "$HOST"
+          echo "PPBF_EXPECTED_POSTGRES_HOSTNAME=$HOST" >> "$GITHUB_ENV"
+
+      - name: Check The Database Is Reachable From This Runner
+        uses: ./.github/actions/db-preflight
+
+      # GitHub prints a step's env: in the public log, so the gym is read from the
+      # event itself and masked, and is never in an env: block. A mask covers one
+      # line and reads % as an escape, so an id with either is refused.
+      - name: Load The Made-Up History
+        env:
+          PPBF_MADE_UP_HISTORY_ATHLETES: ${{ inputs.athletes }}
+          PPBF_MADE_UP_HISTORY_APPLY: ${{ inputs.apply == 'APPLY' }}
+        run: |
+          GYM="$(node -p 'JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).inputs.organization_id')"
+          case "$GYM" in *[$'\n\r%']*) echo "::error::That is not a gym's id."; exit 1 ;; esac
+          echo "::add-mask::$GYM"
+          PPBF_MADE_UP_HISTORY_ORGANIZATION_ID="$GYM" npm --silent --prefix apps/web run pilot:load-made-up-lesson-history
+
+  launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    outputs:
+      runs-on: ${{ steps.azure.outputs.runs-on || '"ubuntu-latest"' }}
+    steps:
+      - name: Choose The Runner
+        id: route
+        env:
+          SWITCH: ${{ vars.PPBF_AZURE_DB_RUNNER }}
+        run: |
+          if [ "${SWITCH,,}" = "true" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "azure=true" >> "$GITHUB_OUTPUT"
+            echo "load runs on a single-use runner in Azure."
+          else
+            echo "azure=false" >> "$GITHUB_OUTPUT"
+            echo "load runs on GitHub's runner (PPBF_AZURE_DB_RUNNER is not 'true', or this run is not from main)."
+          fi
+
+      - name: Checkout Source Code
+        if: steps.route.outputs.azure == 'true'
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Authenticate via Azure OIDC
+        if: steps.route.outputs.azure == 'true'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Launch A Runner In Azure
+        id: azure
+        if: steps.route.outputs.azure == 'true'
+        uses: ./.github/actions/azure-runner-launch
+        with:
+          app-id: ${{ vars.PPBF_RUNNER_APP_ID }}
+          installation-id: ${{ vars.PPBF_RUNNER_INSTALLATION_ID }}
+
+      # Fail closed: a launch that reported success but named no runner must
+      # not quietly send load to GitHub's runner.
+      - name: Check A Runner Was Named
+        if: steps.route.outputs.azure == 'true'
+        env:
+          RUNS_ON: ${{ steps.azure.outputs.runs-on }}
+        run: test -n "$RUNS_ON"
