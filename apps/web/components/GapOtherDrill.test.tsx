@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import '@testing-library/jest-dom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { Activity } from 'react';
+import { Activity, type ComponentProps } from 'react';
 
 import { ACCEPT_REASONS } from '@/src/server/pilot/improvementReasons';
 import { LIMIT_NAMES, WHERE_LIMIT_IS_SET } from '@/src/server/pilot/improvementLimits';
@@ -101,7 +101,7 @@ test('the gym\'s drills by name, a level, and the same form: what is saved is th
   await tap('Save this choice: Zig, Harder (C)');
   expect([last().path, last().body]).toEqual(['shadow/options/accept', expect.objectContaining({ draftId: 'draft-1', option: { kind: 'drill', lineage: 'zig', version: 3, demandLevel: 'C' }, confirmations: [], made_by_account_id: 'acct-1' })]);
   await last().reply(200, SAVED);
-  expect([document.activeElement?.textContent, screen.queryByLabelText(DRILL)]).toEqual(['Chosen on November 3, 2026: Zig, Harder (C). Nothing has been given out yet.', null]);
+  expect([document.activeElement?.textContent, screen.queryByLabelText(DRILL)]).toEqual(['Chosen on November 3, 2026: Zig, Harder (C). Nothing has been given out yet. It is under “Chosen, not given out yet”, above the gaps.', null]);
 });
 
 test('an older version is named, with the way to the Drill Library, and where the rest is given out', async () => {
@@ -268,5 +268,5 @@ test('while nobody knows if it was saved: the drill cannot be changed, and a pag
   await tap('Send it again');
   expect(last().body).toEqual(sent);
   await last().reply(200, { ...SAVED, created: false });
-  expect(screen.getByText('This was saved already. Chosen on November 3, 2026: Zig, Harder (C). Nothing has been given out yet.')).toBeVisible();
+  expect(screen.getByText('This was saved already. Chosen on November 3, 2026: Zig, Harder (C). Nothing has been given out yet. It is under “Chosen, not given out yet”, above the gaps.')).toBeVisible();
 });

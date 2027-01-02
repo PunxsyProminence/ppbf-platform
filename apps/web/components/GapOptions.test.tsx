@@ -8,7 +8,13 @@ import '@testing-library/jest-dom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Activity, type ComponentProps } from 'react';
 
-import { GapOptions } from './GapOptions';
+import { GapOptions as Card } from './GapOptions';
+import { useOptionCards } from './optionCards';
+
+/** The card as the page draws it, with what the cards of one page share. */
+function GapOptions(props: Omit<ComponentProps<typeof Card>, 'cards'>) {
+  return <Card {...props} cards={useOptionCards(props.athleteId)} />;
+}
 
 type Row = Record<string, unknown>;
 const CAPS = '/coach/sparring-exposure#sparring-caps';
@@ -271,15 +277,13 @@ describe('something harder', () => {
     await pick('behaviour:bk_feet');
     expect(screen.queryByLabelText(HARDER)).toBeNull();
   });
-  test('an ended sign-in takes the drills of the last list away, and the next press asks what the card shows', async () => {
+  test('an ended sign-in takes the card away, with the drills of the last list', async () => {
     await withAList();
     await tick();
     await pick(JSON.stringify({ lineage: 'Zig', version: 1, demandLevel: 'B' }), NOW);
     await press();
     await asked[1].reply(401, { error: 'Unauthorized' });
-    expect(screen.queryByLabelText(HARDER)).toBeNull();
-    await press();
-    expect(asked[2].body.harderThan).toBeNull();
+    expect(screen.getByTestId('gap-options')).toHaveTextContent(/^Your sign-in has ended\. Sign in again, then reload\.$/);
   });
   test('another target starts with the box off, and the drill picked for the first one is not sent', async () => {
     await withAList();

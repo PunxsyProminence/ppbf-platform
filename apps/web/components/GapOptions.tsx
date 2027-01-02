@@ -17,7 +17,7 @@ import { COPIED_WORDS, type DrawnAnswer, type DrawnOption, type Line, type Liste
 import { ask } from '@/components/GapStartDay';
 import { ACCOUNT_CHANGED, type CardSide, ChooseForm, CloseForm, endOf, LABEL, newKey, type Phase, SMALL } from '@/components/GapOptionChoice';
 import { OtherDrill } from '@/components/GapOtherDrill';
-import { type BehaviourNames, ENDED_ELSEWHERE, type OptionCards } from '@/components/optionCards';
+import { type BehaviourChoice, type BehaviourNames, ENDED_ELSEWHERE, type OptionCards } from '@/components/optionCards';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
 
 const ROUTE = '/api/pilot/shadow/options';

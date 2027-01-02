@@ -116,7 +116,7 @@ test('one option: the words filled in, no reason picked, and everything the list
   }]]);
   await last().reply(200, SAVED);
   // The list stays, with no other button on it; what was saved is said where the form was, and has the keyboard.
-  const line = screen.getByText('Chosen on November 3, 2026: Able, Standard (B). Nothing has been given out yet.');
+  const line = screen.getByText('Chosen on November 3, 2026: Able, Standard (B). Nothing has been given out yet. It is under “Chosen, not given out yet”, above the gaps.');
   expect([document.activeElement === line, buttons(), screen.getAllByRole('article').length]).toEqual([true, [SHOW], 2]);
   expect(within(screen.getAllByRole('article')[0]).getByText(line.textContent!)).toBeVisible();
 });
@@ -481,7 +481,7 @@ describe('one save', () => {
       await tap(AGAIN);
       expect(last().body).toEqual(sent);
       await last().reply(200, { ...SAVED, created: false });
-      expect(screen.getByText('This was saved already. Chosen on November 3, 2026: Able, Standard (B). Nothing has been given out yet.')).toBeVisible();
+      expect(screen.getByText('This was saved already. Chosen on November 3, 2026: Able, Standard (B). Nothing has been given out yet. It is under “Chosen, not given out yet”, above the gaps.')).toBeVisible();
     });
 
   test('asked for the first time, the same two refusals are answers: nothing was saved, and the words can be changed', async () => {

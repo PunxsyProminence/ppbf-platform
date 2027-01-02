@@ -13,10 +13,16 @@ import { Activity, type ComponentProps } from 'react';
 import { LIMIT_NAMES, type LimitName, WHERE_LIMIT_IS_SET } from '@/src/server/pilot/improvementLimits';
 import type { GivenOut, NotGivenOut } from '@/src/server/pilot/improvementOpenChoices';
 
-import { GapOpenChoices } from './GapOpenChoices';
+import { GapOpenChoices as Card } from './GapOpenChoices';
+import { useOptionCards } from './optionCards';
 
 // The limits' names are read from their module; its database client is not.
 jest.mock('@/src/server/pilot/db', () => ({}));
+
+/** The card as the page draws it, with what the cards of one page share. */
+function GapOpenChoices(props: Omit<ComponentProps<typeof Card>, 'cards'>) {
+  return <Card {...props} cards={useOptionCards(props.athleteId)} />;
+}
 
 type Row = Record<string, unknown>;
 type Rows = Partial<Record<LimitName, string>>;
@@ -69,7 +75,8 @@ const tick = (label: string) => act(async () => { fireEvent.click(screen.getByLa
 const text = () => screen.getByTestId('gap-open-choices').textContent;
 /** What a screen reader was told last, wherever on the card it stands. */
 const said = () => screen.getAllByRole('status').map((each) => each.textContent).filter(Boolean).at(-1) ?? '';
-const buttons = () => screen.getAllByRole('button').map((each) => each.getAttribute('aria-label') ?? each.textContent);
+/** Without the plan's own (GapWritePlan.test.tsx). */
+const buttons = () => screen.getAllByRole('button').map((each) => each.getAttribute('aria-label') ?? each.textContent).filter((name) => !name?.startsWith('Write the plan'));
 const TITLE = 'Able, Standard (B)';
 const OPEN = `Give this out: ${TITLE}`;
 const PRESS = `Give it out now: ${TITLE}`;
@@ -79,7 +86,7 @@ const SEEN = 'I have seen this';
 const NOT_KNOWN = 'No clear answer came back, so it is not known whether this was given out. Press “Send it again” to find out. It is given out once. If that never answers, reload the page. It may have been given out.';
 const LOOK_FIRST = 'Nothing was given out yet. This athlete’s limits were read again. Look at them and at anything asked here, then press again.';
 const RECORD = 'When you log this work, pick the decision of Nov 3, 2026, 5:12 PM; the drill Able, version 3; the level Standard (B).';
-const LOG_IT = 'Work is logged under a plan. It may be written already, so look there first. Open the plansThen log it on the page “The Work”. There a decision shows its day and its words. Open The Work';
+const LOG_IT = 'Work is logged under a plan. It may be written already, so look there first. Open the plansWrite the planThen log it on the page “The Work”. There a decision shows its day and its words. Open The Work';
 const NOT_LOGGED = 'No coach has logged work under this decision yet.';
 
 async function drawn(body: Row = open()) {
@@ -557,7 +564,7 @@ describe('what becomes of it', () => {
       await last().reply(200, list());
       await tap('Give it out now: Circuit');
       await last().reply(201, { ok: true, created: true, acceptanceId: 'acc-1', workoutIssueId: 'i', steps: 2, status: 'given_out', adopted_drills: [], updated_drills: [], untested_drills: [], ...over });
-      return [...screen.getByRole('article').querySelectorAll('[tabindex="-1"] ~ p')].map((each) => each.textContent);
+      return [...screen.getByRole('article').querySelectorAll('[tabindex="-1"] ~ p, [tabindex="-1"] ~ div > p:first-child')].map((each) => each.textContent);
     };
     const log = ['When you log this work, pick the decision of Nov 3, 2026, 5:12 PM; the workout Circuit, version 2.', expect.stringMatching(/^Work is logged under a plan/), expect.stringMatching(/^Then log it on the page “The Work”/)];
     expect(await give({})).toEqual(log);
