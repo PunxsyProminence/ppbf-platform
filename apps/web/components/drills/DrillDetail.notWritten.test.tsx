@@ -66,7 +66,7 @@ const filled = {
 
 describe('empty drill fields read "Not written yet"', () => {
   it('coach view: every empty teaching section says so, none is blank or 0', () => {
-    const { container } = render(<DrillDetail view={fromCoachDrillDetail(empty)} audience="coach" />);
+    const { container } = render(<DrillDetail view={fromCoachDrillDetail(empty)} audience="coach" review={{ open: true, onChange: () => {} }} />);
     // good, bad, common errors, corrections, transfer, exit condition, correction path
     expect(screen.getAllByText('Not written yet')).toHaveLength(7);
     expect(screen.getByText('What good looks like')).toBeInTheDocument();
@@ -91,28 +91,28 @@ describe('empty drill fields read "Not written yet"', () => {
 
   it('blank equipment reads "Not written yet"; "none" and the D8 drills read "No equipment needed"', () => {
     const blank = { ...filled, equipment_needed: '' } as unknown as DrillWithDetail;
-    const { unmount } = render(<DrillDetail view={fromCoachDrillDetail(blank)} audience="coach" />);
+    const { unmount } = render(<DrillDetail view={fromCoachDrillDetail(blank)} audience="coach" review={{ open: true, onChange: () => {} }} />);
     expect(screen.getByText('Equipment').nextElementSibling).toHaveTextContent('Not written yet');
     unmount();
 
     const none = { ...filled, equipment_needed: 'none' } as unknown as DrillWithDetail;
-    const second = render(<DrillDetail view={fromCoachDrillDetail(none)} audience="coach" />);
+    const second = render(<DrillDetail view={fromCoachDrillDetail(none)} audience="coach" review={{ open: true, onChange: () => {} }} />);
     expect(screen.getByText('Equipment').nextElementSibling).toHaveTextContent('No equipment needed');
     second.unmount();
 
     const d8 = { ...filled, drill_id: 'drl_7f812fecacfee4', equipment_needed: '' } as unknown as DrillWithDetail;
-    const third = render(<DrillDetail view={fromCoachDrillDetail(d8)} audience="coach" />);
+    const third = render(<DrillDetail view={fromCoachDrillDetail(d8)} audience="coach" review={{ open: true, onChange: () => {} }} />);
     expect(screen.getByText('Equipment').nextElementSibling).toHaveTextContent('No equipment needed');
     third.unmount();
 
     // A newer version of a D8 drill: new drill_id, same lineage_id.
     const newer = { ...d8, drill_id: 'drl_newer_version', lineage_id: 'drl_7f812fecacfee4' } as unknown as DrillWithDetail;
-    render(<DrillDetail view={fromCoachDrillDetail(newer)} audience="coach" />);
+    render(<DrillDetail view={fromCoachDrillDetail(newer)} audience="coach" review={{ open: true, onChange: () => {} }} />);
     expect(screen.getByText('Equipment').nextElementSibling).toHaveTextContent('No equipment needed');
   });
 
   it('filled fields are shown as written and no "Not written yet" appears', () => {
-    render(<DrillDetail view={fromCoachDrillDetail(filled)} audience="coach" />);
+    render(<DrillDetail view={fromCoachDrillDetail(filled)} audience="coach" review={{ open: true, onChange: () => {} }} />);
     for (const text of ['Hand back at the chin', 'Hand drops', 'Pawing the jab', 'Slow the tempo', 'Carries to the cross', 'Three clean rounds', 'Reset the stance', 'Shorten the step']) {
       expect(screen.getByText(text)).toBeInTheDocument();
     }
@@ -129,7 +129,7 @@ describe('exit condition and correction path (lane NW-b)', () => {
     const view = (drill: DrillWithDetail) => (audience === 'coach' ? fromCoachDrillDetail(drill) : fromAthleteDrillDetail(drill as never));
 
     it(`${audience}: each field shows as written, one line per line`, () => {
-      render(<DrillDetail view={view(filled)} audience={audience} />);
+      render(<DrillDetail view={view(filled)} audience={audience} review={{ open: true, onChange: () => {} }} />);
       expect(itemsUnder('Move on when')).toEqual(['Three clean rounds']);
       expect(itemsUnder('If it breaks')).toEqual(['Reset the stance', 'Shorten the step']);
     });
@@ -137,15 +137,15 @@ describe('exit condition and correction path (lane NW-b)', () => {
     it(`${audience}: an empty, blank or missing field shows "Not written yet", never blank`, () => {
       for (const [exit, path] of [['', null], ['  ', '\n'], [undefined, undefined]]) {
         const drill = { ...empty, exit_condition: exit, correction_path: path } as unknown as DrillWithDetail;
-        const { unmount } = render(<DrillDetail view={view(drill)} audience={audience} />);
+        const { unmount } = render(<DrillDetail view={view(drill)} audience={audience} review={{ open: true, onChange: () => {} }} />);
         expect(itemsUnder('Move on when')).toEqual(['Not written yet']);
         expect(itemsUnder('If it breaks')).toEqual(['Not written yet']);
         unmount();
       }
     });
 
-    it(`${audience}: the exit condition is its own open section after the common errors; the correction path sits in the Corrections expander`, () => {
-      const { container } = render(<DrillDetail view={view(filled)} audience={audience} />);
+    if (audience === 'coach') it('coach, full form: the exit condition is its own open section after the common errors; the correction path sits in the Corrections expander', () => {
+      const { container } = render(<DrillDetail view={view(filled)} audience={audience} review={{ open: true, onChange: () => {} }} />);
       const exitHeading = screen.getByText('Move on when');
       expect(exitHeading.tagName).toBe('H3');
       expect(exitHeading.closest('details')).toBeNull();

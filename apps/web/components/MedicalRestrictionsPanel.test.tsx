@@ -369,9 +369,12 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
   /** What a Save by fillAndSave() records, as the list reads it back. */
   const LANDED = { ...NEW_ROW, loss_of_consciousness: 'unknown', note: '', linked_incident_id: null, state: 'in_force' };
   const SAVED_LINE = 'The connection dropped, and the screen checked again: the restriction record saved.';
-  const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the restriction record saved as an earlier Save sent it. The change made after that was not saved.';
+  const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: an earlier Save recorded the restriction. The change made after that was not saved.';
 
-  /** Every record POST the panel sends, the dropped ones too; `answer` decides each one's reply. */
+  const WITHOUT_INCIDENT = 'The restriction saved without the incident id: no incident in this gym has that id.';
+  const LISTED_WITHOUT = 'The list shows this new restriction, without an incident id.';
+
+  /** Every record POST the panel sends, the dropped ones too; `answer` decides each one's reply. A body of undefined cannot be read. */
   type Reply = 'drop' | { status: number; body: unknown };
   function serve(
     answer: (n: number) => Reply | Promise<Reply>,
@@ -386,7 +389,8 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
         sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
         const reply = await answer(sent.length);
         if (reply === 'drop') throw new TypeError('Failed to fetch');
-        return { ok: reply.status < 300, status: reply.status, json: async () => reply.body } as Response;
+        const json = async () => { if (reply.body === undefined) throw new SyntaxError('Unexpected end of JSON input'); return reply.body; };
+        return { ok: reply.status < 300, status: reply.status, json } as Response;
       }
       if (readFails(sent.length)) throw new TypeError('Failed to fetch');
       return { ok: true, status: 200, json: async () => ({ ok: true, restrictions: listAfter(sent.length) }) } as Response;
@@ -425,6 +429,83 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
     expect(sent[1].start_date).toBe('2026-11-11');
     expect(typeof sent[2].request_key).toBe('string');
     expect(sent[2].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test.each([
+    ['left out', { dropped: ['linked_incident_id'] }, true],
+    ['kept', {}, false],
+  ])('an incident id the server %s: the form closes, and the panel says so only when it was left out', async (_what, extra, said) => {
+    const sent = serve(() => ({ status: 201, body: { ok: true, restriction: LANDED, ...extra } }), (n) => (n >= 1 ? [LANDED] : []));
+    await start();
+    fireEvent.click(screen.getByRole('button', { name: 'Record a restriction' }));
+    fireEvent.change(screen.getByLabelText('Incident id (optional)'), { target: { value: 'typed by hand' } });
+    fillAndSave();
+    await waitFor(() => expect(screen.queryByLabelText('Start date')).toBeNull());
+    expect(sent[0].linked_incident_id).toBe('typed by hand');
+    expect(screen.queryAllByText(WITHOUT_INCIDENT)).toHaveLength(said ? 1 : 0);
+    expect(screen.queryByText(/Not saved/)).toBeNull();
+  });
+
+  function typeIncident(id = 'typed by hand') {
+    fireEvent.click(screen.getByRole('button', { name: 'Record a restriction' }));
+    fireEvent.change(screen.getByLabelText('Incident id (optional)'), { target: { value: id } });
+  }
+
+  const WITH_INCIDENT = { ...LANDED, linked_incident_id: 'typed by hand' };
+  /** The same entry as someone else recorded it meanwhile, with no incident id. */
+  const ANOTHERS = { ...LANDED, restriction_id: 'f1d5c1aa-0000-4000-8000-0000000000cc' };
+  const UNREADABLE = { status: 201, body: undefined };
+  test.each<[string, string, Reply, unknown[], string | null]>([
+    ['is lost', 'without its incident id: that is said, and no reason', 'drop', [LANDED], LISTED_WITHOUT],
+    ['is lost', "with it, after another's without: said as saved", 'drop', [ANOTHERS, WITH_INCIDENT], SAVED_LINE],
+    ['arrives but cannot be read', 'without its incident id: that is said, and no reason', UNREADABLE, [LANDED], LISTED_WITHOUT],
+    ['arrives but cannot be read', "with it, after another's without: nothing said", UNREADABLE, [ANOTHERS, WITH_INCIDENT], null],
+  ])('a save whose answer %s, and the list shows the restriction %s; the form closes and the next record gets a new key', async (_answer, _shown, reply, listed, line) => {
+    const sent = serve((n) => (n === 1 ? reply : SAVED), (n) => (n >= 1 ? listed : []));
+    await start();
+    typeIncident();
+    fillAndSave();
+    await waitFor(() => expect(screen.queryByLabelText('Start date')).toBeNull());
+    if (line) expect(screen.getByText(line)).toBeTruthy();
+    else expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(WITHOUT_INCIDENT)).toBeNull();
+    expect(screen.queryByText(/Not saved/)).toBeNull();
+    fillAndSave('2026-11-12');
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test('a lost answer and a list without the restriction: an incident id typed changes nothing, it did not save, and the next Save sends the same key', async () => {
+    const sent = serve((n) => (n === 1 ? 'drop' : SAVED));
+    await start();
+    typeIncident();
+    fillAndSave();
+    expect(await screen.findByText(/the restriction record did not save\. Try again\./)).toBeTruthy();
+    expect(screen.queryByText(LISTED_WITHOUT)).toBeNull();
+    fillAndSave();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].request_key).toBe(sent[0].request_key);
+  });
+
+  test('a lost answer, an incident id typed in capitals, and the list shows it in lower case: it is the same id, and the restriction saved', async () => {
+    serve(() => 'drop', (n) => (n >= 1 ? [{ ...LANDED, linked_incident_id: '5a6f0000-0000-4000-8000-00000000000a' }] : []));
+    await start();
+    typeIncident('5A6F0000-0000-4000-8000-00000000000A');
+    fillAndSave();
+    expect(await screen.findByText(SAVED_LINE)).toBeTruthy();
+    expect(screen.queryByLabelText('Start date')).toBeNull();
+  });
+
+  test("this entry's key was already used, and the list shows the earlier Save without the incident id it was sent with: that is said too", async () => {
+    serve((n) => (n === 1 ? 'drop' : REUSED), (n) => (n >= 2 ? [LANDED] : []));
+    await start();
+    typeIncident();
+    fillAndSave();
+    expect(await screen.findByText(/the restriction record did not save\. Try again\./)).toBeTruthy();
+    fillAndSave('2026-11-11');
+    expect(await screen.findByText(`${SAVED_NOT_CHANGE} ${LISTED_WITHOUT}`)).toBeTruthy();
+    expect(screen.queryAllByText(/Not saved/)).toHaveLength(1);
+    expect(screen.queryByLabelText('Start date')).toBeNull();
   });
 
   test('a lost answer that the re-read shows saved ends the entry: the next record gets a new key', async () => {
@@ -551,12 +632,13 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
   });
 
   /** The list holds ROW; the first Save gets no answer and the re-read ran before it landed. */
-  async function keptWithRowShown(answer: (n: number) => Reply | Promise<Reply>, listed = (n: number): unknown[] => (n >= 2 ? [ROW, LANDED] : [ROW])) {
+  async function keptWithRowShown(answer: (n: number) => Reply | Promise<Reply>, listed = (n: number): unknown[] => (n >= 2 ? [ROW, LANDED] : [ROW]), incident = false) {
     const sent = serve(answer, listed);
     createPersistentRoleSession('coach');
     render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
     fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
     await screen.findByRole('button', { name: 'Record a restriction' });
+    if (incident) typeIncident();
     fillAndSave();
     expect(await screen.findByText(/the restriction record did not save\. Try again\./)).toBeTruthy();
     expect(screen.getByLabelText('Start date')).toBeTruthy();
@@ -594,6 +676,20 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
     expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
     expect(screen.queryByText(SAVED_LINE)).toBeNull();
     expect(screen.queryAllByText(/Not saved/).length).toBeGreaterThan(0);
+    expect(screen.queryByLabelText('Start date')).toBeNull();
+  });
+
+  test.each([
+    ['unchanged: both are said as saved, with no stamp', false],
+    ['changed since: the change is said not saved too', true],
+  ])('a later read lists the entry without its incident id, after a release whose answer was lost, with the form %s', async (_what, changed) => {
+    const released = { ...ROW, release_signed_on: '2026-11-20' };
+    await keptWithRowShown(() => 'drop', (n) => (n >= 2 ? [released, LANDED] : [ROW]), true);
+    if (changed) fireEvent.change(screen.getByLabelText('Minimum end date'), { target: { value: '2026-12-20' } });
+    recordReleaseOnRow();
+    const lines = ['The connection dropped, and the screen checked again: the release date saved.', ...(changed ? [SAVED_NOT_CHANGE] : []), LISTED_WITHOUT];
+    expect(await screen.findByText(lines.join(' '))).toBeTruthy();
+    expect(screen.queryAllByText(/Not saved/)).toHaveLength(changed ? 1 : 0);
     expect(screen.queryByLabelText('Start date')).toBeNull();
   });
 

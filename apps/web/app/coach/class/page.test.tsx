@@ -157,6 +157,7 @@ function serve(handlers: {
     if (url.includes('/api/pilot/gym-tvs')) return handlers.tvs ? handlers.tvs() : jsonResponse({ tvs: [] });
     if (url.endsWith('/timer')) return jsonResponse({ timer: null });
     if (url.endsWith('/athletes')) return handlers.athletes ? handlers.athletes() : jsonResponse({ present: [], gym: [] });
+    if (url.endsWith('/safety-tags')) return jsonResponse({ held: [], restricted: [] });
     if (url.includes('/api/pilot/coach/pain-reports')) return handlers.pain ? handlers.pain() : jsonResponse(PAIN_EMPTY);
     return jsonResponse({ items: [] });
   });

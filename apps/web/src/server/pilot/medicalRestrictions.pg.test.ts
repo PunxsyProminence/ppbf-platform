@@ -244,6 +244,16 @@ async function freshDatabase(name: string, { preMigration = false } = {}): Promi
     [ORG_ID, ATHLETE_ID],
   );
 
+  // Its sparring segment is left out (a test below counts those), so no foreign key check.
+  await client.query('set session_replication_role = replica');
+  await client.query(
+    `insert into pilot.sparring_incidents
+       (organization_id, incident_id, exposure_id, incident_type, involved, recorded_by_account_id, recorded_by_role)
+     values ($1, $2, 'exp-medres-1', 'H2_knockdown_or_count', 'athlete', $3, 'coach')`,
+    [ORG_ID, INCIDENT_ID, COACH_ID],
+  );
+  await client.query('set session_replication_role = origin');
+
   if (preMigration) {
     await client.query('drop table if exists pilot.medical_restrictions cascade');
   }
@@ -283,6 +293,9 @@ function insertRaw(client: Client, overrides: Record<string, unknown> = {}) {
   );
 }
 
+/** A sparring incident of the gym (freshDatabase adds it): one that is not the gym's is not kept. */
+const INCIDENT_ID = '5a6f0000-0000-4000-8000-000000000001';
+
 const RECORD = {
   organizationId: ORG_ID,
   athleteId: ATHLETE_ID,
@@ -290,7 +303,7 @@ const RECORD = {
   lossOfConsciousness: 'under_1_min' as const,
   startDate: '2026-10-01',
   minimumEndDate: '2026-10-30',
-  linkedIncidentId: 'incident-test-1',
+  linkedIncidentId: INCIDENT_ID,
   note: 'Test note text',
   actorAccountId: COACH_ID,
   actorRole: 'coach' as const,
@@ -505,7 +518,7 @@ describe('medicalRestrictions.ts writes', () => {
     const client = await freshDatabase('medres_writes');
     try {
       const row = await recordMedicalRestriction(RECORD);
-      expect(row).toMatchObject({ source: 'training_knockout_or_concussion', release_signed_on: null, voided_at: null });
+      expect(row).toMatchObject({ source: 'training_knockout_or_concussion', linked_incident_id: INCIDENT_ID, release_signed_on: null, voided_at: null });
 
       const released = await recordRelease({
         organizationId: ORG_ID, restrictionId: row.restriction_id, releaseSignedOn: '2026-10-20',
@@ -532,7 +545,7 @@ describe('medicalRestrictions.ts writes', () => {
       );
       expect(audits.map((a) => a.details.action)).toEqual(['record', 'release', 'lbc_informed']);
       const text = JSON.stringify(audits);
-      for (const value of ['training_knockout_or_concussion', 'under_1_min', '2026-10-01', '2026-10-30', '2026-10-20', 'Test note text', 'incident-test-1']) {
+      for (const value of ['training_knockout_or_concussion', 'under_1_min', '2026-10-01', '2026-10-30', '2026-10-20', 'Test note text', INCIDENT_ID]) {
         expect(text).not.toContain(value);
       }
       // Never mirrored to the SHADOW event feed.
@@ -1236,7 +1249,7 @@ describe('P22c: what the member and their guardian are sent', () => {
   const PARENT = principal(PARENT_ACCOUNT_ID, 'parent');
   const OTHER_PARENT = principal(OTHER_PARENT_ACCOUNT_ID, 'parent');
   // Everything on the record a family must never read, as it is stored or named.
-  const NEVER = ['Test note text', 'incident-test-1', 'under_1_min', 'training_knockout_or_concussion', 'lbc', 'source',
+  const NEVER = ['Test note text', INCIDENT_ID, 'under_1_min', 'training_knockout_or_concussion', 'lbc', 'source',
     'loss_of_consciousness', 'restriction_id', 'start_date', 'release_signed_on', 'note', COACH_ID, 'Not saved'];
   let db: Client;
   let restrictionId = '';
@@ -1330,7 +1343,7 @@ describe('P22c: what the member and their guardian are sent', () => {
     expect(guardian.items[0].medical_restriction).toStrictEqual(expected);
     expect(leaked(JSON.stringify(guardian.items[0].medical_restriction))).toEqual([]);
     expect(guardian.text).not.toContain('Test note text');
-    expect(guardian.text).not.toContain('incident-test-1');
+    expect(guardian.text).not.toContain(INCIDENT_ID);
   });
 
   test('a child whose guardian link ended at 18 is not in the guardian response at all', async () => {

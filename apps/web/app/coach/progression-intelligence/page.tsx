@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } fr
 import Link from 'next/link';
 import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
 import { GapResults, useGapResults } from '@/components/GapResults';
+import { GapWorkReadings } from '@/components/GapWorkReadings';
 import { GapStartDayControl, useGapStartDays } from '@/components/GapStartDay';
 import RabbitHole from '@/components/RabbitHole';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
@@ -21,6 +22,7 @@ import BackHome from '@/components/BackHome';
 import StepNotes from '@/components/IssuedWorkoutStepNotes';
 import { orderAssignedWork, readIssuedWorkouts, type IssuedWorkoutView } from '@/src/lib/issuedWorkouts';
 import { useRoomLook } from '@/components/look/roomLook';
+import { playGymSound } from '@/components/useGymSound';
 import { useTabInSight } from '@/components/look/useTabInSight';
 import s from './BagBacks.module.css';
 
@@ -972,6 +974,7 @@ export default function CoachProgressionIntelligencePage() {
       }
       if (warned && warned !== 'unreadable') setActiveHold({ athleteId, hold: warned });
       setShowAssignForm(false);
+      playGymSound('card');
       if (instruction.openKey?.startsWith('picked:')) instruction.close({ returnFocus: false });
       setAssignForm(EMPTY_ASSIGN);
       await reloadAthleteData(athleteId);
@@ -1824,6 +1827,7 @@ export default function CoachProgressionIntelligencePage() {
                         );
                       })() : null}
                       <GapResults gapId={gap.gap_id} gapName={gap.gap_description} results={gapResults} paper={behind ? s.figures : undefined} />
+                      <GapWorkReadings key={`${selectedAthlete}:${gap.gap_id}`} athleteId={dataCurrent ? selectedAthlete : ''} gapId={gap.gap_id} gapName={gap.gap_description} />
                       <GapStartDayControl gapId={gap.gap_id} gapName={gap.gap_description} startDays={startDays} />
                       <RabbitHole
                         anchor={{ anchorType: 'gap_type', anchorKey: gap.gap_type }}

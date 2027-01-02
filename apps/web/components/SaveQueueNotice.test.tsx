@@ -3,11 +3,11 @@
  */
 
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS, WAITING_WORDS, checkingWords, maybeSavedWords, notSentWords } from './SaveQueueNotice';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
-import { RESEND_MS, keepSave, prepareSaveQueue, resetSaveQueueForTests, type KeptSave } from '@/src/lib/saveQueue';
+import { RESEND_MS, keepSave, prepareSaveQueue, resetSaveQueueForTests, saveQueueAccountConfirmed, saveQueueGeneration, sayOnPage, type FailedSave, type KeptSave } from '@/src/lib/saveQueue';
 
 // What a page that keeps saves shows about them (W4 item 7). The queue's own rules are proven in
 // src/lib/saveQueue.test.ts; this file proves the words reach the screen, in the roles a reader
@@ -195,4 +195,71 @@ test('while the page checks again who is signed in, only a count shows, with no 
   expect(container).not.toHaveTextContent('Not saved');
   expect(checkingWords(1)).toBe('1 save on this page shows again once the page has checked who is signed in.');
   expect(checkingWords(2)).toBe('2 saves on this page show again once the page has checked who is signed in.');
+});
+
+// A "Drill and day" note whose console has gone (8287661779; 8287751562): only its own "I've checked it" takes it away.
+const note = (label: string): FailedSave => ({ label, words: 'Not known whether this was saved. You sent: Drill: Jab ladder, version 3, level B. Check what the record holds before you add anything.', known: false, note: true });
+async function confirmed() {
+  await act(async () => { await jest.advanceTimersByTimeAsync(0); });
+  expect(saveQueueAccountConfirmed()).toBe(true);
+}
+
+test('OK with a note and another line clears only the other; with only notes left, no OK is offered (8287751562, 1)', async () => {
+  render(<SaveQueueNotice />);
+  await confirmed();
+  await act(async () => {
+    await keepSave(save('Staff note on Ben Ortiz', [answer(422)]));
+    await jest.advanceTimersByTimeAsync(0);
+  });
+  act(() => { sayOnPage(note('Drill and day: Hands home'), saveQueueGeneration()); });
+  const list = screen.getByRole('alert');
+  expect(list).toHaveTextContent(FAILED_WORDS);
+  expect(list).toHaveTextContent(UNKNOWN_WORDS);
+  expect(within(list).getByRole('button', { name: "I've checked it" })).toHaveClass('btn', 'btn--kiosk');
+  fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+  expect(screen.getByRole('alert')).not.toHaveTextContent('Ben Ortiz');
+  expect(screen.getByRole('alert')).toHaveTextContent('Drill and day: Hands home: Not known whether this was saved.');
+  expect(screen.queryByRole('button', { name: 'OK' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: "I've checked it" }));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('two notes, even for two pieces of work with the same name: checking one leaves the other (8287751562, 2)', async () => {
+  render(<SaveQueueNotice />);
+  await confirmed();
+  act(() => {
+    for (const label of ['Drill and day: Hands home', 'Drill and day: Hands home', 'Drill and day: Round-3 endurance block']) sayOnPage(note(label), saveQueueGeneration());
+  });
+  expect(screen.getAllByRole('button', { name: "I've checked it" })).toHaveLength(3);
+  fireEvent.click(screen.getAllByRole('button', { name: "I've checked it" })[0]);
+  expect(screen.getAllByRole('button', { name: "I've checked it" })).toHaveLength(2);
+  expect(screen.getAllByText(/^Drill and day: Hands home:/)).toHaveLength(1);
+  fireEvent.click(screen.getAllByRole('button', { name: "I've checked it" })[1]);
+  expect(screen.getByRole('alert')).toHaveTextContent('Drill and day: Hands home');
+  expect(screen.getByRole('alert')).not.toHaveTextContent('Round-3 endurance block');
+});
+
+test('a note goes at sign-out, and one sent before a drop is never listed after it', async () => {
+  const { container } = render(<SaveQueueNotice />);
+  await confirmed();
+  const before = saveQueueGeneration();
+  act(() => { sayOnPage(note('Drill and day: Hands home'), before); });
+  expect(screen.getByRole('alert')).toHaveTextContent('Hands home');
+  act(() => { clearRoleSession(); });
+  expect(container).toHaveTextContent(/^$/);
+  act(() => { createPersistentRoleSession('coach'); });
+  await confirmed();
+  act(() => { sayOnPage(note('Drill and day: Round-3 endurance block'), before); });
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('a line sent before anyone was confirmed is never listed, not even once someone is', async () => {
+  resetSaveQueueForTests();
+  render(<SaveQueueNotice />);
+  expect(saveQueueAccountConfirmed()).toBe(false);
+  act(() => { sayOnPage(note('Drill and day: Hands home'), saveQueueGeneration()); });
+  act(() => { prepareSaveQueue(); });
+  await confirmed();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('status')).toBeEmptyDOMElement();
 });

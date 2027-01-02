@@ -124,6 +124,8 @@ const OTHER_ORG = 'org-mrkey-other';
 const COACH = 'acct-mrkey-coach';
 const OTHER_COACH = 'acct-mrkey-other-coach';
 const ATHLETE = 'ath-mrkey-1';
+/** Sparring incidents of the gym, for a restriction to name: one that is not the gym's is not kept. */
+const INCIDENT = [1, 2, 3, 4].map((n) => `5a6f0000-0000-4000-8000-00000000000${n}`);
 
 type Apply = (client: Client, sql: string) => Promise<void>;
 
@@ -190,6 +192,19 @@ async function buildTemplate(): Promise<void> {
         [org, ATHLETE, coach],
       );
     }
+    await client.query(
+      `insert into pilot.sparring_exposure
+         (organization_id, exposure_id, athlete_id, segment_number, sparring_type, time_under_impact_sec,
+          coach_observed_intensity, coach_observed_head_contact, supervising_coach_account_id, session_date)
+       values ($1, 'exp-mrkey', $2, 1, 'hard', 60, 'light', 'none', $3, '2026-10-01')`,
+      [ORG, ATHLETE, COACH],
+    );
+    await client.query(
+      `insert into pilot.sparring_incidents
+         (organization_id, incident_id, exposure_id, incident_type, involved, recorded_by_account_id, recorded_by_role)
+       select $1, id, 'exp-mrkey', 'H2_knockdown_or_count', 'athlete', $2, 'coach' from unnest($3::uuid[]) id`,
+      [ORG, COACH, INCIDENT],
+    );
   } finally {
     await client.end();
   }
@@ -656,17 +671,41 @@ describe('recordMedicalRestriction with a request key', () => {
 
   test('an incident link and no note: the same key twice is one restriction', async () => {
     const key = randomUUID();
-    const full = { requestKey: key, linkedIncidentId: 'incident-1', note: '', lossOfConsciousness: 'under_1_min' };
+    const full = { requestKey: key, linkedIncidentId: INCIDENT[0], note: '', lossOfConsciousness: 'under_1_min' };
     const first = await record(full);
     const second = await record(full);
     expect(second.replayed).toBe(true);
     expect(second.restriction_id).toBe(first.restriction_id);
     expect(await rowsOfKey(ORG, key)).toEqual([first.restriction_id]);
+    expect([first.linked_incident_id, second.linked_incident_id]).toEqual([INCIDENT[0], INCIDENT[0]]);
+  });
+
+  test('an incident id typed in capitals is the gym\'s incident: kept, and the same key again, in capitals or not, is one restriction', async () => {
+    const key = randomUUID();
+    const inCapitals = INCIDENT[0].toUpperCase();
+    expect(inCapitals).not.toBe(INCIDENT[0]);
+    const first = await record({ requestKey: key, linkedIncidentId: inCapitals });
+    expect(first.linked_incident_id).toBe(INCIDENT[0]);
+    for (const again of [inCapitals, INCIDENT[0]]) {
+      expect(await record({ requestKey: key, linkedIncidentId: again })).toMatchObject({ replayed: true, restriction_id: first.restriction_id, linked_incident_id: INCIDENT[0] });
+    }
+    expect(await rowsOfKey(ORG, key)).toEqual([first.restriction_id]);
+  });
+
+  test('an incident that is not this gym\'s is not kept, and the same key twice is still one restriction', async () => {
+    const key = randomUUID();
+    const audits = await auditCountFor(ORG);
+    const first = await record({ requestKey: key, linkedIncidentId: 'incident-nobody-holds' });
+    const second = await record({ requestKey: key, linkedIncidentId: 'incident-nobody-holds' });
+    expect(first.linked_incident_id).toBeNull();
+    expect(second).toMatchObject({ replayed: true, restriction_id: first.restriction_id, linked_incident_id: null });
+    expect(await rowsOfKey(ORG, key)).toEqual([first.restriction_id]);
+    expect(await auditCountFor(ORG)).toBe(audits + 1);
   });
 
   test('the same key with any recorded field changed is refused and writes nothing, no audit row either', async () => {
     const key = randomUUID();
-    const first = await record({ requestKey: key, linkedIncidentId: 'incident-2' });
+    const first = await record({ requestKey: key, linkedIncidentId: INCIDENT[1] });
     const before = await countFor(ORG);
     const audits = await auditCountFor(ORG);
     for (const changed of [
@@ -674,12 +713,12 @@ describe('recordMedicalRestriction with a request key', () => {
       { lossOfConsciousness: 'unknown' },
       { startDate: '2026-10-02' },
       { minimumEndDate: '2026-10-31' },
-      { linkedIncidentId: 'incident-3' },
+      { linkedIncidentId: INCIDENT[2] },
       { linkedIncidentId: null },
       { note: 'Another note.' },
       { athleteId: 'ath-mrkey-unknown' },
     ]) {
-      const refused = await refusalOf(record({ requestKey: key, linkedIncidentId: 'incident-2', ...changed }));
+      const refused = await refusalOf(record({ requestKey: key, linkedIncidentId: INCIDENT[1], ...changed }));
       expect(refused).toMatchObject({ status: 409, code: REUSED });
     }
     expect(await countFor(ORG)).toBe(before);
@@ -690,7 +729,7 @@ describe('recordMedicalRestriction with a request key', () => {
   test('NULL against a value: a key first sent without an incident link is refused with one', async () => {
     const key = randomUUID();
     const first = await record({ requestKey: key });
-    const refused = await refusalOf(record({ requestKey: key, linkedIncidentId: 'incident-4' }));
+    const refused = await refusalOf(record({ requestKey: key, linkedIncidentId: INCIDENT[3] }));
     expect(refused).toMatchObject({ status: 409, code: REUSED });
     expect(await rowsOfKey(ORG, key)).toEqual([first.restriction_id]);
   });

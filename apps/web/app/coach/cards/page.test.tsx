@@ -17,6 +17,8 @@ import { StrictMode, type ReactNode } from 'react';
 import { COACH_CARDS_PAGE, PASSBOOK_PAGE } from '@/components/athleteRecordPages';
 import { handOffArrivalAthlete, takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import CoachCardsPage from './page';
+import { fullForm } from '@/src/testing/fullDrillForm';
+import { DRILL_WORDS } from '@/components/drills/DrillDetail';
 
 jest.mock('@/components/RoleStandaloneView', () => ({
   __esModule: true,
@@ -914,7 +916,8 @@ describe('W-D4B: the drill behind a card opens from where it is issued and revie
    * instruction. Exactly one copy on the page, so a note left behind as a
    * sibling before the article fails here too, and never in the live region.
    */
-  function noteInOpenedDrill(article: HTMLElement, text: string): HTMLElement {
+  function noteInOpenedDrill(opened: HTMLElement, text: string): HTMLElement {
+    const article = fullForm(opened);
     const note = within(article).getByText(text);
     expect(screen.getAllByText(text)).toHaveLength(1);
     const header = article.querySelector('header');
@@ -942,13 +945,14 @@ describe('W-D4B: the drill behind a card opens from where it is issued and revie
    * exact list, so a note that is missing, extra, doubled or out of order
    * fails, whatever element it was rendered in.
    */
-  function notesInHeader(article: HTMLElement): string[] {
+  function notesInHeader(opened: HTMLElement): string[] {
+    const article = fullForm(opened);
     const header = article.querySelector('header') as HTMLElement;
     const contentStatus = within(article).getByText(/^Content: /);
     return Array.from(header.querySelectorAll('*'))
       .filter((element) => element.childElementCount === 0 && follows(contentStatus, element))
       .map((element) => element.textContent ?? '')
-      .filter((text) => text.trim() !== '');
+      .filter((text) => text.trim() !== '' && text !== DRILL_WORDS.short);
   }
 
   /**
@@ -1007,7 +1011,7 @@ describe('W-D4B: the drill behind a card opens from where it is issued and revie
     expect(reads[0].url).toBe('/api/pilot/drill-library?drill_id=ref-rope');
     expect(reads[0].init?.method).toBe('GET');
 
-    const detail = screen.getByRole('article', { name: 'Jump rope' });
+    const detail = fullForm(screen.getByRole('article', { name: 'Jump rope' }));
     const safety = within(detail).getByRole('region', { name: 'Safety' });
     expect(within(safety).getByText('Stop when the landings go flat-footed.')).toBeTruthy();
     expect(within(safety).getByText('Stop when fatigue breaks decision quality.')).toBeTruthy();
@@ -1024,9 +1028,6 @@ describe('W-D4B: the drill behind a card opens from where it is issued and revie
     expect(screen.queryByText(WITHDRAWN_NOTE)).toBeNull();
     expect(document.body.textContent).not.toMatch(ANY_ATHLETE_NOTE);
     expect(notesInHeader(detail)).toEqual([]);
-    expect(detail.querySelector('header')?.lastElementChild).toBe(
-      within(detail).getByText('Content: PPBF source manual v3. Current version.'),
-    );
     // Learning is not doing: nothing inside the opened drill logs, completes
     // or issues anything.
     expect(within(detail).queryByRole('button', { name: /log|complete|verify|dispute|issue|promote/i })).toBeNull();
@@ -1362,7 +1363,7 @@ describe('W-D4B: the drill behind a card opens from where it is issued and revie
     expect(reads[0].init?.method).toBe('GET');
     expect(calls.some((call) => call.url.includes('/api/pilot/drill-library'))).toBe(false);
 
-    const detail = screen.getByRole('article', { name: 'Jump rope' });
+    let detail = screen.getByRole('article', { name: 'Jump rope' });
     // operational_lifecycle 'retired': said in words, in the drill's own header
     // straight after its heading and content status -- and only that. Retired
     // is not "changed".
@@ -1388,6 +1389,7 @@ describe('W-D4B: the drill behind a card opens from where it is issued and revie
     const region = screen.getByRole('status');
     expect(region.getAttribute('aria-live')).toBe('polite');
     expect(region.textContent).toBe(OPENED_ANNOUNCEMENT);
+    detail = fullForm(detail);
     expect(within(detail).getByRole('region', { name: 'Safety' })).toBeTruthy();
     expect(within(detail).getByText('Content: PPBF source manual v3. Current version.')).toBeTruthy();
     // Coach-only context comes through on the coach read.
@@ -1434,7 +1436,7 @@ describe('W-D4B: the drill behind a card opens from where it is issued and revie
     // the note that says so sits inside it, after its heading.
     const detail = screen.getByRole('article', { name: 'Jump rope' });
     noteInOpenedDrill(detail, CHANGED_NOTE);
-    expect(within(detail).getByRole('region', { name: 'Safety' })).toBeTruthy();
+    expect(within(fullForm(detail)).getByRole('region', { name: 'Safety' })).toBeTruthy();
     // The word itself, anywhere on the page -- not merely the one sentence.
     expect(screen.queryByText(RETIRED_NOTE)).toBeNull();
     expect(document.body.textContent).not.toMatch(/retired/i);
@@ -1475,9 +1477,6 @@ describe('W-D4B: the drill behind a card opens from where it is issued and revie
     // Nothing is rendered where the notes go -- not even an empty row: the
     // drill's header ends at its content-status line.
     expect(notesInHeader(detail)).toEqual([]);
-    expect(detail.querySelector('header')?.lastElementChild).toBe(
-      within(detail).getByText('Content: PPBF source manual v3. Current version.'),
-    );
     expect(screen.getByRole('status').textContent).toBe(OPENED_ANNOUNCEMENT);
   });
 

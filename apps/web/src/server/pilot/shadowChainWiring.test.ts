@@ -346,7 +346,10 @@ describe('SIA-18: a coach joins a colleague\'s sampled window from the Join list
 describe('SIA-19: a screen sends the decision an intervention was authorized by', () => {
   test('The Work sends it in a request body, and the live console names it too (SIA-19, #3072)', () => {
     const callers = naming(CLIENT, '/api/pilot/coach/intervention-executions');
-    expect(callers).toEqual(['app/coach/intervention-executions/page.tsx', 'components/CoachMissToMake.tsx', 'components/SessionScriptLiveDelivery.tsx']);
+    // The live console's Drill and day (slice 10) sends no decision_id: it only records a delivery on a record that exists.
+    expect(callers).toEqual([
+      'app/coach/intervention-executions/page.tsx', 'components/CoachMissToMake.tsx', 'components/ConsoleDelivery.tsx', 'components/SessionScriptLiveDelivery.tsx',
+    ]);
     expect(callers.filter((file) => sendsInBody(file, 'decision_id'))).toEqual(['app/coach/intervention-executions/page.tsx']);
     // The console builds its body in a function (startBody), a shape sendsInBody misses.
     expect(callers.filter((file) => /\bdecision_id: answers\.decisionId\b/.test(code(file)))).toEqual(['components/SessionScriptLiveDelivery.tsx']);

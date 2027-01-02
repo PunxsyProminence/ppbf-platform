@@ -4,6 +4,7 @@ import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/acc
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { getCoachReviewById, getSessionAthleteId, upsertCoachReview } from '@/src/server/pilot/entities';
 import { ValidationError } from '@/src/server/pilot/errors';
+import { assertCoachOfGym } from '@/src/server/pilot/gymReferences';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { validateCoachReviewPayload } from '@/src/server/pilot/validation';
 
@@ -90,6 +91,7 @@ export async function POST(request: NextRequest) {
         expectedSessionId: existing.session_id,
       });
     } else {
+      await assertCoachOfGym(principal.organizationId, payload.coach_id, 'coach_id');
       await upsertCoachReview(principal.organizationId, payload, { mode: 'create' });
     }
 

@@ -872,7 +872,7 @@ describe('it is a display, not an interface', () => {
     expect(soundControls.length).toBeGreaterThan(0);
     for (const el of soundControls) {
       expect(el.tagName).toBe('BUTTON');
-      expect(['Sound off', 'Sound waiting', 'Sound on', 'No audio', 'Test bell']).toContain(el.textContent);
+      expect(['Sound off', 'Press for sound', 'Sound on', 'No audio', 'Test bell']).toContain(el.textContent);
     }
     sound?.remove();
     for (const selector of ['button', 'a', 'input', 'select', 'textarea', 'form', '[role="button"]', '[tabindex]']) {

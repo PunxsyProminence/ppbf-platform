@@ -1,6 +1,7 @@
-import { decideLessonLabel, takeBacksAsDated, takeBacksTogether, watchLessonAlone, watchLessonLabel, type LessonForLabel, type LessonLabelDecision, type LessonTakeBack } from './lessonLabelStep';
+import { decideLessonLabel, delayRestsOnOneTime, takeBacksAsDated, takeBacksTogether, watchLessonAlone, watchLessonLabel, type LessonForLabel, type LessonLabelDecision, type LessonTakeBack } from './lessonLabelStep';
 import { APPROVED_LESSON_POLICY_V2 } from './lessonPolicyApprovedV2';
 import { convertLessonBar } from './lessonPolicyConverter';
+import { collapseToEpisodes } from './patterns/episodes';
 import { assessRulingC } from './patterns/inference/singleCase';
 import { evaluateValidatedAthleteLesson, summarizeRetentionEvidence } from './patterns/lessons';
 import type { BehaviourObservation, InterventionAdherence } from './patterns/types';
@@ -350,6 +351,98 @@ describe('calls E and F: the delayed probe', () => {
     const result = second({ before: [...Array(12).fill(4), 0, ...Array(12).fill(4)] });
     expect(result.label).toBe('improved_after');
     expect(standing(result, 'likely_worked')).toMatchObject({ state: 'not_reached', reasons: ['BASELINE_RANGE_REACHES_ZERO', 'TOO_FEW_DEMONSTRATIONS'] });
+  });
+
+  describe('when one recorded time decides which session is the delayed check (8250802210)', () => {
+    const marked = (of: LessonForLabel) => withLook(of, { delayRestsOnOneTime: true });
+    const rests = 'DELAYED_PROBE_RESTS_ON_ONE_TIME';
+
+    test('the stronger labels have it as their reason, for this lesson and for an earlier one, and "improved after" does not move', () => {
+      const third = decide([THREE[0], THREE[1], marked(THREE[2])]);
+      expect(standing(third, 'likely_worked')).toMatchObject({ state: 'not_reached', reasons: [rests] });
+      expect(standing(third, 'worked_replicated')).toMatchObject({ state: 'not_reached', reasons: [rests, 'TOO_FEW_DEMONSTRATIONS'] });
+      const own = decide([THREE[0], marked(THREE[1])]);
+      expect(own.label).toBe('improved_after');
+      expect(standing(own, 'improved_after')).toEqual(standing(decide(THREE.slice(0, 2)), 'improved_after'));
+      const earlier = decide([marked(THREE[0]), THREE[1]]);
+      expect(earlier.label).toBe('improved_after');
+      expect(earlier.notCounted).toEqual([{ executionId: 'one', reasons: [rests] }]);
+      expect(decide([marked(THREE[0])]).label).toBe('improved_after');
+      // Two others are enough for "likely worked".
+      expect(decide([marked(THREE[0]), THREE[1], THREE[2]]).label).toBe('likely_worked');
+    });
+
+    test('a check that did not hold, or that is not there, keeps its own reason', () => {
+      for (const [two, reason] of [
+        [{ ...THREE[1], endedAt: null }, 'LESSON_NOT_ENDED'],
+        [lesson('two', { start: 60, afterDays: [8, 9, 10, 11, 12] }), 'NO_DELAYED_PROBE_IN_WINDOW'],
+        [lesson('two', { start: 60, before: [...Array(12).fill(4), 0, ...Array(12).fill(4)] }), 'BASELINE_RANGE_REACHES_ZERO'],
+        [lesson('two', { start: 60, after: [4, 0, 0, 0, 0] }), 'DELAYED_PROBE_NOT_HELD'],
+      ] as const) {
+        const { reasons } = standing(decide([THREE[0], marked(two)]), 'likely_worked');
+        expect(reasons).toContain(reason);
+        expect(reasons).not.toContain(rests);
+      }
+    });
+
+    describe('whether it does', () => {
+      const WINDOW = policies.labelRules.delayedProbe;
+      const ENDED = at(60, 1);
+      type Report = [session: string, hours: number, chance: number, fault?: boolean, coach?: string];
+      /** One report of a chance, so many hours after the lesson's end. */
+      const report = ([id, hours, chance, fault = false, coach = 'coach-a']: Report): BehaviourObservation => ({
+        ...session(id, 0, 0, 'sparring')[0], observationId: `${id}/${chance}/${coach}`, opportunityKey: `chance-${chance}`, observerAccountId: coach,
+        observedAt: new Date(Date.parse(ENDED) + hours * 3_600_000).toISOString(), polarity: fault ? 'occurrence' : 'counterexample',
+      });
+      /** Before the lesson: a session with three faults of four, so the check has to show fewer. */
+      const before = session('before', 50, 3, 'mitts');
+      const asks = (...reports: Report[]) => {
+        const timed = reports.map(report);
+        const { episodes } = collapseToEpisodes(timed);
+        return delayRestsOnOneTime({ startedAt: at(60), endedAt: ENDED }, { before, after: episodes }, timed, WINDOW);
+      };
+      /** A session of four chances, `hours` after the end, the first of them faults. */
+      const held = (id: string, hours: number, faults = 0, from = 0): Report[] => [0, 1, 2, 3].slice(from).map((chance) => [id, hours + chance / 60, chance, chance < faults]);
+
+      test.each<[string, boolean, Report[]]>([
+        ['one session well inside the window', false, held('a', 48)],
+        ['a second one that fails answers only when the first is out, and no one time puts it out', false, [...held('a', 48), ...held('b', 72, 4)]],
+        ['the first chance alone puts a session that fails under a day after the end', true, [['a', 23.9, 0, true], ...held('a', 24.1, 4, 1), ...held('b', 72)]],
+        ['it does so after another session under a day after the end', true, [...held('z', 20), ['a', 23.9, 0, true], ...held('a', 24.1, 4, 1), ...held('b', 72)]],
+        ['two chances do', false, [['a', 23.8, 0, true], ['a', 23.9, 1, true], ...held('a', 24.1, 4, 2), ...held('b', 72)]],
+        ['without that chance the session is exactly a day after the end', true, [['a', 23.9, 0, true], ['a', 24, 1, true], ...held('b', 72)]],
+        ['without that chance it is still under a day', false, [['a', 23.8, 0, true], ['a', 23.999, 1, true], ...held('b', 72)]],
+        ['the session it moves holds as well', false, [['a', 23.9, 0], ...held('a', 24.1, 0, 1), ...held('b', 72)]],
+        ['one chance alone keeps the check inside seven days', true, [['a', 7 * 24 - 0.1, 0], ...held('a', 7 * 24 + 0.1, 0, 1)]],
+        ['without it the session is at exactly seven days', false, [['a', 7 * 24 - 0.1, 0], ['a', 7 * 24, 1]]],
+        ['a session of one chance has no time without it, and the next one fails', true, [['a', 48, 0], ...held('b', 72, 4)]],
+        ['a session of one chance has no time without it, and the next one holds', false, [['a', 48, 0], ...held('b', 72)]],
+        ['a session of one chance has no time without it, and there is no other', true, [['a', 48, 0]]],
+        ['both coaches have the wrong time of the chance', true, [['a', 23.9, 0, true], ['a', 23.9, 0, true, 'coach-b'], ...held('a', 24.1, 4, 1), ...held('b', 72)]],
+        ['one of its two coaches has it', true, [['a', 23.9, 0, true], ['a', 24.1, 0, true, 'coach-b'], ...held('a', 24.1, 4, 1), ...held('b', 72)]],
+        // Without the whole chance the session is gone and the next one holds. Without the early report it is a day after the end, and fails.
+        ['one report left out shows it, and the whole chance does not', true, [['a', 23.9, 0, true], ['a', 24.1, 0, true, 'coach-b'], ...held('b', 72)]],
+        // Three faults of five is better than before, and three of four would not be.
+        ['the rate keeps a clear chance whose time is left out', false, [['a', 48, 0], ['a', 48.1, 1, true], ['a', 48.2, 2, true], ['a', 48.3, 3, true], ['a', 48.4, 4]]],
+        // Three of four is no better, and two of three would be.
+        ['and a fault', true, [['a', 23.9, 0, true], ['a', 24.1, 1, true], ['a', 24.2, 2, true], ['a', 24.3, 3], ...held('b', 72)]],
+        // The coaches disagree on it, so it is no chance and times nothing. It does not become one when a report is left out.
+        ['a chance in dispute', false, [['a', 48, 1], ['a', 48.1, 2], ['a', 20, 0, true], ['a', 20, 0, false, 'coach-b'], ...held('b', 72, 4)]],
+        ['the check does not hold', false, held('a', 48, 4)],
+        ['there is no check', false, held('a', 20)],
+      ])('%s: %s', (_, expected, reports) => expect(asks(...reports)).toBe(expected));
+
+      test('a baseline with no session, or one with no fault, or a lesson with no end, has no check to rest on a time', () => {
+        const timed = [report(['a', 48, 0])];
+        const asked = (over: { endedAt?: string | null; before?: BehaviourObservation[] }) => delayRestsOnOneTime(
+          { startedAt: at(60), endedAt: over.endedAt === undefined ? ENDED : over.endedAt }, { before: over.before ?? before, after: timed }, timed, WINDOW,
+        );
+        expect(asked({})).toBe(true);
+        expect(asked({ before: [] })).toBe(false);
+        expect(asked({ before: session('before', 50, 0, 'mitts') })).toBe(false);
+        for (const endedAt of [null, 'not a time', at(59)]) expect(asked({ endedAt })).toBe(false);
+      });
+    });
   });
 });
 

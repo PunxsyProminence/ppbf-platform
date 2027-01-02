@@ -13,8 +13,9 @@ import { AthleteNameLink } from '@/components/AthleteRecordLinks';
 import { THE_WORK_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import { useRoomLook } from '@/components/look/roomLook';
-import { DaysField, OptionPicker, optionLine, sessionsLine, UNFINISHED, Unread, useDeliveryLibrary } from '@/components/ExecutionDelivery';
-import { closeBody, correctionDeliveryFields, deliveryBody, readSaveAnswer, type DeliveryOption } from '@/components/executionDeliveryRequest';
+import { DaysField, NotKnownNote, OptionPicker, optionLine, recordSentLine, sessionsLine, UNFINISHED, Unread, useDeliveryLibrary } from '@/components/ExecutionDelivery';
+import { CLOSES_ON, UNFINISHED_PICK, closeBody, correctionDeliveryFields, deliveryBody, nothingToSend, notKnownWords, notSavedWords, readSaveAnswer, refusalOf,
+  type DeliveryOption } from '@/components/executionDeliveryRequest';
 
 import s from './CarbonSlips.module.css';
 
@@ -101,9 +102,6 @@ const ALREADY_CLOSED = 'This run is already closed, so this close-out was not sa
 const START_REPLAYED = 'This start was already recorded by your earlier try, so no new run was made. The run below is that one.';
 // A close refused as out of date whose re-read also failed: NOT saved.
 const CLOSE_NOT_SAVED = 'This close was not saved: the run changed, and the screen could not refresh. Use Retry, then check the run.';
-const UNFINISHED_PICK = 'Finish the pick first (a drill needs the level it was done at), or press Pick another.';
-// Record's refusals that close its form (Overwatch 8258238934, 3). Each speaks only of the send it answers.
-const CLOSES_ON = ['INTERVENTION_RECORD_CHANGED', 'INTERVENTION_EXECUTION_CLOSED', 'INTERVENTION_EXECUTION_OPTION_RECORDED'];
 // After a save with no answer, or a refused one, when the list read just after failed: what is on screen may be old.
 const NOT_READ = 'The list could not be read just after: use Retry to read it again.';
 
@@ -486,14 +484,11 @@ export default function InterventionExecutionsPage() {
   const answered = async (row: ExecutionRow, sent: string, refusal: string | null, correction = false) => {
     if (!correction) closeFactsForm();
     if (refusal === null) {
-      const words = correction
-        ? `Not known whether this correction was saved. You sent: ${sent}. Check what the record holds before you send it again.`
-        : `Not known whether this was saved. You sent: ${sent}. Check what the record holds before you add anything.`;
-      setNotes((all) => [...all, { key: ++noteKey.current, id: row.execution_id, about: whose(row), words }]);
+      setNotes((all) => [...all, { key: ++noteKey.current, id: row.execution_id, about: whose(row), words: notKnownWords(sent, correction) }]);
       setErrorMessage(null);
     }
     const read = await reload().then(() => true, () => false);
-    const words = refusal === null ? '' : `Not saved: ${refusal}. You sent: ${sent}. Check what it holds now before you add anything.`;
+    const words = refusal === null ? '' : notSavedWords(refusal, sent);
     // The list's own failure alone is not this record's: it is not named, beside a note that is.
     if (words || !read) fail([words, read ? '' : NOT_READ].filter(Boolean).join(' '), null, words ? whose(row) : '');
   };
@@ -509,8 +504,7 @@ export default function InterventionExecutionsPage() {
     const added = days;
     const body = deliveryBody(base, optionPick ?? null, added);
     if (!body) {
-      fail(base.option ? 'Add a day first.' : base.adherence === 'not_delivered' ? 'Pick a drill or workout first.'
-        : 'Pick a drill or workout, or add a day, first.', open, whose(row));
+      fail(nothingToSend(base), open, whose(row));
       return;
     }
     deliverSendingRef.current = true;
@@ -540,9 +534,7 @@ export default function InterventionExecutionsPage() {
         fail(refused.error, open, whose(row));
         return;
       }
-      const sent = [body.option ? optionLine(body.option, null, library.items) : '', added.length ? sessionsLine(added) : ''].filter(Boolean).join('; ');
-      await answered(base, sent, refused && (refused.code === 'INTERVENTION_RECORD_CHANGED' ? 'this record changed after you opened it'
-        : refused.error.replace(/\.$/, '')));
+      await answered(base, recordSentLine(body.option, added, library.items), refused && refusalOf(refused));
     } finally {
       deliverSendingRef.current = false;
       setSending(null);
@@ -770,17 +762,8 @@ export default function InterventionExecutionsPage() {
   );
   // Fixed words (Overwatch 8258238934, 2): with its record while it is listed, over the page when it is not.
   const noteOf = (one: (typeof notes)[number]) => (
-    <div key={one.key} id={`not-known-${one.key}`} className="alert alert--warning" role="alert">
-      <span className="alert-icon" aria-hidden="true">▲</span>
-      <div className="alert-body">
-        <p className="alert-title">Not known</p>
-        <p className="alert-msg">{one.about}</p>
-        <p className="alert-msg">{one.words}</p>
-        <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => setNotes((all) => all.filter((other) => other.key !== one.key))}>
-          I&apos;ve checked it
-        </button>
-      </div>
-    </div>
+    <NotKnownNote key={one.key} noteKey={one.key} about={one.about} words={one.words} busy={busy}
+      onChecked={() => setNotes((all) => all.filter((other) => other.key !== one.key))} />
   );
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>

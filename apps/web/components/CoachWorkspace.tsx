@@ -37,6 +37,7 @@ import SessionStaffNotesPanel from './SessionStaffNotesPanel';
 import WorkAxis from './WorkAxis';
 import { CoachSummaryPanel, HelpPanel, RoleSpecificShadow } from './RoleSummaryPanels';
 import { useRoomLook } from './look/roomLook';
+import { playGymSound } from './useGymSound';
 import { cx, ui } from './uiStyles';
 import { apiBase } from '@/lib/apiBase';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
@@ -3382,6 +3383,7 @@ export default function CoachWorkspace() {
       // a decision or notes changed while the save was out stay, both of them
       // (WRONGREC-1 PR b).
       if (stillOnSubmitted()) {
+        playGymSound('stamp');
         const current = reviewFormRef.current;
         if (current.decision === sentDecision && current.notes === sentNotes) {
           setReviewDecision('approved');

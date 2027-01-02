@@ -12,6 +12,14 @@ import CoachWorkspace from './CoachWorkspace';
 import { BUILDING } from './buildingMap';
 import { openDrawersAsTheyAreDrawn, wearTheOldLook } from '@/src/testing/openDrawers';
 
+/** Every sound asked for, in order. A sound goes with an answer that it went through, never with the tap. */
+const mockSounds: string[] = [];
+jest.mock('@/components/useGymSound', () => ({
+  ...jest.requireActual('@/components/useGymSound'),
+  playGymSound: (voice: string) => { mockSounds.push(voice); return true; },
+}));
+beforeEach(() => { mockSounds.length = 0; });
+
 openDrawersAsTheyAreDrawn();
 
 // The floor view at the top of the dashboard repeats names and reports that
@@ -3311,6 +3319,7 @@ describe('WRONGREC-1 the review form belongs to the session it was written for',
       answer(jsonResponse({ ok: true }));
     });
     expect(screen.queryByText('Coach review saved.')).toBeNull();
+    expect(mockSounds).toEqual([]);
   });
 
   test('WRONGREC-1 PR b notes typed while a save is out are kept when it lands', async () => {

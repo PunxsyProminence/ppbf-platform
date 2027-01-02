@@ -22,7 +22,7 @@ export interface LibraryItem {
   /** A drill's discipline: two drills may share a name in two disciplines. */
   discipline?: string;
 }
-interface Level { scale_level: DeliveryLevel; is_starting_point: boolean }
+export interface Level { scale_level: DeliveryLevel; is_starting_point: boolean }
 type Reading<T> = 'reading' | 'failed' | T;
 type Row = Record<string, unknown>;
 
@@ -46,9 +46,20 @@ function levelsOf(drill: unknown): Level[] {
   if (!Array.isArray(levels)) throw new Error('no levels read');
   return levels.map((level: Row) => ({ scale_level: level.scale_level as DeliveryLevel, is_starting_point: level.is_starting_point === true }));
 }
-const optionOf = (item: LibraryItem, level?: DeliveryLevel): DeliveryOption => ({
+export const optionOf = (item: LibraryItem, level?: DeliveryLevel): DeliveryOption => ({
   kind: item.kind, lineage_id: item.lineage_id, version: item.version, ...(item.kind === 'drill' ? { demand_level: level } : {}),
 });
+
+/** One drill version, by its id, with its levels: the read the picker makes, for a screen that already names a drill.
+ * Throws when it cannot be read, or carries no levels. */
+export async function readDrill(drillId: string): Promise<{ item: LibraryItem; levels: Level[] }> {
+  const payload = await read(detailPath('drill', drillId));
+  const item = itemOf('drill', payload.drill as Row);
+  // None is not a drill that can be recorded; the picker says so of its own pick, but a screen offering one must not.
+  const levels = levelsOf(payload.drill);
+  if (levels.length === 0) throw new Error('no levels read');
+  return { item, levels };
+}
 
 /**
  * Every current drill and workout of the gym, the newest version of each lineage, or why not. Read once rows `shown`
@@ -109,6 +120,29 @@ export function optionLine(option: DeliveryOption | null | undefined, recordedOn
 export function sessionsLine(days: readonly string[] | null | undefined) {
   if (!days || days.length === 0) return 'No sessions recorded';
   return `Sessions: ${[...days].sort().map((day) => formatCalendarDay(day)).join('; ')} (${days.length})`;
+}
+
+/** What Record sent, as its note and its refusal quote it: the drill or workout, then the days added. */
+export function recordSentLine(option: DeliveryOption | undefined, added: readonly string[], items: DeliveryLibrary['items']) {
+  return [option ? optionLine(option, null, items) : '', added.length ? sessionsLine(added) : ''].filter(Boolean).join('; ');
+}
+
+/** A save with no answer or a 5xx (Overwatch 8258238934, 2): its fixed words and the record's name, until the coach
+ * presses "I've checked it", the only way it goes. Its id, from `noteKey`, lets a screen bring it into sight. */
+export function NotKnownNote({ noteKey, about, words, busy, onChecked }: { noteKey: number; about: string; words: string; busy: boolean; onChecked: () => void }) {
+  return (
+    <div id={`not-known-${noteKey}`} className="alert alert--warning" role="alert">
+      <span className="alert-icon" aria-hidden="true">▲</span>
+      <div className="alert-body">
+        <p className="alert-title">Not known</p>
+        <p className="alert-msg">{about}</p>
+        <p className="alert-msg">{words}</p>
+        <button type="button" className="btn btn--ghost" disabled={busy} onClick={onChecked}>
+          I&apos;ve checked it
+        </button>
+      </div>
+    </div>
+  );
 }
 
 export function Unread({ words, again, retry, busy = false, focus }: { words: string; again: string; retry: () => void; busy?: boolean; focus?: (el: HTMLElement | null) => void }) {

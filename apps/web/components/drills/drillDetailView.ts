@@ -30,20 +30,23 @@ export interface DrillScaleView {
  *              would vary").
  *   universal  the gym's stored-once set ("obviously injury of some sort would
  *              require stoppage universally"), read beside the drill.
- * The scope label is deliberately not carried into the view, so no renderer can
- * group by it again.
+ * The scope label itself is deliberately not carried into the view, so no renderer
+ * can group by it again. `sharedReadiness` is the one thing read from it.
  */
 export interface DrillStopRuleView {
   ordinal: number;
   text: string;
   origin: 'drill' | 'universal';
   kind: string;
+  /** The re-warm line every drill shares, as drillClosedCard.ts tells it: a readiness rule written for this drill alone is false. */
+  sharedReadiness: boolean;
 }
 
 interface StopRuleSource {
   ordinal: number;
   condition_text: string;
   rule_kind: string;
+  scope?: string;
 }
 
 /**
@@ -58,6 +61,7 @@ function stopRuleViews(own: StopRuleSource[] | undefined, universal: StopRuleSou
     text: rule.condition_text,
     origin,
     kind: rule.rule_kind,
+    sharedReadiness: rule.rule_kind === 'warmup_decay' && (origin === 'universal' || rule.scope === 'universal'),
   });
   return [...(own ?? []).map(toView('drill')), ...(universal ?? []).map(toView('universal'))];
 }

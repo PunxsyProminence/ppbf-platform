@@ -299,7 +299,7 @@ export default function CardCatalog() {
         label: soundEnabled ? 'Turn the gym sound off' : 'Turn the gym sound on',
         hint: soundStatus === 'unavailable'
           ? 'This browser refused audio — the switch will say so.'
-          : 'Off by default, and stays off on every floor kiosk until somebody asks.',
+          : 'The gym TV and gym tablets start with it on. Anything else stays quiet until somebody asks.',
         keywords: 'sound audio bell mute unmute volume noise quiet',
         glyph: soundEnabled ? '◍' : '◌',
         tag: 'do',
