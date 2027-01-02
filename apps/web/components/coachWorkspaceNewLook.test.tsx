@@ -37,6 +37,7 @@ const ANSWERS: Record<string, unknown> = {
   'profile/roster': { items: PEOPLE.map((one, i) => ({ athlete_id: one.athlete_id, account_id: `p${i}`, initials: 'XX', ring_name: i === 0 ? 'Aces' : null, photo_available: false, is_mine: true })) },
   'coach/readiness-board': { items: [], checked_in_today: ['a0', 'a2'] },
   'coach/attendance-today': { ok: true, covered: PEOPLE.map((one) => one.athlete_id), marks: [{ athlete_id: 'a3', status: 'excused' }] },
+  'coach/safety-tags': { held: [], restricted: [], covered: PEOPLE.map((one) => one.athlete_id) },
   'on-the-floor/classes': { ok: true, read_at: at('22:18'), classes: [], rounds: [] },
   'on-the-floor': { ok: true, athletes: PEOPLE.slice(0, 2) },
   scheduler: { classes: [CLASS], coaching_requests: [], registrations: [], attendance: [] },
@@ -193,15 +194,16 @@ describe('a tag', () => {
     expect(asked.slice(before.length).join()).toContain('coach/athlete-check-in');
   });
 
-  /* An acknowledged hold leaves this page's lists while it still stands (trainingHolds.ts), and a read can fail. A tag
-     that showed the holds it had heard of would clear a held athlete the moment it stopped hearing. */
-  it('never shows a hold, known here or not, so none can go missing from it; the note says where holds are', async () => {
-    const box = await open('new');
+  /* This page's lists hold Dee Dunn's open hold notice, and the read of an opened athlete a hold for Ace Adams. A
+     notice leaves the lists once acknowledged while its hold still stands (trainingHolds.ts), so neither is a tag's. */
+  it('takes a hold only from the holds themselves, never from a notice or an opened athlete', async () => {
+    await open('new');
     fireEvent.click(row('a0'));
     await settle();
     expect(screen.getByRole('button', { name: 'Dee Dunn, Here' })).toBeInTheDocument();
-    expect(box.querySelectorAll('.tag .badge')).toHaveLength(0);
-    expect(within(box.querySelector('.room') as HTMLElement).getByText(/Holds and restrictions are not on this board yet/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ace Adams, Here' })).toBeInTheDocument();
+    await open('new', { over: { 'coach/safety-tags': { held: ['a1'], restricted: [], covered: PEOPLE.map((one) => one.athlete_id) }, escalations: { escalations: [] } } });
+    expect(screen.getByRole('button', { name: 'Dee Dunn, Here, Training hold, your call' })).toBeInTheDocument();
   });
 });
 

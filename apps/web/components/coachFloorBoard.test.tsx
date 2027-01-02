@@ -138,10 +138,10 @@ describe('1. the other side of a tag says what the register says', () => {
 });
 
 describe('2. holds and restrictions', () => {
-  it('the header\'s safety place says they are not on this board yet, with the link', () => {
+  it('the header\'s safety place says they are being checked until they are read, with the link', () => {
     render(<CoachFloorFocus {...props()} />);
     const safe = screen.getByRole('group', { name: 'Who must not spar or have contact' });
-    expect(safe).toHaveTextContent('Holds and restrictions are not on this board yet. See Athlete safety.');
+    expect(safe).toHaveTextContent('Checking training holds and medical restrictions… See Athlete safety.');
     expect(within(safe).getByRole('link', { name: 'See Athlete safety' })).toHaveAttribute('href', '/coach/athlete-safety');
   });
 });
@@ -344,6 +344,7 @@ describe('the workspace hands the board the schedule\'s registrations and seats 
       if (url.endsWith('/api/pilot/session-scripts/runs')) return json({ run: null });
       if (url.includes('/api/pilot/on-the-floor/classes')) return json({ ok: true, read_at: '2026-12-14T15:00:00.000Z', classes: [], rounds: [] });
       if (url.endsWith('/api/pilot/on-the-floor')) return json({ ok: true, day: '2026-12-14', athletes: [] });
+      if (url.endsWith('/api/pilot/coach/safety-tags')) return json({ held: [], restricted: [], covered: ['a1', 'a2'] });
       if (url.includes('/api/pilot/scheduler')) {
         return json({
           classes: [{ class_id: 'c1', title: 'Week 1 Monday', start_at: '2026-12-14T16:00:00Z', end_at: '2026-12-14T17:00:00Z', location: 'Gym', status: 'open', coach_account_id: 'me', capacity: 12, registered_count: 1 }],
