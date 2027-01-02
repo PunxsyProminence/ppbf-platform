@@ -436,6 +436,27 @@ describe('the answer', () => {
     expect(optionOf(await listed('coach', ask(capped, { target: { kind: 'behaviour', behaviourKey: 'bk_op_words' } })), 'w-slip', null)?.spars).toBe(true);
   });
 
+  // Giving it out asks about the level a workout names, and where it names none about the drill itself (improvementIssue.ts asPicked).
+  test('a workout that names no level of a drill with levels: it spars when the drill itself does; when only a level does, nobody can tell', async () => {
+    await sql(`insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id) values ($1, 'bk_op_unpicked', 'Fixture key', 'SK-OP-06', $2)`, [GYM, COACH]);
+    await addDrill('itself', { skill: 'SK-OP-06', contact: 'controlled_sparring', levels: { A: 'none' } });
+    await addDrill('at-its-c', { skill: 'SK-OP-06', contact: 'none', levels: { A: 'none', C: 'controlled_sparring' } });
+    await addDrill('never', { skill: 'SK-OP-06', contact: 'none', levels: { A: 'none', B: 'none' } });
+    await addWorkout('w-itself', 'w-itself', [['itself', null, null]]);
+    await addWorkout('w-its-c', 'w-its-c', [['at-its-c', null, null]]);
+    await addWorkout('w-its-c-beside', 'w-its-c-beside', [['at-its-c', null, null], ['itself', null, 'A']]);
+    await addWorkout('w-never', 'w-never', [['never', null, null]]);
+    const names = ['w-itself', 'w-its-c', 'w-its-c-beside', 'w-never'];
+    const about = { target: { kind: 'behaviour', behaviourKey: 'bk_op_unpicked' } };
+    const body = await listed('coach', ask(ATHLETE, about));
+    expect(names.map((name) => optionOf(body, name, null)?.spars)).toEqual([true, null, true, false]);
+    // Past a cap by that level: a limit, and still nothing on whether it spars.
+    const capped = await addAthlete('ath-op-unpicked');
+    await setCap(capped, 'conditioned', null);
+    const past = await listed('coach', ask(capped, about));
+    expect(names.map((name) => [optionOf(past, name, null)?.spars, (past.pastALimit as Option[]).some((option) => option.identity.lineage === name)])).toEqual([[true, true], [null, true], [true, true], [false, false]]);
+  });
+
   test("a minor's 7-day number is asked for too where nobody can tell whether something spars", async () => {
     await sql(`insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id) values ($1, 'bk_op_maybe', 'Fixture key', 'SK-OP-05', $2)`, [GYM, COACH]);
     await addDrill('maybe', { skill: 'SK-OP-05' });

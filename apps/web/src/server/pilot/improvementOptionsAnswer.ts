@@ -70,14 +70,14 @@ export type OptionsAnswer =
       askFor: LimitName[];
       drills: DrillOnList[];
       gymStopRules: Array<{ id: string; text: string }>;
-      /** By option key: does any part spar. null when a part's contact level is not known, and no other part spars. */
+      /** By option key: does any part spar. null when a part's contact level is not known or not picked, and no other part spars. */
       spars: Record<string, boolean | null>;
       hold: StaffHoldWarningRead;
       restriction: MedicalRestrictionNote | null | 'unreadable';
     };
 
 type Listed = { key: string; identity: { kind: 'drill' | 'workout'; lineage: string; version: number; demandLevel: ScaleLevel | null };
-  limits: { contactLevel: string | null; pastLimits: PastLimit[] }; workout: { steps: Array<{ drill: { lineage: string; version: number; demandLevel: ScaleLevel | null } | null }> } | null };
+  limits: { contactLevel: string | null; pastLimits: PastLimit[] }; workout: { steps: Array<{ drill: { lineage: string; version: number; demandLevel: ScaleLevel | null; levelMarks: unknown[] } | null }> } | null };
 
 function limitsNow(read: ImprovementLimitsReading): Record<LimitName, LimitNow> {
   const rows = limitRowsOf(read);
@@ -139,12 +139,17 @@ async function drillsOnList(org: string, listed: readonly Listed[]): Promise<Pic
 }
 
 const SEVEN_DAYS = 'max_hard_open_sessions_per_7_days';
-/** The list keeps one contact level for an option: not known as soon as one part's is not. The parts that are known still count. */
+/**
+ * The list keeps one contact level for an option: not known as soon as one part's is not. The parts that are known still
+ * count. A step whose drill has levels, with none picked, is in that one level at the drill's highest, for the limits; a
+ * medical restriction is not asked about a level nobody picked (design section 6). So what only such a step brings is not known.
+ */
 function sparsOf({ identity, limits, workout }: Listed, drills: readonly DrillOnList[]): boolean | null {
-  if (limits.contactLevel !== 'not_known') return isGatedContactLevel(limits.contactLevel);
+  const unpicked = workout?.steps.some((step) => step.drill?.demandLevel === null && step.drill.levelMarks.length > 0) ?? false;
+  if (limits.contactLevel !== 'not_known' && !(unpicked && isGatedContactLevel(limits.contactLevel))) return isGatedContactLevel(limits.contactLevel);
   const parts = workout ? workout.steps.flatMap((step) => step.drill ?? []) : [identity];
   const held = parts.map((part) => drills.find((one) => one.lineage === part.lineage && one.version === part.version && one.level === part.demandLevel)?.held);
-  const past = limits.pastLimits.some((one) => one.limit === 'highest_allowed_stage' && isGatedContactLevel(one.optionLevel));
+  const past = !unpicked && limits.pastLimits.some((one) => one.limit === 'highest_allowed_stage' && isGatedContactLevel(one.optionLevel));
   return past || held.some((drill) => isGatedContactLevel(drill?.contactLevel) || isGatedContactLevel(drill?.atLevel?.contactLevel)) ? true : null;
 }
 
