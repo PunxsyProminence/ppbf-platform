@@ -3601,9 +3601,9 @@ describe('SHADOW pre-generation safety precedence', () => {
     // What stops the request, the status every other message gets, and what was counted by then.
     // The last one: what the log names, so that an answered emergency does not hide a broken table. A full limit is not a fault.
     const ROUTE_ERROR = ['unhandled-route-error', { errorClass: 'Error' }];
-    const STOPS: ReadonlyArray<readonly [string, () => void, number, readonly string[], readonly unknown[]?]> = [
-      ['the minute limit is full', counter('chat', () => new ShadowRateLimitExceeded(60, 'chat')), 429, ['chat']],
-      ['the day limit is full', counter('chat_daily', () => new ShadowRateLimitExceeded(3_600, 'chat_daily')), 429, ['chat', 'chat_daily']],
+    const STOPS: ReadonlyArray<readonly [string, () => void, number, readonly string[], readonly unknown[] | null]> = [
+      ['the minute limit is full', counter('chat', () => new ShadowRateLimitExceeded(60, 'chat')), 429, ['chat'], null],
+      ['the day limit is full', counter('chat_daily', () => new ShadowRateLimitExceeded(3_600, 'chat_daily')), 429, ['chat', 'chat_daily'], null],
       ['the minute counter fails', counter('chat', () => new Error('connection reset by peer')), 500, ['chat'], ROUTE_ERROR],
       ['the day counter fails', counter('chat_daily', () => new Error('SHADOW_RATE_LIMIT_UNAVAILABLE')), 500, ['chat', 'chat_daily'], ROUTE_ERROR],
       ['the chat tables are not there', notReady(() => new ShadowRuntimeUnavailableError({ missingTables: ['shadow_chat_sessions'] })), 503, [],
