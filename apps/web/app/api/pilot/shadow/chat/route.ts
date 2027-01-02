@@ -211,7 +211,7 @@ const DEGRADED_RESPONSE = 'SHADOW is temporarily unavailable. No generated guida
 const EMPTY_LIBRARY_SENTENCE = 'No verified evidence is loaded in the Library yet, so SHADOW will not answer from guesswork.';
 
 function emptyLibraryResponse(role: PilotRole): string {
-  // The last sentence of the SafeSport box on the same page (askShadowWords.ts); a test keeps the two the same.
+  // The last sentence of the SafeSport box on the athlete home's "Ask SHADOW" tab (askShadowWords.ts); a test keeps the two the same.
   if (role === 'athlete') return `${EMPTY_LIBRARY_SENTENCE} Tell a coach or a trusted adult in person about anything urgent or unsafe.`;
   if (role === 'parent') return EMPTY_LIBRARY_SENTENCE;
   return `${EMPTY_LIBRARY_SENTENCE} This is a platform setup step, not something you did — ask an administrator to load and approve the evidence baseline.`;
