@@ -54,11 +54,13 @@ job('MI3', async (walk) => {
     // 204, 304 and a redirect carry nothing to read.
     if (!['document', 'fetch', 'xhr'].includes(response.request().resourceType()) || response.status() === 204 || (response.status() >= 300 && response.status() < 400)) return;
     /* The browser drops some answers when the page moves on, before they can be read here. Such a question is asked
-       again, as the same parent; one that cannot be read then either fails the job. */
+       again, as the same parent, if it only reads; one that cannot be read then either fails the job. */
     sent.push(response.text().catch(async () => {
-      expect(response.request().method(), `an answer to ${response.url()} that could not be read`).toBe('GET');
-      const again = await family.request.get(response.url(), { headers: response.request().headers() });
-      expect(again.status(), `${response.url()}, asked again`).toBe(response.status());
+      const question = response.request();
+      const onlyReads = question.method() === 'GET' || new URL(question.url()).pathname === '/api/pilot/auth/session';
+      expect(onlyReads, `the answer to ${question.method()} ${question.url()} could not be read`).toBe(true);
+      const again = await family.request.fetch(question);
+      expect(again.status(), `${question.url()}, asked again`).toBe(response.status());
       return again.text();
     }));
   });
@@ -69,6 +71,7 @@ job('MI3', async (walk) => {
   };
 
   await step('the parent opens every parent screen', async () => {
+    await read(); // the page they land on; moving on too soon would drop its answers
     for (const screen of PARENT_SCREENS) {
       await family.goto(screen);
       await read();
