@@ -1,6 +1,6 @@
 /**
  * The reads behind improvementLimits.ts (docs/current/SHADOW_IMPROVE_DESIGN.md section 6; slice 1).
- * In the app only the accept route reaches it (improvementOutcomes.ts); no list is asked for yet.
+ * NOTHING IN THE APP CALLS IT YET.
  *
  * WHO. No gate of its own. loadShadowAthleteLimits keeps every gate it has: staff roles only
  * (DECISION_LOOP_ROLES), then the limits modules' check of an ACTIVE staff membership here and the athlete

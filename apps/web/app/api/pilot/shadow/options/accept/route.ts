@@ -18,9 +18,13 @@ export const runtime = 'nodejs';
   (queuedSaveAccount.ts); it never says who decided. Every other field is refused by the function.
 
   NOTHING SAVED, LOOK FIRST is a 409 with a code: a limit changed, this option passes one, or there is one only the coach
-  can answer for. It names a limit that changed and its row, not its new number or words: a page has to read the list
-  again and show those before it asks the coach and sends the same request again.
+  can answer for. A limit that changed comes back as its name and its new row; what it now says comes only with a contact
+  limit this option passes, and the stored list keeps what each said when it was made. So a page has to read the
+  athlete's limits as they are now and show them before it asks the coach and sends the same request again.
 */
+
+// A decision records the medical status on file with it, so that table too (as shadow/decisions does).
+const REQUIRED_TABLES = ['improvement_drafts', 'shadow_recommendations', 'shadow_decisions', 'shadow_audit_entries', 'shadow_medical_administrative_status'];
 
 /** Never cached, refusals included: a possibly minor athlete's record on a shared tablet. */
 function uncached(response: NextResponse): NextResponse {
@@ -28,7 +32,7 @@ function uncached(response: NextResponse): NextResponse {
   return response;
 }
 
-/** Each field by name, so that one added to the function's answer is not sent by itself. */
+/** Its own fields by name: one added beside them in the function's answer is not sent by itself. */
 function answerOf(answer: AcceptAnswer): NextResponse {
   if (answer.kind === 'stopped') {
     return NextResponse.json({
@@ -40,7 +44,7 @@ function answerOf(answer: AcceptAnswer): NextResponse {
   if (answer.kind === 'to_confirm') {
     const { limitRows, changed, pastLimits, toAnswer, noSevenDayNumber } = answer;
     return NextResponse.json({
-      error: 'Nothing was saved yet. Look at the limits for this option, and answer what is asked.',
+      error: "Nothing was saved yet. Look at this athlete's limits as they are now before you go on.",
       code: 'IMPROVEMENT_OPTION_TO_CONFIRM',
       limitRows, changed, pastLimits, toAnswer, noSevenDayNumber,
     }, { status: 409 });
@@ -62,7 +66,7 @@ export async function POST(request: NextRequest) {
     if (typeof madeBy !== 'string') throw new ValidationError(`${SAVE_MADE_BY_FIELD} is required.`);
     refuseSaveMadeByAnotherAccount(body, principal);
 
-    await assertShadowRuntimeReadiness({ requiredTables: ['improvement_drafts', 'shadow_recommendations', 'shadow_decisions', 'shadow_audit_entries'] });
+    await assertShadowRuntimeReadiness({ requiredTables: REQUIRED_TABLES });
     return uncached(answerOf(await acceptImprovementOption(principal, sent as unknown as AcceptOptionRequest)));
   } catch (error) {
     // A list that is not there, and one this person may not read: one answer.
