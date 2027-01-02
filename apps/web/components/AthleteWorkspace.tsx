@@ -4036,16 +4036,11 @@ export default function AthleteWorkspace() {
     replaceAddress(here.href);
     if (!landOnPainReport() || typeof ResizeObserver === 'undefined') return;
     const picker = document.activeElement;
-    const touches = ['pointerdown', 'touchstart', 'wheel', 'keydown'] as const;
     const held = new ResizeObserver(() => {
       if (picker && document.activeElement === picker) picker.scrollIntoView({ behavior: 'instant', block: 'center' });
-      else letGo();
+      else held.disconnect();
     });
-    const letGo = () => {
-      held.disconnect();
-      touches.forEach((touch) => window.removeEventListener(touch, letGo));
-    };
-    touches.forEach((touch) => window.addEventListener(touch, letGo, { passive: true }));
+    ['pointerdown', 'touchstart', 'wheel', 'keydown'].forEach((touch) => window.addEventListener(touch, () => held.disconnect(), { passive: true, once: true }));
     held.observe(document.body);
   }, [landOnPainReport]);
 
