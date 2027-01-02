@@ -417,6 +417,8 @@ describe("an issued workout keeps its shape on the guardian's page", () => {
     const scales = (title: string) => within(section).getByRole('heading', { name: title }).closest('[data-testid="issued-workout-step"], li, article, .mat-leather, .mat-card, [data-rung]')
       ?.textContent?.match(/Scale: [A-Za-z]+ \([ABC]\)/g) ?? [];
     expect([scales('Shadowbox'), scales('Heavy Bag'), scales('Skip Rope')]).toEqual([['Scale: Harder (C)'], [], ['Scale: Easier (A)']]);
+    // In the drill's own line: the card's grid has no row for another part beside the logged work.
+    expect(within(section).getByText('Scale: Harder (C)').parentElement).toBe(within(section).getByRole('heading', { name: 'Shadowbox' }).parentElement);
   });
 
   test('the workout is one panel where the first of its drills stood: steps in the coach order, a block name wherever the block changes, other drills outside it', async () => {

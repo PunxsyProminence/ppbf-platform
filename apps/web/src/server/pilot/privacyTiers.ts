@@ -526,7 +526,7 @@ const IMPROVEMENT_ISSUE_TIER: FieldTierEntry = {
   enforcedBy: ['wallDisplayPrivacy.test.ts', 'wallOfNamesPrivacy.test.ts', 'improvementIssueStorage.pg.test.ts'],
   note:
     'Which work was issued for an option a coach accepted for one athlete (SHADOW_IMPROVE_DESIGN.md 7.2): ids, the limit rows '
-    + 'shown at issue and the codes of what the coach confirmed; no words and no limit\'s value. STAFF ONLY: nothing reads or '
+    + 'shown at issue and what the coach confirmed, from two fixed lists; no words and no limit\'s value. STAFF ONLY: nothing reads or '
     + 'writes it yet, and slice 14b, which does, names its gate here. Never edited. Deleted with the athlete (ON DELETE CASCADE), '
     + 'not de-identified: the record that stays after the final purge is the acceptance, on improvement_drafts, under its token.',
 };

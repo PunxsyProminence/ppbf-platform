@@ -6,11 +6,11 @@
 --      improvement_drafts), with the limit rows shown and confirmed at issue. One row per acceptance: the primary key
 --      is what makes a second issue impossible.
 -- DELETED WITH THE ATHLETE, NOT DE-IDENTIFIED (8299302130, point 2). The record the final purge keeps is the
--- acceptance, under a token. A link holds only what that purge empties on a draft: ids of rows that go with the
--- athlete, and their limit rows. So it has two ways out, and needs both: the key to athletes, because at the purge the
--- acceptance stays; and the key to the acceptance, because a direct delete of an athlete removes their drafts first
--- (pilot_improvement_drafts_follow_athlete). That key names the gym and the row only: with the athlete in it, the
--- purge could not put the token on the acceptance.
+-- acceptance, under a token. A link is ids of rows that go with the athlete and their limit rows; who issued the work,
+-- when, and what was confirmed then go with it. Two keys take it: to athletes, because at the purge the acceptance
+-- stays (the work goes too, and would take the link, but the link does not rest on that); and to the acceptance, because
+-- a direct delete of an athlete removes their drafts first (pilot_improvement_drafts_follow_athlete). That key names the
+-- gym and the row only: with the athlete in it, the purge could not put the token on the acceptance.
 -- LOCKS: every existing table this changes or points to, NOWAIT, so a busy table fails at once with nothing applied
 -- and scripts/pilot-apply-improvement-issue-migration.mjs tries again. Idempotent; the runner opens the transaction.
 -- GOING BACK: an older release reads and writes neither, and an older purge deletes the link by its key.
@@ -66,13 +66,21 @@ create table if not exists pilot.improvement_issues (
     and limit_rows - array['heat_exposure_minutes_per_session', 'weight_cut_max_percent_body_weight', 'supervision',
                            'highest_allowed_stage', 'max_hard_open_sessions_per_7_days'] = '{}'::jsonb
     and not coalesce(limit_rows @? 'strict $.* ? (@.type() != "string" || !(@ like_regex "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|not_set|not_read)$"))', true)),
-  -- A list of {limit, answer}, each a code: no words, no limit's value and no row id. The keys are looked for among the
-  -- pairs: in strict mode exists(@.answer) on a missing key is unknown, not false, and would let the row in.
+  -- A list of {limit, answer}: one of the five limits, and the coach's answer, that the option fits it or does not
+  -- (improvementLimits.ts FitConfirmation) or that they saw it had changed. Nothing else, so no words, no limit's value
+  -- and no row id. The keys are looked for among the pairs: in strict mode exists(@.answer) on a missing key is unknown,
+  -- not false, and would let the row in.
   constraint pilot_improvement_issues_confirmations_check check (
     jsonb_typeof(confirmations) = 'array'
     and not coalesce(confirmations @? 'strict $[*] ? (@.type() != "object" || !exists(@.keyvalue() ? (@.key == "limit")) || !exists(@.keyvalue() ? (@.key == "answer")))', true)
-    and not coalesce(confirmations @? 'strict $[*].keyvalue() ? ((@.key != "limit" && @.key != "answer") || @.value.type() != "string" || !(@.value like_regex "^[a-z][a-z0-9_]{0,63}$"))', true))
+    and not coalesce(confirmations @? 'strict $[*].keyvalue() ? (@.value.type() != "string"
+      || !((@.key == "limit" && (@.value == "heat_exposure_minutes_per_session" || @.value == "weight_cut_max_percent_body_weight"
+              || @.value == "supervision" || @.value == "highest_allowed_stage" || @.value == "max_hard_open_sessions_per_7_days"))
+        || (@.key == "answer" && (@.value == "fits" || @.value == "does_not_fit" || @.value == "confirmed"))))', true))
 );
+
+-- On a re-run, the same rule for the table this file makes.
+lock table pilot.improvement_issues in access exclusive mode nowait;
 
 -- What the athlete's cascade and the maker's set-null read.
 create index if not exists idx_improvement_issues_athlete on pilot.improvement_issues(organization_id, athlete_id);
@@ -100,15 +108,22 @@ begin
       using errcode = '23514', constraint = 'pilot_improvement_issues_no_change';
   end if;
   new.issued_at := now();
-  -- An acceptance of this athlete in this gym: not a list, not a closed one, not another athlete's, and never a purged
-  -- one, whose athlete is a token. A drill is issued as an assignment, a workout as a workout.
-  -- The lock makes a purge of this athlete wait for the issue, and then take it too.
-  perform 1 from pilot.improvement_drafts a
-    where a.organization_id = new.organization_id and a.row_id = new.acceptance_id and a.athlete_id = new.athlete_id
-      and a.row_kind = 'outcome' and a.outcome = 'accepted'
-      and a.option_kind = case when new.assignment_id is not null then 'drill' else 'workout' end
+  -- The athlete first, as the purge takes them: it waits for an issue being written and then takes that too, and an
+  -- issue that waited for the purge finds no athlete.
+  perform 1 from pilot.athletes a
+    where a.organization_id = new.organization_id and a.athlete_id = new.athlete_id and a.deleted_at is null
       for key share;
   if not found then
+    raise exception 'IMPROVEMENT_ISSUE_ATHLETE_OF_THIS_GYM'
+      using errcode = '23514', constraint = 'pilot_improvement_issues_live_athlete';
+  end if;
+  -- An acceptance of this athlete in this gym: not a list, not a closed one, not another athlete's, and never a purged
+  -- one, whose athlete is a token. A drill is issued as an assignment, a workout as a workout.
+  if not exists (
+    select 1 from pilot.improvement_drafts a
+     where a.organization_id = new.organization_id and a.row_id = new.acceptance_id and a.athlete_id = new.athlete_id
+       and a.row_kind = 'outcome' and a.outcome = 'accepted'
+       and a.option_kind = case when new.assignment_id is not null then 'drill' else 'workout' end) then
     raise exception 'IMPROVEMENT_ISSUE_ACCEPTANCE_OF_THIS_ATHLETE'
       using errcode = '23514', constraint = 'pilot_improvement_issues_acceptance_of_this_athlete';
   end if;
@@ -120,6 +135,12 @@ begin
         where w.organization_id = new.organization_id and w.issue_id = new.workout_issue_id and w.athlete_id = new.athlete_id) then
     raise exception 'IMPROVEMENT_ISSUE_WORK_OF_THIS_ATHLETE'
       using errcode = '23514', constraint = 'pilot_improvement_issues_work_of_this_athlete';
+  end if;
+  -- One answer for each limit. A value that is not a list of them is the table's own check's to refuse.
+  if (select count(c.pair -> 'limit') > count(distinct c.pair -> 'limit')
+        from jsonb_array_elements(case when jsonb_typeof(new.confirmations) = 'array' then new.confirmations else '[]'::jsonb end) c(pair)) then
+    raise exception 'IMPROVEMENT_ISSUE_ONE_ANSWER_FOR_EACH_LIMIT'
+      using errcode = '23514', constraint = 'pilot_improvement_issues_one_answer_for_each_limit';
   end if;
   return new;
 end;

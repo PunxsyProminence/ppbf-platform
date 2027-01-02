@@ -421,8 +421,8 @@ the athlete. An entry is the athlete's by their id, their status's, their recomm
 decision's. The trigger
 `pilot_improvement_drafts_follow_athlete` deletes any list still naming the athlete when the athlete row goes.
 The link from an accepted option to the work issued for it (`pilot.improvement_issues`, ALGO-IMPROVE slice 14) is
-deleted with the athlete, not de-identified: the record that stays is the acceptance, and the link holds only ids of
-rows that go with the athlete, their limit rows and what the coach confirmed at issue.
+deleted with the athlete, not de-identified: the record that stays is the acceptance. The link holds ids of rows that
+go with the athlete and their limit rows; who issued the work, when, and what was confirmed then go with it.
 
 **Marked deleted -- no screen shows them after the deletion:**
 - Videos: the video lists (coach and admin), any read of one video (publishing, clipping,

@@ -22,7 +22,7 @@ const ASSIGNMENTS = 'pilot.drill_assignments';
 export const COLUMNS = 'organization_id text!, acceptance_id uuid!, athlete_id text!, assignment_id text, workout_issue_id uuid, '
   + 'issued_by_account_id text, issued_at timestamp with time zone!=now(), limit_rows jsonb!, confirmations jsonb!=\'[]\'::jsonb';
 // Every key and check, as md5 of "name definition" lines in name order (the 'keys' query in notReady).
-export const KEY_DIGEST = '857310742ee6c2ca9c5094d1578814f1';
+export const KEY_DIGEST = '7d58f15f8262340a0825f3da0793d882';
 const LEVEL_CHECK = `CHECK ((demand_level = ANY (ARRAY['A'::text, 'B'::text, 'C'::text])))`;
 const INDEXES = {
   by_athlete: `CREATE INDEX idx_improvement_issues_athlete ON ${ISSUES} USING btree (organization_id, athlete_id)`,

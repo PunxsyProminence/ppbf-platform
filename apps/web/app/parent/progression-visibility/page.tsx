@@ -166,11 +166,12 @@ function AssignmentRecord({
           <p {...wear('t-body mt-[var(--s2)]', undefined, 'var(--t-sm)')}>
             {assignment.drill_display_description || assignment.drill_description}
           </p>
+          {/* Inside the line: the card's grid has no row for another part once work is logged (RopeLadder.module.css). */}
+          {!step && assignment.demand_level ? <p className="t-body mt-[var(--s3)]">Scale: {scaleLevelName(assignment.demand_level)}</p> : null}
         </div>
         <StatusBadge status={assignment.status} type="assignment" />
       </div>
       {step ? <StepNotes step={step} /> : null}
-      {!step && assignment.demand_level ? <p className="t-body mt-[var(--s3)]">Scale: {scaleLevelName(assignment.demand_level)}</p> : null}
       <dl {...wear('mt-[var(--s4)] flex flex-wrap gap-x-[var(--s5)] gap-y-[var(--s2)]', s.facts)}>
         <div>
           <dt {...wear('t-label')}>Completion</dt>

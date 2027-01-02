@@ -925,7 +925,7 @@ export default function AthleteProgressionIntelligencePage() {
                 )}
                 {openedDrill?.view && <span className="sr-only">{`${openedDrill.view.name}: the drill is below.`}</span>}
               </div>
-              {openedDrill?.view && <DrillDetail view={openedDrill.view} audience="athlete" chosenScale={openedStep?.scale_level ?? openedLevel} />}
+              {openedDrill?.view && <DrillDetail view={openedDrill.view} audience="athlete" chosenScale={openedStep?.scale_level ?? openedLevel} setForDrill={openedLevel !== null} />}
             </div>
           )}
 

@@ -226,6 +226,8 @@ export interface RowFacts {
   /** The link to the full drill page; null when there is none. */
   fullPage: ReactNode;
   chosenScale: string | null;
+  /** The level was set for a single drill, not by a block (DrillDetail's `setForDrill`). */
+  setForDrill?: boolean;
   /** Level 3's own lines that need no drill (the coach's sheet fields); level 3 opens for them alone. */
   fixIt?: ReactNode;
 }
@@ -308,7 +310,7 @@ export function drillLevels(
         <StopRuleList heading={DRILL_WORDS.beforeContact} rules={readiness} itemMark={(rule) => (rule.origin === 'drill' ? mark('stop_rules') : null)} />
       )}
       {scale && view && (
-        <DrillScaleLevel level={scale} open chosen={scale.level === row.chosenScale} drillContactLevel={view.contactLevel} audience={audience} mark={scaleMark(scale.level)} />
+        <DrillScaleLevel level={scale} open chosen={scale.level === row.chosenScale} setForDrill={row.setForDrill} drillContactLevel={view.contactLevel} audience={audience} mark={scaleMark(scale.level)} />
       )}
       {!levelThree && row.fullPage}
     </>

@@ -1,9 +1,11 @@
 // Real PostgreSQL proof of ALGO-IMPROVE slice 14a (issue #3005, GO 8299302130; docs/current/SHADOW_IMPROVE_DESIGN.md
 // 7.2, "Issue the work"). The migration applies over itself and its runner finds every part ready, or names what is
 // not, and waits for no lock; a drill's level is A, B, C or none, and every assignment read carries it, or null on a
-// database without the column; a link joins one accepted option to one piece of work, both this athlete's in this gym,
-// and every other join is refused; nothing edits or deletes a link; and when the athlete goes, by a direct delete or by
-// the real purge script, no link is left and the deletion finishes, while the purge keeps the acceptance.
+// database without the column; a link joins one accepted option to one piece of work of its kind, both this athlete's in
+// this gym, and what joins anything else is refused (that the work is the accepted drill at the accepted level is slice
+// 14b's to check); nothing edits or deletes a link; and when the athlete goes, by a direct delete or by the real purge
+// script, whichever of the purge and an issue is first, no link is left and the deletion finishes, while the purge keeps
+// the acceptance.
 //
 // Every id is made up. Spins up the disposable local-only embedded Postgres the other suites use.
 // It NEVER connects to production or staging.
@@ -329,7 +331,7 @@ describe('the migration and its runner', () => {
   });
 
   // Waiting for one table while holding another would block sign-ins, or deadlock with an athlete's delete.
-  test.each(['organizations', 'accounts', 'athletes', 'improvement_drafts', 'workout_issues', 'drill_assignments'])(
+  test.each(['organizations', 'accounts', 'athletes', 'improvement_drafts', 'workout_issues', 'drill_assignments', 'improvement_issues'])(
     'a busy %s is not waited for: tried again, then refused with nothing applied', async (table) => {
       const holder = await connect();
       try {
@@ -417,6 +419,12 @@ describe('what a link takes', () => {
     ['another athlete\'s workout', async () => linkRow(await decide('workout'), { workout_issue_id: await issueWorkout({ athlete: OTHER_ATHLETE }) }), WORK],
     ['another gym\'s workout for the same athlete id', async () => linkRow(await decide('workout'), { workout_issue_id: await issueWorkout({ org: OTHER_ORG }) }), WORK],
     ['no work', async () => linkRow(await decide('workout'), {}), WORK],
+    ['work for an athlete who has been deleted', async () => {
+      await addAthlete('ath-id-leaving');
+      const row = linkRow(await decide('drill', { athlete: 'ath-id-leaving' }), { assignment_id: await assign({ athlete: 'ath-id-leaving' }) }, { athlete_id: 'ath-id-leaving' });
+      await db.query('update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2', [ORG, 'ath-id-leaving']);
+      return row;
+    }, refused('pilot_improvement_issues_live_athlete')],
     ['two pieces of work', async () => linkRow(await decide('drill'), { assignment_id: await assign(), workout_issue_id: await issueWorkout() }),
       refused('pilot_improvement_issues_one_work_check')],
   ])('refuses %s', async (_name, row, expected) => {
@@ -431,11 +439,21 @@ describe('what a link takes', () => {
     }
     for (const confirmations of [
       {}, ['confirmed'], [{ limit: 'supervision' }], [{ answer: 'confirmed' }], [[CONFIRMED[0]]], [{ limit: 'supervision', answer: 'I will watch' }],
-      [{ limit: 'supervision', answer: true }], [{ limit: LIMIT_ID, answer: 'confirmed' }], [{ ...CONFIRMED[0], note: 'watched' }], [...CONFIRMED, { limit: 'supervision', answer: '' }],
+      [{ limit: 'supervision', answer: true }], [{ limit: LIMIT_ID, answer: 'confirmed' }], [{ ...CONFIRMED[0], note: 'watched' }],
+      [{ limit: 'highest_allowed_stage', answer: 'fits' }, { limit: 'supervision', answer: '' }],
+      // A limit's value, words and a row's id written as a code; a limit that is not one; a limit where the answer goes.
+      [{ limit: 'max_hard_open_sessions_per_7_days', answer: 'at_most_3_per_week' }], [{ limit: 'supervision', answer: 'a_parent_must_watch' }],
+      [{ limit: 'supervision', answer: 'a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5' }], [{ limit: 'favourite_colour', answer: 'fits' }],
+      [{ limit: 'fits', answer: 'supervision' }], [{ limit: 'supervision', answer: 'supervision' }], [{ limit: null, answer: 'fits' }],
     ]) {
-      expect(await refusal(link(acceptance, { assignment_id }, { confirmations }))).toEqual(refused('pilot_improvement_issues_confirmations_check'));
+      expect([confirmations, await refusal(link(acceptance, { assignment_id }, { confirmations }))])
+        .toEqual([confirmations, refused('pilot_improvement_issues_confirmations_check')]);
     }
-    await expect(link(acceptance, { assignment_id })).resolves.toEqual(expect.anything());
+    expect(await refusal(link(acceptance, { assignment_id }, { confirmations: [{ limit: 'supervision', answer: 'fits' }, { limit: 'supervision', answer: 'does_not_fit' }] })))
+      .toEqual(refused('pilot_improvement_issues_one_answer_for_each_limit'));
+    // All five limits, with each of the answers.
+    const all = Object.keys(LIMITS).map((limit, i) => ({ limit, answer: ['fits', 'does_not_fit', 'confirmed'][i % 3] }));
+    await expect(link(acceptance, { assignment_id }, { confirmations: all })).resolves.toEqual(expect.objectContaining({ confirmations: all }));
   });
 
   test('is never edited and never deleted by itself', async () => {
@@ -505,7 +523,7 @@ describe('when the athlete goes, no link is left and the deletion finishes', () 
     // Nothing is issued on a purged acceptance, under its token or under the old id.
     for (const athlete_id of [kept[0].athlete_id as string, ATHLETE]) {
       expect(await refusal(link(acceptances[0], { assignment_id: await assign() }, { athlete_id })))
-        .toEqual(refused(athlete_id === ATHLETE ? 'pilot_improvement_issues_acceptance_of_this_athlete' : 'pilot_improvement_issues_work_of_this_athlete'));
+        .toEqual(refused(athlete_id === ATHLETE ? 'pilot_improvement_issues_acceptance_of_this_athlete' : 'pilot_improvement_issues_live_athlete'));
     }
   });
 
@@ -513,11 +531,11 @@ describe('when the athlete goes, no link is left and the deletion finishes', () 
     const athlete = 'ath-id-race';
     await addAthlete(athlete);
     const [acceptance, assignment] = [await decide('drill', { athlete }), await assign({ athlete })];
-    await deletedLongAgo(athlete);
     const writer = await connect();
     try {
       await writer.query('begin');
       await link(acceptance, { assignment_id: assignment }, { athlete_id: athlete }, writer);
+      await deletedLongAgo(athlete);
       const purge = runCleanup(true);
       expect(await someoneWaits([await pidOf(writer), await pidOf(db)])).toBe(true);
       await writer.query('commit');
@@ -527,6 +545,52 @@ describe('when the athlete goes, no link is left and the deletion finishes', () 
     }
     expect(await left([acceptance])).toEqual([]);
     expect((await db.query('select 1 from pilot.athletes where athlete_id = $1', [athlete])).rows).toEqual([]);
+  });
+
+  // Were a deleted athlete let through, the issue would wait for the purge on the athlete's key while the purge waits for
+  // the acceptance, and the database would end one of them.
+  test('an issue that comes while the purge holds the athlete is refused, and the purge finishes at its first run', async () => {
+    const athlete = 'ath-id-held';
+    await addAthlete(athlete);
+    const [acceptance, assignment] = [await decide('drill', { athlete }), await assign({ athlete })];
+    await db.query(
+      `insert into pilot.accounts (account_id, role, organization_id, athlete_id, auth_provider) values ('acct-id-held', 'athlete', $1, $2, 'microsoft')`, [ORG, athlete]);
+    await deletedLongAgo(athlete);
+    const holder = await connect();
+    try {
+      // The purge locks the athlete, then their login: held here, it stops between the two.
+      await holder.query('begin');
+      await holder.query(`select 1 from pilot.accounts where account_id = 'acct-id-held' for update`);
+      const purge = runCleanup(true);
+      expect(await someoneWaits([await pidOf(holder), await pidOf(db)])).toBe(true);
+      // On the holder, with a limit: an issue that waited instead would otherwise wait for this test.
+      await holder.query('savepoint issue');
+      await holder.query(`set local lock_timeout = '3s'`);
+      expect(await refusal(link(acceptance, { assignment_id: assignment }, { athlete_id: athlete }, holder))).toEqual(refused('pilot_improvement_issues_live_athlete'));
+      await holder.query('rollback to savepoint issue');
+      await holder.query('commit');
+      expect(await purge).toEqual(expect.objectContaining({ event: 'retention.cleanup.completed', improvement_drafts_deidentified: 2 }));
+    } finally {
+      await holder.end();
+    }
+    expect((await db.query('select 1 from pilot.athletes where athlete_id = $1', [athlete])).rows).toEqual([]);
+  });
+
+  test('the key to the athlete takes the link by itself: with the keys to the work off and the acceptance under a token', async () => {
+    const acceptances = await issuedFor('ath-id-key');
+    await deletedLongAgo('ath-id-key');
+    await db.query('begin');
+    try {
+      await db.query('alter table pilot.improvement_issues drop constraint pilot_improvement_issues_assignment_fk, drop constraint pilot_improvement_issues_workout_fk');
+      await db.query(
+        `update pilot.improvement_drafts set athlete_id = $3, limit_rows = null, request_key = null, gap_id = null, decision_id = null,
+           created_at = date_trunc('day', created_at), deidentified_at = now() where organization_id = $1 and athlete_id = $2`, [ORG, 'ath-id-key', `anon_${randomUUID()}`]);
+      await db.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG, 'ath-id-key']);
+      expect((await db.query('select 1 from pilot.improvement_drafts where row_id = any($1::uuid[])', [acceptances])).rows.length).toBe(2);
+      expect(await left(acceptances)).toEqual([]);
+    } finally {
+      await db.query('rollback');
+    }
   });
 
   test('a link goes with the work it names, and the acceptance stays', async () => {
