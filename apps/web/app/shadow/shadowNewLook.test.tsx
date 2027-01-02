@@ -15,6 +15,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { LOOK_KEY } from '@/components/look/looks';
 import { resolveHandoff } from '@/server/pilot/shadowHandoff';
 import { validateShadowRequestInEveryForm } from '@/server/pilot/shadowRequestForms';
+import { PAIN_REPORT_HREF } from '@/src/shared/painReportLink';
 
 import ShadowChatPage from './page';
 
@@ -23,7 +24,7 @@ const mockEntry = new URLSearchParams('context=Gym%20floor');
 jest.mock('next/navigation', () => ({ useRouter: () => mockRouter, useSearchParams: () => mockEntry }));
 // The server's own check of a message comes in below; the database it can ask is not part of it.
 jest.mock('pg', () => ({ Pool: jest.fn(), types: { setTypeParser: jest.fn() } }));
-jest.mock('next/link', () => ({ __esModule: true, default: ({ children, href, className }: { children: ReactNode; href: string; className?: string }) => <a href={href} className={className}>{children}</a> }));
+jest.mock('next/link', () => ({ __esModule: true, default: ({ children, ...rest }: { children: ReactNode; href: string }) => <a {...rest}>{children}</a> }));
 
 const AT = '2026-12-28T12:00:00.000Z';
 const CHATS = [['c1', 'Where my jab goes', 'quick_round'], ['c2', 'Rope work', 'heavy_bag']].map(([conversationId, title, sessionType]) => ({ conversationId, title, athleteId: null, sessionType, createdAt: AT, updatedAt: AT }));
@@ -81,7 +82,7 @@ function told(box: HTMLElement) {
   while (walker.nextNode()) if (walker.currentNode.textContent?.trim()) words.push(`${walker.currentNode.parentElement?.tagName} ${walker.currentNode.textContent.replace(/\d\d:\d\d:\d\d/, 'then')}`);
   const offers = [...box.querySelectorAll('a, button, input, select, textarea, summary, [tabindex]')].map((one) => [
     one.tagName, one.getAttribute('role'), one.getAttribute('aria-label') ?? one.textContent?.replace(/\d\d:\d\d:\d\d/g, 'then'), one.getAttribute('href'), one.getAttribute('type'), one.getAttribute('placeholder'), one.getAttribute('aria-pressed'),
-    (one as HTMLInputElement).value, (one as HTMLInputElement).disabled, (one as HTMLInputElement).maxLength, one.getAttribute('aria-describedby')?.replace(/\W/g, ''),
+    (one as HTMLInputElement).value, (one as HTMLInputElement).disabled, (one as HTMLInputElement).maxLength, one.getAttribute('aria-describedby')?.replace(/m-[\da-f-]{36}/, '').replace(/\W/g, ''),
   ].join('|'));
   const notices = [...box.querySelectorAll('.badge, .stamp, [role="alert"], [role="status"], [role="log"], [aria-live], [title], section')].map((one) => `${one.tagName} ${one.getAttribute('role')} ${one.getAttribute('aria-live')} ${one.getAttribute('aria-label')} ${one.getAttribute('title')} ${(one.textContent ?? '').length}`);
   return { words, offers, notices, asked: [...asked] };
@@ -425,5 +426,64 @@ describe.each(['old', 'new'] as const)('where "Talk to someone about this" stand
     await then();
     expect(screen.getByText('Not answered')).toBeTruthy();
     expect(screen.queryByText('Talk to someone about this')).toBeNull();
+  });
+});
+
+// 8305327945, 8305580218: the pain report, one tap from the answer to an athlete's own pain. Who gets it is the server's to
+// say (chat/route.test.ts); the page draws it where the person to talk to is named, and sends nothing.
+describe('"Tell my coach"', () => {
+  const HAND = 'Bring this to your coach directly.';
+  const LINE = 'Opens the pain report. Nothing is sent until you save it.';
+  const PAIN = 'Personal pain, injury, and treatment questions require evaluation.';
+  const refused = { status: 400, success: false, state: 'filtered', response: PAIN, handoff: HAND, offerPainReport: true };
+  const button = () => screen.queryByRole('link', { name: 'Tell my coach' });
+
+  it('says and offers the same in both looks', async () => {
+    const seen = await bothWays({ role: 'athlete', chat: refused }, ask);
+    expect(seen.words).toEqual(expect.arrayContaining(['A Tell my coach', `P ${LINE}`]));
+  });
+
+  describe.each(['old', 'new'] as const)('in the %s look', (look) => {
+    it.each([
+      ['a refusal', refused],
+      ['an answer', { handoff: HAND, offerPainReport: true }],
+      ['no answer', { state: 'degraded', response: 'SHADOW could not answer.', handoff: HAND, offerPainReport: true }],
+    ])('stands in "Talk to someone about this", under the server\'s sentence, with %s', async (_what, chat) => {
+      await open(look, { role: 'athlete', chat });
+      await ask();
+      const link = button()!;
+      const block = screen.getByText('Talk to someone about this').parentElement!;
+      expect([...block.querySelectorAll('p, a')].map((one) => one.textContent)).toEqual([HAND, 'Tell my coach', LINE]);
+      // A link a keyboard reaches, in the size of the app's own targets, read out with the line under it.
+      expect(link.tabIndex).toBe(0);
+      expect(link.className).toContain('min-h-[var(--tap)]');
+      expect(document.getElementById(link.getAttribute('aria-describedby')!)?.textContent).toBe(LINE);
+    });
+
+    it('takes no word of the message along, keeps none, and sends nothing', async () => {
+      await open(look, { role: 'athlete', chat: refused });
+      const before = { ...window.localStorage };
+      await ask();
+      const sent = asked.length;
+      expect(button()!.getAttribute('href')).toBe(PAIN_REPORT_HREF);
+      expect(PAIN_REPORT_HREF).toBe('/athlete/dashboard?tab=my-dashboard&report=pain');
+      button()!.addEventListener('click', (event) => event.preventDefault());
+      fireEvent.click(button()!);
+      await settle();
+      expect(asked).toHaveLength(sent);
+      expect({ ...window.localStorage }).toEqual(before);
+      expect(window.sessionStorage).toHaveLength(0);
+    });
+
+    it('is not there when the server did not send it, nor in a saved chat opened again', async () => {
+      await open(look, { role: 'athlete', chat: { ...refused, offerPainReport: undefined } });
+      await ask();
+      expect(screen.getByText(HAND)).toBeTruthy();
+      expect(button()).toBeNull();
+      await open(look, { role: 'athlete', open: [TALK[0], said('last', PAIN, { responseState: 'filtered', handoff: HAND })] });
+      await press(/^Where my jab goes/);
+      expect(screen.getByText(HAND)).toBeTruthy();
+      expect(button()).toBeNull();
+    });
   });
 });

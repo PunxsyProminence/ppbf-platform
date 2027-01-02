@@ -40,6 +40,7 @@ import {
 import { formatGymClock24, formatGymDateShort } from '@/src/lib/gymTime';
 import { roleWords } from '@/src/shared/roleWords';
 import { researchQuestionKey } from '@/src/shared/researchQuestionKey';
+import { PAIN_REPORT_HREF } from '@/src/shared/painReportLink';
 import {
   SHADOW_MESSAGE_TOO_LONG_RESPONSE,
   isShadowMessageTooLong,
@@ -81,6 +82,9 @@ interface ShadowMessage {
   evidenceNotice?: string;
   researchFiled?: boolean;
   handoff?: string;
+  // "Tell my coach" under the hand-over. Live only: it is not saved with the
+  // message, so a reopened chat does not show it.
+  offerPainReport?: boolean;
   citations?: ShadowDisplayCitation[];
 }
 
@@ -104,6 +108,7 @@ interface ShadowAIResult {
   evidenceNotice?: string;
   researchFiled?: boolean;
   handoff?: string;
+  offerPainReport?: boolean;
   citations?: ShadowDisplayCitation[];
   unlockHints?: ShadowUnlockHint[];
 }
@@ -160,6 +165,8 @@ class ShadowApiError extends Error {
     readonly safeMessage: string,
     /** Who to go to, where the server said so with its refusal. */
     readonly handoff?: string,
+    /** The server's own-pain finding, sent with its refusal: see ShadowMessage. */
+    readonly offerPainReport?: boolean,
   ) {
     super(safeMessage);
     this.name = 'ShadowApiError';
@@ -272,6 +279,7 @@ async function fetchShadowAI(
       res.status,
       payload?.response || payload?.error || 'SHADOW could not process that request.',
       payload?.handoff,
+      payload?.offerPainReport,
     );
   }
   if (!payload?.state) {
@@ -1052,7 +1060,7 @@ function ShadowChatPageContent() {
     return '';
   }
 
-  function addMessage(type: 'user' | 'shadow', text: string, meta?: Partial<Pick<ShadowMessage, 'id' | 'tier' | 'profileTier' | 'modelUsed' | 'isAsync' | 'jobId' | 'state' | 'feedbackEligible' | 'evidenceTier' | 'evidenceAlsoCites' | 'evidenceBadge' | 'evidenceNotice' | 'researchFiled' | 'handoff' | 'citations'>>) {
+  function addMessage(type: 'user' | 'shadow', text: string, meta?: Partial<Pick<ShadowMessage, 'id' | 'tier' | 'profileTier' | 'modelUsed' | 'isAsync' | 'jobId' | 'state' | 'feedbackEligible' | 'evidenceTier' | 'evidenceAlsoCites' | 'evidenceBadge' | 'evidenceNotice' | 'researchFiled' | 'handoff' | 'offerPainReport' | 'citations'>>) {
     const newMessage: ShadowMessage = {
       id: createMessageId(),
       type,
@@ -1540,6 +1548,7 @@ function ShadowChatPageContent() {
       evidenceNotice: data.evidenceNotice,
       researchFiled: data.researchFiled === true,
       handoff: data.handoff,
+      offerPainReport: data.offerPainReport,
       // The server has always computed and returned these; the client dropped
       // them on the floor, so evidence-backed answers showed no receipts.
       citations: data.citations,
@@ -1717,7 +1726,7 @@ function ShadowChatPageContent() {
       addMessage(
         'shadow',
         error.safeMessage,
-        { state: error.status >= 500 ? 'degraded' : 'filtered', evidenceTier: NO_SERVER_EVIDENCE_TIER, handoff: error.handoff },
+        { state: error.status >= 500 ? 'degraded' : 'filtered', evidenceTier: NO_SERVER_EVIDENCE_TIER, handoff: error.handoff, offerPainReport: error.offerPainReport },
       );
       return;
     }
@@ -1777,6 +1786,16 @@ function ShadowChatPageContent() {
         <p className={`mt-[var(--s2)] max-w-[66ch] text-[16px] leading-[1.6] text-[color:var(--bone-300)]${words}`}>
           {msg.handoff}
         </p>
+        {msg.offerPainReport ? (
+          <div className="mt-[var(--s3)]">
+            <Link href={PAIN_REPORT_HREF} className="btn min-h-[var(--tap)]" aria-describedby={`pain-report-${msg.id}`}>
+              Tell my coach
+            </Link>
+            <p id={`pain-report-${msg.id}`} className={`mt-[var(--s2)] max-w-[66ch] text-[16px] leading-[1.6] text-[color:var(--bone-300)]${words}`}>
+              Opens the pain report. Nothing is sent until you save it.
+            </p>
+          </div>
+        ) : null}
       </div>
     );
   };
