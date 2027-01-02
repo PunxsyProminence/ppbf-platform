@@ -37,6 +37,8 @@ const number = (value: unknown): number => (typeof value === 'number' && Number.
 const whole = (value: unknown): number => (Number.isInteger(value) ? number(value) : unknown());
 const yesOrNo = (value: unknown): boolean => (typeof value === 'boolean' ? value : unknown());
 const wordOf = <T,>(words: Readonly<Record<string, T>>, code: unknown): T => (typeof code === 'string' && Object.hasOwn(words, code) ? words[code] : unknown());
+/** A text someone typed, with a full stop if it has no end of its own. */
+const ended = (words: string) => (/[.!?]$/.test(words.trim()) ? words.trim() : `${words.trim()}.`);
 const sentence = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;
 
 type NameOf = (lineage: unknown) => string;
@@ -87,7 +89,7 @@ const NOT_KNOWN: Words<Extract<EarlierStanding, { state: 'not_known' }>['why']> 
   some_work_names_no_option: 'Some earlier work does not say what was used.',
   some_work_names_no_level: 'Some earlier work with it does not say the level.',
   done_in_a_workout: 'It was a step of a workout that is in earlier work.',
-  done_at_a_level_no_longer_held: 'Earlier work used it at a level it no longer has.',
+  done_at_a_level_no_longer_held: (from) => `Earlier work with it was at a level it no longer has: ${counts(from) || unknown()}.`,
   some_work_names_a_workout_no_longer_held: 'Some earlier work was a workout your gym no longer has, and this may have been in it.',
   some_work_has_a_step_in_words: 'Some earlier work was a workout with a step typed in words, which may have been this.',
 };
@@ -99,8 +101,8 @@ const GYM: Words<GymStanding> = {
   cannot_be_picked: (from) => `Your gym does not run it, and it cannot be brought in${from.hidden === false ? ', because it is not the current version' : ''}.`,
 };
 const PAST: Words<PastLimit['limit']> = {
-  highest_allowed_stage: (from) => `The highest stage set is “${wordOf(CONTACT, from.highestAllowedStage)}”. This is “${wordOf(CONTACT, from.optionLevel)}”.`,
-  max_hard_open_sessions_per_7_days: (from) => `The limit is at most ${whole(from.most)} ${SEVEN_DAYS}. With this, it would be passed.`,
+  highest_allowed_stage: (from) => `The highest stage set is “${wordOf(CONTACT, from.highestAllowedStage)}”. This is ${from.atLeast ? 'at least ' : ''}“${wordOf(CONTACT, from.optionLevel)}”.`,
+  max_hard_open_sessions_per_7_days: (from) => `The limit is at most ${whole(from.most)} ${SEVEN_DAYS}. With this, there would be more.`,
   heat_exposure_minutes_per_session: `A coach said it does not fit “${LIMIT_LABELS.heat_exposure_minutes_per_session}”.`,
   supervision: `A coach said it does not fit “${LIMIT_LABELS.supervision}”.`,
 };
@@ -119,8 +121,8 @@ const NOTES: Words<GatherNote['note']> = {
   linked_drill_has_no_current_version: 'One or more drills linked as an easier or harder option have no current version, so they were not brought in.',
   linked_drill_hidden: 'One or more drills linked as an easier or harder option are hidden in the Drill Library, so they were not brought in.',
   no_demand_level_above: (from) => `There is no level above ${wordOf(LEVELS, from.demandLevel)}.`,
-  next_demand_level_not_on_drill: (from, nameOf) => `${sentence(nameOf(from.lineage)).slice(0, -1)} has no level ${wordOf(LEVELS, from.demandLevel)}.`,
-  next_demand_level_hidden: (from) => `The next level up, ${wordOf(LEVELS, from.demandLevel)}, was not brought in: the drill is hidden in the Drill Library.`,
+  next_demand_level_not_on_drill: (from) => `The drill you picked, version ${whole(from.version)}, has no level ${wordOf(LEVELS, from.demandLevel)}.`,
+  next_demand_level_hidden: (from) => `The next level up, ${wordOf(LEVELS, from.demandLevel)}, was not added: the drill you picked is hidden in the Drill Library.`,
   earlier_work_not_read_yet: 'This athlete’s earlier work was not read.',
   earlier_work_cannot_be_identified: 'Which work was done for this cannot be identified.',
   earlier_work_names_no_option: (from) => `${records(from)} on this: what was used is not recorded.`,
@@ -129,7 +131,7 @@ const NOTES: Words<GatherNote['note']> = {
   earlier_work_planned_or_not_delivered: (from) => `${records(from)} on this: planned, or not delivered.`,
   earlier_work_option_no_longer_held: (from) => `${records(from)} on this: of a version or level your gym no longer has.`,
   earlier_work_step_in_words: (from) => `${records(from)} on this: of a workout with a step typed in words, which may have been any drill.`,
-  newer_version_level_not_on_drill: (from, nameOf) => `The newer version of ${nameOf(from.lineage)} has no ${from.demandLevel === null ? 'form without a level' : `level ${wordOf(LEVELS, from.demandLevel)}`}, so it is not listed.`,
+  newer_version_level_not_on_drill: (from, nameOf) => `Version ${whole(from.version)} of ${nameOf(from.lineage)} has no ${from.demandLevel === null ? 'form without a level' : `level ${wordOf(LEVELS, from.demandLevel)}`}, so nothing newer is listed for that.`,
   harder_option_not_used_for_energy: 'The drill you picked for something harder was not used: energy has none.',
 };
 const STOPPED: Readonly<Record<Extract<ImprovementLimitsResult, { kind: 'stopped' }>['reason'], string>> = {
@@ -180,8 +182,11 @@ function earlierLine(earlier: Row): string {
   if (earlier.state === 'not_tried_yet') return `${COPIED_WORDS.not_tried_yet}.`;
   if (earlier.state === 'recorded') return `Earlier work with it: ${counts(earlier) || unknown()}.`;
   if (earlier.state !== 'not_known') return unknown();
+  const why = say(NOT_KNOWN, earlier.why, earlier, unknown);
+  // Done, and at which of its levels today nobody can say.
+  if (earlier.why === 'done_at_a_level_no_longer_held') return why;
   const own = 'delivered' in earlier ? counts(earlier) : '';
-  return `Whether it was done before is not known. ${say(NOT_KNOWN, earlier.why, earlier, unknown)}${own && ` Recorded for it by itself: ${own}.`}`;
+  return `Whether it was done before is not known. ${why}${own && ` Recorded for it by itself: ${own}.`}`;
 }
 
 /** The whole answer in words, or null for one this screen does not know: it is then never drawn. */
@@ -204,7 +209,9 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
   const drills = rows(body.drills).map((drill) => ({ drill, held: drill.held === null ? null : row(drill.held) }));
   const gymRules = new Map(rows(body.gymStopRules).map((rule) => [text(rule.id), text(rule.text)]));
   const heldAt = (from: Row) => (drills.find(({ drill }) => drill.lineage === from.lineage && drill.version === from.version && drill.level === from.demandLevel) ?? unknown()).held;
-  const nameOf: NameOf = (lineage) => text(drills.find(({ drill, held }) => drill.lineage === text(lineage) && held !== null)?.held?.name ?? 'another drill');
+  // By the newest version on the list: a drill can be renamed between two.
+  const nameOf: NameOf = (lineage) => text(drills.filter(({ drill, held }) => drill.lineage === text(lineage) && held !== null)
+    .sort((x, y) => whole(y.drill.version) - whole(x.drill.version))[0]?.held?.name ?? 'another drill');
   const stopRules = (held: Row | null): string[] => {
     if (held === null) return ['Not known: your gym no longer has this version.'];
     const own = (Array.isArray(held.stopRules) ? held.stopRules : unknown()).map((rule) => written(rule)).filter(Boolean);
@@ -217,13 +224,16 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
 
   const stepInWords = (step: Row): Part => {
     const title = `Step ${whole(step.ordinal)}: `;
-    if (step.drill === null) return { title: `${title}typed in words`, lines: ['The app cannot check it. Open the workout to read it.'], stopRules: ['Not known: this step names no drill.'] };
+    if (step.drill === null) return { title: `${title}${yesOrNo(step.typed) ? 'typed in words' : 'no drill named'}`, lines: ['The app cannot check it. Open the workout to read it.'], stopRules: ['Not known: this step names no drill.'] };
     const drill = row(step.drill);
     const held = heldAt(drill);
-    const contact = held && [held.contactLevel, ...(held.atLevel === null ? [] : [row(held.atLevel).contactLevel])].map((each) => wordOf(CONTACT, each));
+    // One the contact scale does not have is not known, as the limits' check takes it.
+    const contact = held && [held.contactLevel, ...(held.atLevel === null ? [] : [row(held.atLevel).contactLevel])].map((each) => (Object.hasOwn(CONTACT, text(each)) ? wordOf(CONTACT, each) : 'not known'));
+    // The drill has levels, and this workout picks none of them.
+    const unset = drill.demandLevel === null && rows(drill.levelMarks).length > 0;
     return {
-      title: `${title}${held ? text(held.name) : 'a drill your gym no longer has'}, version ${whole(drill.version)}, ${levelOf(drill.demandLevel) ?? 'no level'}`,
-      lines: [`Contact: ${contact ? [...new Set(contact)].join('; at this level, ') : 'not known'}.`, asks(held), ...factLines(drill)].filter(Boolean),
+      title: `${title}${held ? text(held.name) : 'a drill your gym no longer has'}, version ${whole(drill.version)}, ${levelOf(drill.demandLevel) ?? (unset ? 'level not set in this workout' : 'no level')}`,
+      lines: [`Contact${unset ? ' of the drill itself' : ''}: ${contact ? [...new Set(contact)].join('; at this level, ') : 'not known'}.${unset ? ' A level can have more contact, and more stop rules.' : ''}`, asks(held), ...factLines(drill)].filter(Boolean),
       stopRules: stopRules(held),
     };
   };
@@ -239,6 +249,11 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
     const passed = rows(limits.pastLimits);
     // An option in the wrong one of the two lists is not an answer the route gives.
     if (reasons.length === 0 || (passed.length > 0) !== past) unknown();
+    // A step's name is the one it has in this workout.
+    const named: NameOf = (lineage) => {
+      const step = workout && rows(workout.steps).map((each) => each.drill as Row | null).find((each) => each?.lineage === lineage);
+      return text((step && heldAt(step)?.name) ?? nameOf(lineage));
+    };
     const current = option.currentVersion === null ? null : whole(option.currentVersion);
     return {
       key: text(option.key),
@@ -248,11 +263,12 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
         // A hidden drill has no current version in the list either: hidden is what is said of it.
         current === null ? (drill && drill.hidden !== false ? '' : 'It has no current version.') : current === identity.version ? '' : `The current version is ${current}.`,
         `Contact${workout ? ', the most in any step' : ''}: ${limits.contactLevel === 'not_known' ? 'not known' : wordOf(CONTACT, limits.contactLevel)}.`,
-        ...passed.map((each) => say(PAST, each.limit, each, unknown)),
+        // With a part whose contact is not known, the level is only the most among the others.
+        ...passed.map((each) => say(PAST, each.limit, { ...each, atLeast: limits.contactLevel === 'not_known' }, unknown)),
         restrictionLine(restriction, option.spars),
         ...rows(limits.notOrdered).map((each) => say(NOT_CHECKED, each.reason, each, unknown)),
         ...(drill ? [asks(held), ...factLines(drill)] : [yesOrNo(workout!.requiresCoachAuthorization) ? 'Coach authorization required.' : '']),
-        `Why it is here: ${reasons.map((each) => say(REASONS, each.via, each, nameOf)).join(' ')}`,
+        `Why it is here: ${reasons.map((each) => say(REASONS, each.via, each, named)).join(' ')}`,
         earlierLine(row(option.earlier)),
       ].filter(Boolean),
       stopRules: drill ? stopRules(held) : null,
@@ -267,6 +283,7 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
   const all = [...rows(body.options), ...rows(body.pastALimit)];
 
   const limitsNow = row(body.limits);
+  if (Object.keys(limitsNow).length !== Object.keys(LIMITS).length) unknown();
   const limitLines = Object.entries(LIMITS).map(([limit, { name, value }]): Line => {
     const now = row(limitsNow[limit]);
     const state = now.row === 'not_set' ? 'not set' : now.row === 'not_read' ? 'could not be read'
@@ -283,13 +300,13 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
     made: `This list was made on ${made}. Limits, holds and restrictions are as read on ${formatGymDateTime(readAt) ?? unknown()}.`,
     warnings: [
       hold === 'unreadable' ? 'Whether this athlete is under a training hold could not be read. Do not read this as “no hold”.'
-        : hold === null ? '' : `Training hold on ${wordOf(HOLDS, hold.scope)}. ${text(hold.athlete_explanation)}${written(hold.lift_condition_text, ' To lift it: ')}`,
+        : hold === null ? '' : `Training hold on ${wordOf(HOLDS, hold.scope)}. ${ended(text(hold.athlete_explanation))} ${ended(written(hold.lift_condition_text, 'To lift it: ') || 'What lifts it is not written down. Ask whoever placed the hold')}`,
       restriction === 'unreadable' ? 'Whether this athlete has a medical restriction could not be read. Do not read this as “none”.'
         : restriction === null ? '' : text(row(body.restriction).message),
     ].filter(Boolean),
     limits: [
       ...askFor, ...limitLines,
-      ...(changed.length > 0 ? [{ text: `Set or ended since this list was made: ${changed.join('; ')}.` }] : []),
+      ...(changed.length > 0 ? [{ text: `Set or ended since this list was made: ${changed.join('; ')}. The options were checked against the limits as they were then. Press “Show options” for a new list.` }] : []),
       ...(['heat_exposure_minutes_per_session', 'supervision'].some((limit) => !['not_set', 'not_read'].includes(text(row(limitsNow[limit]).row)))
         ? [{ text: 'The app cannot check an option against heat or supervision. The limit is here, above the list.' }] : []),
     ],

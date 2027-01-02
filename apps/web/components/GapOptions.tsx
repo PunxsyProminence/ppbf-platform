@@ -18,7 +18,7 @@ import { refusalWords } from '@/src/lib/serverRefusalWords';
 const ROUTE = '/api/pilot/shadow/options';
 const ASKING = 'Making the list...';
 const NO_ANSWER = 'No list came back. Press “Show options” again to ask for the same list.';
-const NOT_READ = 'The list could not be read, so it is not shown. Press “Show options” again.';
+const NOT_READ = 'The list could not be read, so it is not shown. Reload the page.';
 const SIGN_IN_ENDED = 'Your sign-in has ended. Sign in again, then reload.';
 const NOT_FOUND = 'This athlete could not be found, or your access to their work has ended. Reload to check.';
 const PICK_AGAIN = 'That page does not know which athlete this is. Pick the athlete again there.';
@@ -32,6 +32,9 @@ type Asked = { phase: 'idle' | 'asking' } | { phase: 'said'; line: string } | { 
 type Listed = Extract<DrawnAnswer, { kind: 'listed' }>;
 
 const SMALL = 't-body text-[color:var(--bone-200)]';
+// As the start-day control beside it: readable on the page's leather, and tall enough to tap.
+const LABEL = { color: 'var(--bone-200)' };
+const TAP = { minHeight: 'var(--tap)' };
 const HEAD = 't-body mt-[var(--s3)] font-semibold text-[color:var(--bone-100)]';
 
 /** A card of its own for each athlete and gap, so nothing asked for one is ever shown for another. */
@@ -64,6 +67,7 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
   }
 
   async function show() {
+    inFlight.current?.abort();
     const controller = new AbortController();
     inFlight.current = controller;
     key.current ??= `options-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
@@ -73,7 +77,7 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
       body: JSON.stringify({
         athleteId, gapId, requestKey: key.current,
         target: target === ENERGY ? { kind: 'energy' } : { kind: 'behaviour', behaviourKey: target.slice(BEHAVIOUR.length) },
-        harderThan: harder && harderThan !== '' ? JSON.parse(harderThan) : null,
+        harderThan: harderThan === '' ? null : JSON.parse(harderThan),
       }),
     }, controller.signal);
     if (controller.signal.aborted) return;
@@ -83,7 +87,7 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
     const say = (line: string) => setAsked({ phase: 'said', line });
     // A 404 with no code is the athlete; with one, it is the gap or the drill, in the server's own words.
     const ended = answer.status === 401 || answer.status === 403 || (answer.status === 404 && answer.body.code === undefined);
-    if (ended) { setDrills([]); say(answer.status === 401 ? SIGN_IN_ENDED : NOT_FOUND); return; }
+    if (ended) { setDrills([]); setHarder(false); setHarderThan(''); say(answer.status === 401 ? SIGN_IN_ENDED : NOT_FOUND); return; }
     if (answer.status !== 200) { say(refusalWords({ status: answer.status, error: answer.body.error })); return; }
     const drawn = optionsInWords(answer.body, new Date());
     if (!drawn || (drawn.kind === 'listed' && drawn.athleteId !== athleteId)) { say(NOT_READ); return; }
@@ -93,14 +97,15 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
 
   const names = Array.isArray(behaviours) ? (behaviours as readonly BehaviourChoice[]) : [];
   const canPickHarder = target !== '' && target !== ENERGY && drills.length > 0;
-  const ready = target !== '' && asked.phase !== 'asking' && (!harder || harderThan !== '');
+  const ready = target !== '' && (!harder || harderThan !== '');
+  const asking = asked.phase === 'asking';
   const answer = asked.phase === 'done' ? asked.answer : null;
   return (
     <div data-surface="kiosk" data-testid="gap-options">
       <h3 className={HEAD}>Options to work on</h3>
       <div className="field mt-[var(--s2)]">
-        <label className="t-label" htmlFor={`${id}-target`}>What to work on, for {gapName}</label>
-        <select id={`${id}-target`} className="select" value={target} aria-describedby={`${id}-names`}
+        <label className="t-label" style={LABEL} htmlFor={`${id}-target`}>What to work on</label>
+        <select id={`${id}-target`} className="select" style={TAP} value={target} aria-label={`What to work on: ${gapName}`} aria-describedby={`${id}-names`}
           onChange={(event) => { anotherQuestion(); setDrills([]); setHarder(false); setHarderThan(''); setTarget(event.target.value); }}>
           <option value="">Pick one</option>
           <option value={ENERGY}>Energy</option>
@@ -114,13 +119,13 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
       {canPickHarder ? (
         <div className="field">
           <label className={`${SMALL} flex min-h-[var(--tap)] items-center gap-[var(--s2)]`}>
-            <input type="checkbox" checked={harder} onChange={(event) => { anotherQuestion(); setHarderThan(''); setHarder(event.target.checked); }} />
+            <input type="checkbox" aria-label={`Look for something harder than a drill the athlete does now: ${gapName}`} checked={harder} onChange={(event) => { anotherQuestion(); setHarderThan(''); setHarder(event.target.checked); }} />
             Look for something harder than a drill the athlete does now
           </label>
           {harder ? (
             <>
-              <label className="t-label" htmlFor={`${id}-harder`}>The drill and level now</label>
-              <select id={`${id}-harder`} className="select" value={harderThan} onChange={(event) => { anotherQuestion(); setHarderThan(event.target.value); }}>
+              <label className="t-label" style={LABEL} htmlFor={`${id}-harder`}>The drill and level now</label>
+              <select id={`${id}-harder`} className="select" style={TAP} value={harderThan} aria-label={`The drill and level now: ${gapName}`} onChange={(event) => { anotherQuestion(); setHarderThan(event.target.value); }}>
                 <option value="">Pick one</option>
                 {drills.map((each) => <option key={each.sent} value={each.sent}>{each.words}</option>)}
               </select>
@@ -128,12 +133,13 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
           ) : null}
         </div>
       ) : null}
-      <button type="button" className="btn btn--ghost mt-[var(--s2)]" disabled={!ready} aria-label={`Show options: ${gapName}`} onClick={() => { void show(); }}>
+      {/* Not `disabled` while it asks: the keyboard would lose its place on the page. */}
+      <button type="button" className="btn btn--ghost mt-[var(--s2)]" disabled={!ready} aria-disabled={asking} aria-label={`Show options: ${gapName}`} onClick={() => { if (!asking) void show(); }}>
         Show options
       </button>
       {/* On the card from the start, so a screen reader is already listening when a line is written into it. */}
       <p role="status" className={`${SMALL} mt-[var(--s2)]`}>
-        {asked.phase === 'asking' ? ASKING : asked.phase === 'said' ? asked.line
+        {asking ? ASKING : asked.phase === 'said' ? asked.line
           : answer?.kind === 'stopped' ? answer.line : answer ? 'The list is below.' : ''}
       </p>
       {answer?.kind === 'stopped' ? (
@@ -147,8 +153,9 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
   );
 }
 
+const linkWords = (href: string) => (href === '/coach/drills' ? 'Open the Drill Library' : 'Where it is set');
 function asLine({ text, href }: Line) {
-  return <p key={text} className={SMALL}>{text}{href ? <> <Link className="underline" href={href}>{href === '/coach/drills' ? 'Open the Drill Library' : 'Where it is set'}</Link></> : null}</p>;
+  return <p key={text} className={SMALL}>{text}{href ? <> <Link className="underline" href={href} aria-label={`${linkWords(href)}: ${text}`}>{linkWords(href)}</Link></> : null}</p>;
 }
 
 function OptionsList({ list }: Readonly<{ list: Listed }>) {
@@ -156,16 +163,16 @@ function OptionsList({ list }: Readonly<{ list: Listed }>) {
     <div className="mt-[var(--s3)] space-y-[var(--s2)]">
       <p className={SMALL}>{list.made}</p>
       {list.warnings.map((text) => <p key={text} className="t-body font-semibold text-[color:var(--bone-100)]">{text}</p>)}
-      <h4 className={HEAD}>This athlete’s limits, set by a coach</h4>
+      <h4 className={HEAD}>This athlete’s limits</h4>
       {list.limits.map(asLine)}
       <p className={SMALL}>{PICK_AGAIN}</p>
       <h4 className={HEAD}>Options</h4>
       <p className={SMALL}>Listed by name. This is not a ranking.</p>
-      {list.options.length === 0 ? <p className={SMALL}>{list.pastALimit.length > 0 ? 'Every option passes a limit. They are below.' : 'Nothing was found for this.'}</p> : list.options.map(asOption)}
+      {list.options.length === 0 ? <p className={SMALL}>{list.pastALimit.length > 0 ? 'Every option goes over a limit. They are below.' : 'Nothing was found for this.'}</p> : list.options.map(asOption)}
       {list.pastALimit.length > 0 ? (
         <>
           <h4 className={HEAD}>{COPIED_WORDS.past_a_limit}</h4>
-          <p className={SMALL}>The limit it passes is said on each. Being past a limit does not stop a coach choosing it.</p>
+          <p className={SMALL}>Each one says which limit it goes over. That does not stop a coach choosing it.</p>
           {list.pastALimit.map(asOption)}
         </>
       ) : null}

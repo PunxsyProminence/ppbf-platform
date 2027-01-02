@@ -10,8 +10,6 @@ import { Activity, type ComponentProps } from 'react';
 
 import { GapOptions } from './GapOptions';
 
-jest.mock('@/src/server/pilot/db', () => ({}));
-
 type Row = Record<string, unknown>;
 const CAPS = '/coach/sparring-exposure#sparring-caps';
 const LIMITS = '/coach/sparring-exposure#athlete-limits';
@@ -53,13 +51,13 @@ const props = (over: Partial<ComponentProps<typeof GapOptions>> = {}) => ({ athl
 const card = (over = {}) => render(<GapOptions {...props(over)} />);
 const button = () => screen.getByRole('button', { name: 'Show options: Made-up gap' });
 const press = () => act(async () => { fireEvent.click(button()); });
-const TARGET = 'What to work on, for Made-up gap';
+const TARGET = 'What to work on: Made-up gap';
 const pick = (value: string, label = TARGET) => act(async () => { fireEvent.change(screen.getByLabelText(label), { target: { value } }); });
 const status = () => screen.getByRole('status').textContent;
 /** The option's name of each heading: every drill here is at Standard (B). */
 const shown = () => screen.queryAllByRole('article').map((each) => within(each).getAllByRole('heading')[0].textContent!.replace(/, Standard \(B\)$/, ''));
-const HARDER = 'Look for something harder than a drill the athlete does now';
-const NOW = 'The drill and level now';
+const HARDER = 'Look for something harder than a drill the athlete does now: Made-up gap';
+const NOW = 'The drill and level now: Made-up gap';
 const LOST = 'No list came back. Press “Show options” again to ask for the same list.';
 
 test('nothing is asked until a target is picked and the button pressed; then one request, with this athlete, gap and target', async () => {
@@ -69,9 +67,12 @@ test('nothing is asked until a target is picked and the button pressed; then one
   expect(asked).toEqual([]);
   await press();
   expect(asked.map(({ body }) => body)).toEqual([{ athleteId: 'ath-1', gapId: 'gap-1', target: { kind: 'behaviour', behaviourKey: 'bk_slip' }, harderThan: null, requestKey: expect.stringMatching(/^options-[0-9a-f]{32}$/) }]);
-  expect([status(), (button() as HTMLButtonElement).disabled]).toEqual(['Making the list...', true]);
+  // It keeps the keyboard's place while it asks, and another press does nothing.
+  button().focus();
+  await press();
+  expect([status(), button().getAttribute('aria-disabled'), document.activeElement === button(), asked.length]).toEqual(['Making the list...', 'true', true, 1]);
   await asked[0].reply(200, list(['Zig', 'Able']));
-  expect([status(), shown(), (button() as HTMLButtonElement).disabled]).toEqual(['The list is below.', ['Able', 'Zig'], false]);
+  expect([status(), shown(), button().getAttribute('aria-disabled')]).toEqual(['The list is below.', ['Able', 'Zig'], 'false']);
 });
 
 test('energy is asked for as energy, and a request can be for no gap', async () => {
@@ -89,15 +90,38 @@ test('the list, as a coach reads it: limits with their links, no ranking, each o
   await press();
   await asked[0].reply(200, list(['Able'], { pastALimit: [past('Round')], notes: [{ note: 'uncoded_drills', count: 3 }], hold: 'unreadable' }));
   const headings = screen.getAllByRole('heading').map((each) => each.textContent);
-  expect(headings).toEqual(['Options to work on', 'This athlete’s limits, set by a coach', 'Options', 'Able, Standard (B)', 'Past a limit a coach set', 'Round, Standard (B)', 'About this list']);
+  expect(screen.getAllByRole('heading').map((each) => each.tagName)).toEqual(['H3', 'H4', 'H4', 'H5', 'H4', 'H5', 'H4']);
+  expect(headings).toEqual(['Options to work on', 'This athlete’s limits', 'Options', 'Able, Standard (B)', 'Past a limit a coach set', 'Round, Standard (B)', 'About this list']);
   expect(screen.getByText('Listed by name. This is not a ranking.')).toBeVisible();
   expect(screen.getByText('Whether this athlete is under a training hold could not be read. Do not read this as “no hold”.')).toBeVisible();
   expect(screen.getAllByRole('link').map((each) => [each.textContent, each.getAttribute('href')])).toEqual([
     ...[LIMITS, LIMITS, LIMITS, CAPS, CAPS].map((href) => ['Where it is set', href]), ['Open the Drill Library', '/coach/drills']]);
+  expect(screen.getByRole('link', { name: 'Where it is set: Supervision the coach requires: not set' })).toBeVisible();
+  expect(screen.getByText(/^This list was made on November 2, 2026 at 12:04 PM\./)).toBeVisible();
+  expect(screen.getByText('Each one says which limit it goes over. That does not stop a coach choosing it.')).toBeVisible();
   expect(screen.getByText('That page does not know which athlete this is. Pick the athlete again there.')).toBeVisible();
-  for (const [at, name] of ['Able', 'Round'].entries()) expect(within(screen.getAllByRole('article')[at]).getByRole('list')).toHaveTextContent(`Stop rule of ${name}`);
+  for (const [at, name] of ['Able', 'Round'].entries()) {
+    const drawn = within(screen.getAllByRole('article')[at]);
+    expect(drawn.getByRole('list')).toHaveTextContent(`Stop rule of ${name}`);
+    expect(drawn.getByText('Your gym runs it.')).toBeVisible();
+    expect(drawn.getByText(name === 'Able' ? 'Contact: No contact.' : 'Contact: Open sparring.')).toBeVisible();
+  }
   // Nothing on it is folded away.
   expect(document.querySelector('details, [hidden], [aria-hidden="true"]')).toBeNull();
+});
+
+test('a workout: each step has its own heading and its own stop rules', async () => {
+  const facts = option('Able').drill as Row;
+  const workout = option('Made-up workout', { identity: { kind: 'workout', lineage: 'w', version: 1, demandLevel: null }, drill: null, workout: { requiresCoachAuthorization: false, steps: [
+    { ordinal: 1, typed: false, drill: { lineage: 'Able', version: 1, demandLevel: 'B', ...facts } }, { ordinal: 2, typed: true, drill: null }] } });
+  card();
+  await pick('energy');
+  await press();
+  await asked[0].reply(200, { ...list(['Able']), options: [workout] });
+  const drawn = within(screen.getByRole('article'));
+  expect(drawn.getAllByRole('heading').map((each) => each.textContent)).toEqual(['Made-up workout', 'Step 1: Able, version 1, Standard (B)', 'Step 2: typed in words']);
+  expect(drawn.getAllByRole('list').map((each) => each.textContent)).toEqual(['Stop rule of Able', 'Not known: this step names no drill.']);
+  expect(drawn.getByText('The app cannot check it. Open the workout to read it.')).toBeVisible();
 });
 
 test('an empty list, and one where every option passes a limit, say so', async () => {
@@ -108,7 +132,7 @@ test('an empty list, and one where every option passes a limit, say so', async (
   expect(screen.getByText('Nothing was found for this.')).toBeVisible();
   await press();
   await asked[1].reply(200, list([], { pastALimit: [past('Round')] }));
-  expect(screen.getByText('Every option passes a limit. They are below.')).toBeVisible();
+  expect(screen.getByText('Every option goes over a limit. They are below.')).toBeVisible();
 });
 
 test('a stop: what is missing and where it is set, and no option', async () => {
@@ -117,7 +141,7 @@ test('a stop: what is missing and where it is set, and no option', async () => {
   await press();
   await asked[0].reply(200, STOPPED);
   expect([status(), shown()]).toEqual(['No options yet. A limit is not set for this athlete, who is under 18.', []]);
-  expect(screen.getByText(/^Supervision the coach requires: not set\./)).toContainElement(screen.getByRole('link', { name: 'Where it is set' }));
+  expect(screen.getByText(/^Supervision the coach requires: not set\./)).toContainElement(screen.getByRole('link', { name: 'Where it is set: Supervision the coach requires: not set.' }));
   expect(screen.getByText('That page does not know which athlete this is. Pick the athlete again there. Then come back and press “Show options” again.')).toBeVisible();
 });
 
@@ -128,7 +152,7 @@ test('after a lost answer, or a server that failed, the same question is asked w
   await asked[0].lose();
   expect([status(), shown()]).toEqual([LOST, []]);
   await press();
-  await asked[1].reply(503, { error: 'Not ready' });
+  await asked[1].reply(500, { error: 'Not ready' });
   expect(status()).toBe(LOST);
   await press();
   await asked[2].reply(200, list(['Able']));
@@ -146,8 +170,8 @@ test.each<[string, number, Row, string]>([
   ['an athlete not theirs', 404, { error: 'Not found' }, 'This athlete could not be found, or your access to their work has ended. Reload to check.'],
   ['a gap that is gone', 404, { error: 'That gap was not found.', code: 'GAP_NOT_FOUND' }, 'That gap was not found.'],
   ['a request it refuses', 409, { error: 'That behaviour name is retired. Nothing was saved. Pick an active one.', code: 'X' }, 'That behaviour name is retired. Nothing was saved. Pick an active one.'],
-  ['an answer it does not know', 200, { ok: true, listed: true }, 'The list could not be read, so it is not shown. Press “Show options” again.'],
-  ['a list for another athlete', 200, list(['Able'], { athleteId: 'ath-2' }), 'The list could not be read, so it is not shown. Press “Show options” again.'],
+  ['an answer it does not know', 200, { ok: true, listed: true }, 'The list could not be read, so it is not shown. Reload the page.'],
+  ['a list for another athlete', 200, list(['Able'], { athleteId: 'ath-2' }), 'The list could not be read, so it is not shown. Reload the page.'],
 ])('%s takes the old list away and is said', async (_name, code, body, words) => {
   card();
   await pick('energy');
@@ -233,14 +257,29 @@ describe('something harder', () => {
     await tick();
     await press();
     expect(asked[1].body.harderThan).toBeNull();
+    await asked[1].reply(200, list(['Zig', 'Able']));
+    await tick();
+    expect(screen.getByLabelText<HTMLSelectElement>(NOW).value).toBe('');
     await pick('behaviour:bk_feet');
     expect(screen.queryByLabelText(HARDER)).toBeNull();
   });
-  test('an ended sign-in takes the drills of the last list away too', async () => {
+  test('an ended sign-in takes the drills of the last list away, and the next press asks what the card shows', async () => {
     await withAList();
+    await tick();
+    await pick(JSON.stringify({ lineage: 'Zig', version: 1, demandLevel: 'B' }), NOW);
     await press();
     await asked[1].reply(401, { error: 'Unauthorized' });
     expect(screen.queryByLabelText(HARDER)).toBeNull();
+    await press();
+    expect(asked[2].body.harderThan).toBeNull();
+  });
+  test('another target starts with the box off', async () => {
+    await withAList();
+    await tick();
+    await pick('behaviour:bk_feet');
+    await press();
+    await asked[1].reply(200, list(['Able']));
+    expect(screen.getByLabelText(HARDER)).not.toBeChecked();
   });
 });
 
