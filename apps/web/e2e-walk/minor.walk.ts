@@ -307,10 +307,28 @@ job('MI5', async (walk) => {
     await walk.shot(coachPage, 'coach sees symptoms');
   });
 
-  await step("sparring logged over the coach's limit: the athlete is shown the limit or warned", async () => {
+  /* Who reads a cap: "the ruling says the cap is shown with the warning, not to whom, and an athlete's cap is staff only
+     until the owner says otherwise. [...] the athlete's log says nothing of a cap" (issue #3013, comment 8302927704). */
+  await step('the athlete logs heavy contact: it is saved, and their log says nothing of a cap', async () => {
     await logsSparring(page, /^heavy$/i, `Heavy rounds ${tag}`);
     await expect(page.getByText(/^saved( to your training record)?\./i).first()).toBeVisible();
-    await walk.shot(page, 'over the limit');
-    await expect(page.getByText(/above .*cap|over .*(cap|limit)|coach.?s? limit|sparring (cap|limit)/i).first()).toBeVisible({ timeout: 10_000 });
+    await walk.shot(page, 'heavy, the athlete');
+    await expect(page.getByText(/\bcap\b|light technical/i)).toHaveCount(0);
+  });
+
+  await step('the coach allows no contact and logs contact for the athlete: it is saved, and the coach reads that it is over', async () => {
+    await coachPage.goto('/coach/sparring-exposure');
+    await coachPage.getByRole('combobox', { name: /which athlete/i }).selectOption(athlete.athleteId);
+    await coachPage.getByRole('combobox', { name: /highest contact stage/i }).selectOption('none');
+    await coachPage.getByRole('button', { name: /^save cap$/i }).click();
+    await expect.poll(async () => sql("select 1 from pilot.athlete_contact_caps where athlete_id = $1 and highest_allowed_stage = 'none'", [athlete.athleteId])).toHaveLength(1);
+    await coachPage.goto('/athlete/dashboard/sparring');
+    await coachPage.getByLabel(/which athlete is this for/i).selectOption(athlete.athleteId);
+    await coachPage.getByRole('radio', { name: /^light$/i }).check();
+    await coachPage.getByRole('spinbutton', { name: /rounds they finished/i }).fill('2');
+    await coachPage.getByRole('button', { name: /log this session/i }).click();
+    await expect(coachPage.getByText(/^saved/i).first()).toBeVisible();
+    await expect(coachPage.getByText(/over the coach-set cap/i)).toBeVisible();
+    await walk.shot(coachPage, 'over the cap, the coach');
   });
 });
