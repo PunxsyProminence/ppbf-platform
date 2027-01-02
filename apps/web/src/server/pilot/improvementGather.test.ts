@@ -153,9 +153,9 @@ describe('nothing in the app calls it yet', () => {
   const WEB_ROOT = path.resolve(__dirname, '../../..');
   const SOURCE = /\.[cm]?[jt]sx?$/;
   const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
-  // The module, its loader, and the draft writer that calls the loader (slice 12), as a path: the purge's "improvementDrafts"
-  // flag is not one.
-  const NAMED = /\/improvement(Gather(Loader)?|Drafts)(\.[cm]?[jt]sx?)?['"`]/;
+  // The module, its loader, the draft writer that calls the loader (slice 12) and the outcomes (slice 13), as a path: the
+  // purge's "improvementDrafts" flag is not one.
+  const NAMED = /\/improvement(Gather(Loader)?|Drafts|Outcomes)(\.[cm]?[jt]sx?)?['"`]/;
   const walk = (folder: string, scan: { visited: Set<string>; found: string[] }, withTests = false) => {
     for (const entry of fs.readdirSync(path.join(WEB_ROOT, folder), { withFileTypes: true })) {
       const relative = folder ? `${folder}/${entry.name}` : entry.name;
@@ -172,7 +172,7 @@ describe('nothing in the app calls it yet', () => {
 
   it('the scan sees each way of naming the files, and not the golden suite', () => {
     for (const text of ["from './improvementGather'", 'from "../pilot/improvementGatherLoader"', "require('./improvementGather.js')",
-      'import(`./improvementGatherLoader.ts`)', "from './improvementDrafts'"]) expect([text, NAMED.test(text)]).toEqual([text, true]);
+      'import(`./improvementGatherLoader.ts`)', "from './improvementDrafts'", "from './improvementOutcomes'"]) expect([text, NAMED.test(text)]).toEqual([text, true]);
     expect(NAMED.test("from './improvementGatherGolden'")).toBe(false);
     expect(NAMED.test('is not null as "improvementDrafts",')).toBe(false);
   });
@@ -188,9 +188,10 @@ describe('nothing in the app calls it yet', () => {
     expect(withTests.found).toEqual(expect.arrayContaining(['src/server/pilot/improvementGather.test.ts', 'src/server/pilot/improvementGatherGolden.test.ts']));
   });
 
-  // A chain with nothing at its end: the loader (PR 2a), which reads the module's rows, and the draft writer (slice 12),
-  // which runs the loader. A caller of the loader or of the writer is found here.
-  it('no non-test source under apps/web imports the module, its loader or the writer, but the loader and the writer', () => {
-    expect(scan.found).toEqual(['src/server/pilot/improvementDrafts.ts', 'src/server/pilot/improvementGatherLoader.ts']);
+  // A chain with nothing at its end: the loader (PR 2a), which reads the module's rows, the draft writer (slice 12), which
+  // runs the loader, and the outcomes (slice 13), which use the writer's gate. A caller of any of them is found here.
+  it('no non-test source under apps/web imports the module, its loader, the writer or the outcomes, but each other', () => {
+    expect([...scan.found].sort()).toEqual(['src/server/pilot/improvementDrafts.ts', 'src/server/pilot/improvementGatherLoader.ts',
+      'src/server/pilot/improvementOutcomes.ts']);
   });
 });
