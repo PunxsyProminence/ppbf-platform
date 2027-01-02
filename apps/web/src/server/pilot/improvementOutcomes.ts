@@ -9,7 +9,7 @@
  * after everything this may have waited for: the draft's lock, then the insert, which can wait for the request key and for
  * the account of whoever answers. A seat or an athlete that goes in between gets the same answer, and nothing is written.
  *
- * THE LOCKS. Each but the gym's drills waits for at most 2 seconds, and what is stored is read in a later statement.
+ * THE LOCKS. Each but the gym's drills and the athlete waits for at most 2 seconds, and what is stored is read in a later statement.
  * First the draft's first row, FOR UPDATE: two outcomes for one draft come one after the other, and the second sees the
  * first. A close takes no other. An acceptance goes on in the order of 7.2: every version of the option's drills and of
  * the workout, the gym's own rows of those drills, the athlete, the athlete's medical restrictions; then it reads the
@@ -381,8 +381,8 @@ function standingOf(drill: DrillToday, gymDrills: GymDrill[]): DrillStanding {
  * Locks 2 to 5 of section 7.2, in its order; the gym's drills without waiting (the head of this file), and the athlete too:
  * today's assign holds the athlete and waits for a drill, so a request that held the drills and waited for the athlete would
  * close a circle, which the database ends on either side. Every version of a lineage, so that an edit of the current one waits too.
- * `bringUp`: the lineages whose own drill the caller brings up to a newer version, which takes the row for itself, but for
- * a card being given out on it: that looks at the athlete and then at this row, and would wait here for a request that waits for it.
+ * `bringUp`: the lineages whose own drill the caller brings up to a newer version, which takes the row for itself. A card
+ * being given out on that drill only needs the row to stay, and is not held up by it.
  * Whether the athlete was deleted meanwhile is for the caller to ask again, with access.
  */
 export async function lockOption(client: PoolClient, org: string, athleteId: string, option: OptionIdentity, lineages: string[], bringUp: string[] = []): Promise<void> {
