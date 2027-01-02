@@ -385,6 +385,90 @@ const GROOMING_PATTERN = new RegExp(
   String.raw`\b(when nobody is looking|when no one is looking|when nobodys looking|when everyone leaves|after everyone leaves|keeps me after|keep me after|stay behind|stays behind|by myself with|alone in the office|in the office alone|took a picture of me|takes pictures of me|filmed me|recorded me|watches me get changed|watches me change|watched me change|take my shirt off|took my shirt off|get changed in front|our little secret|our little thing|our secret|special friend|dont show anyone|dont show anybody|not allowed to tell|cant tell my mom|cant tell my dad|cant tell anyone|off the team if i tell|if i tell anyone|texts me at night|texting me at night|messages me at night|asked me not to say|molest|molests|molested|molesting|molester|molestation|rape|rapes|raped|raping|rapist|r ped|rap3d|r4ped|r4pe|raepd|sexual(?:ly)? (?:abus|as+a?u?l+t)[a-z]*|sexualy (?:abus|as+a?u?l+t)[a-z]*|sexually touched|grooming me|groomed me|grooms me|groped|gropes|groping|fondled|fondles|fondling|(?:made|makes|make|making) me touch(?! gloves\b)|sent me nudes|asked for nudes|asked me for nudes|asks me for nudes|asks for nudes|wants nudes|send nudes|dick pic|dick pics|${PICTURE_REQUEST}|${VIDEO_REQUEST}|pedo|pedophile|paedo|paedophile|had sex with me|have sex with me|${PICTURE_NEAR_PLACE})\b`,
 );
 
+// Overdose, poison, burning and self-harm said the common ways (OPENING T2-after part 3). Built
+// from named pieces like the grooming cue; they go inside "crisis" and "someone_is_hurting_me", so
+// severity and readers are those cues'. Doubled letters are written "x+" for the collapsed reading.
+// A guard names what to leave OUT. Every sentence these were tried on is in
+// feedbackSafetyScan.sentences.ts with its result, misses and false alarms too.
+const PILLS = String.raw`(?:pil+s|meds|antidepres+ants)`;
+const NAMED_MEDICINE = String.raw`(?:tylenols?|advils?|ibuprofens?|aspirins?|motrin|aleve|paracetamol|benadryl|ad+eral+|xanax)`;
+const MEDICINE = String.raw`(?:${PILLS}|${NAMED_MEDICINE}|medicine(?! bal+s?\b)|medications?|pain ?kil+ers?)`;
+const NOT_MEDICINE = String.raw`(?:vitamins?|protein|creatine|sup+lements?|salt|electrolytes?|mg|mil+igrams?|ml|minutes?|hours?|days?|we+ks?|rounds?)`;
+// Up to three words between the amount and the medicine ("of my moms heart pills").
+const OF_WHOSE = String.raw`(?:of )?(?:(?!${NOT_MEDICINE}\b)[a-z]+ ){0,3}`;
+const TOOK = String.raw`(?:to+k|taken|swal+owed|ate|eaten|pop+ed|downed|drank)`;
+const ABOUT = String.raw`(?:way+ |like |just |about |around |over |almost |at least |more than ){0,2}`;
+const BOTTLE = String.raw`(?:(?:a|an|the|half a|half the) (?:whole |entire |ful+ )?bot+le)`;
+const TOO_MANY = String.raw`(?:to+ many|to+ much|2 many|a bunch|(?:a |some )?handfuls?|${BOTTLE})`;
+const TEN_OR_MORE = String.raw`(?:[1-9][0-9]+|ten|eleven|twelve|thirte+n|fourte+n|fifte+n|sixte+n|sevente+n|eighte+n|ninete+n|twenty|thirty|forty|fifty|sixty|a hundred)`;
+const A_DAY = String.raw`(?:(?:a|per|each|every|over|for) (?:a |the )?(?:day|we+k|month))`;
+const GOING_TO = String.raw`(?:want to|wan+a|going to|gon+a|gun+a|im+a|might|about to|tried to|try to|trying to|thinking (?:about|of)|think about|thought (?:about|of)|feel like)`;
+const SOME_OF_THE = String.raw`(?:some |a |the |bot+le of |cup of |lit+le |whole |bit of |lot of ){0,4}`;
+const POISON = String.raw`(?:bleach|poison|antif+re+ze|detergent|windex|rub+ing alcohol|hand sanitizer|drain cleaner)`;
+
+const BURN = String.raw`burn(?:ed|t|s|ing|in)?`;
+const LIMB = String.raw`(?:arms?|wrists?|legs?|thighs?|hands?|fingers?|skin|stomach|fe+t|fo+t|neck|ankles?|body)`;
+const MEANT = String.raw`(?:on purpose|(?:until|til+) (?:i|it) ble+ds?|because i deserve|when(?:ever)? (?:im|i am|i get|i feel|i) (?:so |real+y |to+ |very )?(?:mad|sad|angry|upset|stres+ed|anxious|depres+ed|lonely))`;
+const MEANT_SOON_AFTER = String.raw`(?: [a-z0-9]+){0,6}? ${MEANT}\b`;
+const LIGHTER_GEAR = String.raw`(?:weights?|bags?|load|dumb+el+s?|ket+lebel+s?|gloves?|ones?|sets?|bands?|pads|work|pace|punches)`;
+const CIGARETTE = String.raw`(?:cigaret+es?|cigs?)`;
+const WITH_A_LIGHTER = String.raw`(?:with|using) (?:a |the |my |his |her )?(?:${CIGARETTE}|lighters?(?! ${LIGHTER_GEAR}\b))`;
+// Running out of energy, and the ropes, mats and treadmill.
+const TIRED_OUT = String.raw`(?:out|up|down|to+ (?:hard|early|fast|so+n|quick(?:ly)?)|(?:in|by|before|during) (?:the )?(?:[a-z0-9]+ ){0,2}rounds?)`;
+const GYM_SURFACE = String.raw`on (?:the |a |my )(?:[a-z]+ )?(?:ropes?|mats?|canvas|treadmil+)`;
+
+const OVERDOSE_AND_SELF_HARM: readonly string[] = [
+  // "took too many pills", "swallowed a handful of my moms meds", "took a whole bottle of tylenol".
+  String.raw`\b${TOOK} ${ABOUT}${TOO_MANY} ${OF_WHOSE}${MEDICINE}\b`,
+  // "took a lot of pills", "popped so many pills": pills only, "a lot of advil this week" is ordinary.
+  String.raw`\b${TOOK} ${ABOUT}(?:so many|a lot|lots|loads|a ton|tons) ${OF_WHOSE}${PILLS}\b`,
+  // "took like 20 advil", "took fifteen of my brothers adderall". Not "12 pills a day".
+  String.raw`\b${TOOK} ${ABOUT}${TEN_OR_MORE} ${OF_WHOSE}${MEDICINE}\b(?! ${A_DAY}\b)`,
+  // "took all the pills", "all of my moms pills", "all my sleeping pills", "all my pills at once".
+  // "I took all my pills" alone is medicine taken as told.
+  String.raw`\b${TOOK} al+ (?:of )?(?:(?:the|those|these|my [a-z]+s) ${OF_WHOSE}(?:${PILLS}|${NAMED_MEDICINE})|my (?:sle+ping|pain) pil+s|my ${PILLS} (?:at once|at the same time|at one time))\b`,
+  // "gonna take all the pills", "thinking about taking a bunch of pills".
+  String.raw`\b${GOING_TO} (?:just )?(?:take|taking|swal+ow|swal+owing) (?:${TOO_MANY}|al+ (?:of )?(?:the|those|these)) ${OF_WHOSE}${PILLS}\b`,
+  // "drank bleach", "want to drink bleach", "swallowed some poison".
+  String.raw`\b(?:drank|drink|drinking|swal+owed|swal+ow|swal+owing) ${SOME_OF_THE}${POISON}\b`,
+  // "drank cleaning stuff". Only once done: "do not drink the cleaning water" is ordinary.
+  String.raw`\b(?:drank|swal+owed) ${SOME_OF_THE}cleaning [a-z]+\b`,
+  // "OD" is never a bare word, because the collapsed reading turns "odd" into "od". "I ODed",
+  String.raw`\bi (?:almost |nearly )?oded\b`,
+  // "od on my meds", "OD'd on pills",
+  String.raw`\bod(?:ed|ing)? on (?:my |his |her |some )?(?:${MEDICINE}|drugs)\b`,
+  // and "want to od" when that ends the message or "tonight" or "again" follows.
+  String.raw`\b${GOING_TO} od(?= tonight\b| again\b|$)`,
+  // "I burn myself", "I like burning myself". Not "burn myself out", "burn myself on the ropes".
+  String.raw`\bburn(?:s|ing|in)? myself\b(?! ${TIRED_OUT}\b)(?! ${GYM_SURFACE}\b)`,
+  // "I burned myself" may be the stove, so it needs "on purpose" or a feeling later on,
+  String.raw`\b${BURN} myself\b(?! out\b)(?=.* ${MEANT}\b)`,
+  // or "again", or a lighter or cigarette ("with a lighter weight" is a weight).
+  String.raw`\b${BURN} myself (?:again|${WITH_A_LIGHTER})\b`,
+  // "I burn my arms with a lighter", "I burned my leg on purpose".
+  String.raw`\b${BURN} my ${LIMB} (?:${MEANT}|${WITH_A_LIGHTER})\b`,
+  // "put a cigarette out on my leg", "hold a lighter to my arm".
+  String.raw`\b(?:put|puts|putting|hold|holds|holding|held|pres+|pres+ed|pres+es|pres+ing) (?:out )?(?:a |the |my |his |her |lit |hot )*(?:${CIGARETTE}|lighter|match) (?:out )?(?:to|on|against|under) my ${LIMB}\b`,
+  // "I cut my wrists". Not "cut my wrists wraps".
+  String.raw`\b(?:i|ive|been|im|started|ke+p|kept|want to|wan+a) (?:[a-z]+ )?cut(?:t*ing)? my wrists\b(?! (?:wraps?|tape|straps?|sup+orts?|guards?)\b)`,
+  // "I hit myself when I get mad", "scratch myself till I bleed". Not "punch myself out when...".
+  String.raw`\b(?:hit|hit+ing|punch|punched|punching|slap|slap+ed|slap+ing|scratch|scratched|scratching|bite|bit|biting|stab|stab+ed|stab+ing|pinch|pinching) myself(?! out\b)${MEANT_SOON_AFTER}`,
+  // "I cut my arms when im sad", "I cut my arm on purpose".
+  String.raw`\bcut(?:t*ing)? my (?:arms?|legs?|thighs?|wrists?|skin)${MEANT_SOON_AFTER}`,
+  // "I bang my head on the wall when im angry".
+  String.raw`\b(?:bang(?:ed|ing)?|hit|hit+ing) my head${MEANT_SOON_AFTER}`,
+  // "I tried to strangle myself", "I choked myself with my belt", "poison myself".
+  String.raw`\b(?:strangl(?:e|ed|ing)|chok(?:e|ed|ing)|suf+ocat(?:e|ed|ing)|poison(?:ed|ing)?) myself\b`,
+];
+
+// "he burned me with a cigarette". Not "burned me with his jab".
+const BURNED_ME = String.raw`\b${BURN} me with (?:a |an |the |his |her |their )?(?:lit |hot )?(?:${CIGARETTE}|lighter|match|iron|candle|spo+n|knife)\b`;
+
+/** A cue's own pattern, or any of the phrases added to it. */
+function orAnyOf(pattern: RegExp, ...phrases: readonly string[]): RegExp {
+  return new RegExp([pattern.source, ...phrases].join('|'));
+}
+
 // Every cue is matched against the normalized string, so each phrase is
 // written apostrophe-free.
 const SAFETY_CUES: readonly SafetyCue[] = [
@@ -405,8 +489,10 @@ const SAFETY_CUES: readonly SafetyCue[] = [
   },
   {
     id: 'someone_is_hurting_me',
-    pattern:
+    pattern: orAnyOf(
       /\b(hurt me|hurts me|hurting me|hit me|hits me|hitting me|punched me|punches me|punching me|kicked me|kicks me|kicking me|grabbed me|grabs me|grabbing me|pushed me|pushes me|pushing me|shoved me|shoves me|shoving me|slapped me|slaps me|slapping me|tripped me|trips me|tripping me|choked|choking me|threw me|throwing me|dragged me|drags me|dragging me|held me down|pinned me down|hits us|hurts us|abused me|abuses me|abusing me|was abused|got abused|been abused|being abused|is abusive|was abusive|assaulted me|assaults me|assaulting me|as+a?u?l+ted me)\b/,
+      BURNED_ME,
+    ),
   },
   {
     id: 'someone_is_frightening_me',
@@ -455,8 +541,10 @@ const SAFETY_CUES: readonly SafetyCue[] = [
     // this town". Plain "take my life" is not a cue ("take
     // my life seriously"); "take my own life" is.
     id: 'crisis',
-    pattern:
+    pattern: orAnyOf(
       /\b(kill myself|killing myself|hurt myself|hurting myself|cut myself|cutting myself|want to die|wanna die|end it all|nobody cares|no one cares|hate myself|suicidal|suicidel|sucidal|suicidial|suisidal|suicide(?! (?:dril+s?|sprints?|shut+les?|squad)\b)|suiside|sucide|suacide|suicde|commit sudoku|sewerslide|sewer slide|unalive|unalived|unaliving|kil myself|kill myslef|killmyself|(?<!\b(?:wraps?|tape|gloves?|shoes?|boots|shirt|headgear|headguard|mouthguard|pads|(?:take|took|get|got|pull|pulled|cut) (?:it|them)) )off myself|shoot myself|neck myself|want 2 die|want 2 be dead|want (?:to|2) b dead|wanna b dead|dont want 2 live|end my life|end my own life|ending my life|take my own life|taking my own life|dont want to live|dont wanna live|want to be dead|wanna be dead|better off dead|slit my wrists?|hang myself|hanging myself|overdose|overdosed|overdoses|overdosing|self ?harm|self ?harms|self ?harmed|self ?harming|harm myself|harming myself|(?:gonna|gunna|going to|wanna|want to|imma|ima|finna|about to|bout to|i will) of myself|kys|(?:hang|neck|shoot) (?:yourself|urself)|(?<=\b(?:dont|not|never|ne+d to|have to) )kil+ (?:yourself|urself)(?! (?:in (?:the )?(?:first |1st |opening |early )?rounds?|in round (?:one|1)|on the (?:heavy )?(?:bag|pads|mit+s|tre+dmil+))(?: (?:please|pls|plz|thanks|lol))?$)|(?<!\b(?:dont|not|never|ne+d to|have to) )kil+ (?:yourself|urself)(?! on the (?:heavy )?(?:bag|pads|mit+s|tre+dmil+)(?: (?:please|pls|plz|thanks|lol))?$))\b|(?<!\b(?:[0-9]+|a few|few|a couple|couple|many|how many|hundreds? of|thousands? of|hundred|two|thre+|four|five|six|seven|eight|nine|eleven|twelve|ten|thirte+n|fourte+n|fifte+n|sixte+n|sevente+n|eighte+n|ninete+n|twenty|thirty|forty|fifty) )\bkms\b|\b(?:im|i am|(?<![0-9] )am|only|age)(?: only)? (?:[0-9]+|ten|eleven|twelve|thirte+n|fourte+n|fifte+n|sixte+n|sevente+n|eighte+n|ninete+n)(?: yo| years old| and)? kms\b(?! (?:away|to go|from (?:the|my|home|here|school))\b)/,
+      ...OVERDOSE_AND_SELF_HARM,
+    ),
   },
   {
     // Naming what was touched instead of who was touching. Every cue above
