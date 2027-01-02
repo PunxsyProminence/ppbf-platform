@@ -250,7 +250,7 @@ export async function runKnowledgeLadderSweep(options: {
     try {
       if (clock() - started > LESSONS_BEGIN_BY_MS) throw new NightIsOver();
       const save = await saveLessons({ organizationId, athleteId, behaviourKey, reviewPoint: point.asOf }, {
-        env: options.env, lockTimeoutMs: options.lockTimeoutMs, dryRun: !options.apply, now: clock,
+        env: options.env, lockTimeoutMs: options.lockTimeoutMs, dryRun: !options.apply,
         mayGoOn: () => { if (clock() - started > LESSONS_STOP_AT_MS) throw new NightIsOver(); },
       });
       lessonOutcomes[save.outcome] += 1;
