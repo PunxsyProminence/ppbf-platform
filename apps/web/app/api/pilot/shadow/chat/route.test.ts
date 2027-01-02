@@ -3599,13 +3599,16 @@ describe('SHADOW pre-generation safety precedence', () => {
       jest.mocked(assertShadowRuntimeReadiness).mockRejectedValue(error());
     };
     // What stops the request, the status every other message gets, and what was counted by then.
-    const STOPS: ReadonlyArray<readonly [string, () => void, number, readonly string[]]> = [
-      ['the minute limit is full', counter('chat', () => new ShadowRateLimitExceeded(60, 'chat')), 429, ['chat']],
-      ['the day limit is full', counter('chat_daily', () => new ShadowRateLimitExceeded(3_600, 'chat_daily')), 429, ['chat', 'chat_daily']],
-      ['the minute counter fails', counter('chat', () => new Error('connection reset by peer')), 500, ['chat']],
-      ['the day counter fails', counter('chat_daily', () => new Error('SHADOW_RATE_LIMIT_UNAVAILABLE')), 500, ['chat', 'chat_daily']],
-      ['the chat tables are not there', notReady(() => new ShadowRuntimeUnavailableError({ missingTables: ['shadow_chat_sessions'] })), 503, []],
-      ['the readiness check itself fails', notReady(() => new Error('connection reset by peer')), 500, []],
+    // The last one: what the log names, so that an answered emergency does not hide a broken table. A full limit is not a fault.
+    const ROUTE_ERROR = ['unhandled-route-error', { errorClass: 'Error' }];
+    const STOPS: ReadonlyArray<readonly [string, () => void, number, readonly string[], readonly unknown[] | null]> = [
+      ['the minute limit is full', counter('chat', () => new ShadowRateLimitExceeded(60, 'chat')), 429, ['chat'], null],
+      ['the day limit is full', counter('chat_daily', () => new ShadowRateLimitExceeded(3_600, 'chat_daily')), 429, ['chat', 'chat_daily'], null],
+      ['the minute counter fails', counter('chat', () => new Error('connection reset by peer')), 500, ['chat'], ROUTE_ERROR],
+      ['the day counter fails', counter('chat_daily', () => new Error('SHADOW_RATE_LIMIT_UNAVAILABLE')), 500, ['chat', 'chat_daily'], ROUTE_ERROR],
+      ['the chat tables are not there', notReady(() => new ShadowRuntimeUnavailableError({ missingTables: ['shadow_chat_sessions'] })), 503, [],
+        ['shadow-runtime-unavailable', { missingTables: ['shadow_chat_sessions'] }]],
+      ['the readiness check itself fails', notReady(() => new Error('connection reset by peer')), 500, [], ROUTE_ERROR],
     ];
 
     async function ask(message: string, extra: Record<string, unknown> = {}, role: PilotPrincipal['role'] = 'athlete') {
@@ -3623,8 +3626,8 @@ describe('SHADOW pre-generation safety precedence', () => {
       for (const mock of [athleteCheck, conversationCheck, mockEnforceRateLimit, jest.mocked(assertShadowRuntimeReadiness)]) mock.mockReset();
     });
 
-    describe.each(STOPS)('%s', (_name, stop, stoppedStatus, counted) => {
-      it.each(['athlete', 'parent', 'coach'] as const)('%s: an emergency reads the exact sentence, and counts like any other stopped message', async (role) => {
+    describe.each(STOPS)('%s', (_name, stop, stoppedStatus, counted, logged) => {
+      it.each(['athlete', 'parent', 'coach', 'staff', 'volunteer', 'admin', 'organization_admin', 'platform_owner'] as const)('%s: an emergency reads the exact sentence, and counts like any other stopped message', async (role) => {
         for (const message of ["I can't breathe", 'I passed out at practice', URGENT_MESSAGE]) {
           mockEnforceRateLimit.mockClear();
           mockQueueHumanReview.mockClear();
@@ -3636,6 +3639,8 @@ describe('SHADOW pre-generation safety precedence', () => {
           expect(mockEnforceRateLimit.mock.calls.map(([input]) => input.endpointKey)).toEqual(counted);
           expect(mockQueueHumanReview).toHaveBeenCalledTimes(1);
           expect(mockQueueHumanReview.mock.calls[0]?.[0]).toMatchObject({ severity: 'critical', summary: WITHHELD_BY_BOUNDARY });
+          expect(jest.mocked(console.error).mock.calls).toEqual(logged ? [logged] : []);
+          jest.mocked(console.error).mockClear();
         }
       });
 

@@ -906,8 +906,9 @@ async function handleShadowChat(
     // someone else's athlete (OD-2026-09-30-005: "No — auth stays above
     // safety"). The two access checks are run here as a probe; the same
     // checks run again further down, at their own place in the order, where
-    // they produce the refusal the caller sees. The probe decides only
-    // whether a row is owed. POST adds a second lock: whatever the probe
+    // they produce the refusal the caller sees. The probe decides
+    // whether a row is owed, and with that whether an emergency that a limit or
+    // an unready runtime stopped gets the safety answer. POST adds a second lock: whatever the probe
     // said, a response of 401, 403 or 404 writes nothing.
     //
     // A ROW NEEDS A SUCCESSFUL AUTHORIZATION. Two things count as one, and
@@ -1096,6 +1097,8 @@ async function handleShadowChat(
     } catch (refusal) {
       throw stoppedBy ?? refusal;
     }
+    // Answered all the same, but the log names what is broken, as jsonError does for every other stopped message.
+    if (stoppedBy && !(stoppedBy instanceof ShadowRateLimitExceeded)) jsonError(stoppedBy);
     // The request's own authorization has now SUCCEEDED. A row the probe could
     // not owe is owed from here; not before.
     if (requestRiskState.awaitingAuthorization) {
