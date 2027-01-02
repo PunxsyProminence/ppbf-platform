@@ -76,6 +76,8 @@ async function issued(who: { organizationId: string; accountId: string; role: st
   }, { status: created ? 201 : 200 });
 }
 
+const answerOf = async (who: Parameters<typeof issued>[0], answer: IssueAnswer) => (answer.kind === 'issued' ? issued(who, answer) : notIssued(answer));
+
 export async function POST(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
@@ -89,8 +91,7 @@ export async function POST(request: NextRequest) {
     refuseSaveMadeByAnotherAccount(body, principal);
 
     await assertShadowRuntimeReadiness({ requiredTables: REQUIRED_TABLES });
-    const answer = await issueImprovementOption(principal, sent as unknown as IssueOptionRequest);
-    return uncached(answer.kind === 'issued' ? await issued(principal, answer) : notIssued(answer));
+    return uncached(await answerOf(principal, await issueImprovementOption(principal, sent as unknown as IssueOptionRequest)));
   } catch (error) {
     // An acceptance that is not there, and one this person may not read: one answer.
     return uncached(error instanceof NotFoundError && error.code === 'IMPROVEMENT_DRAFT_NOT_FOUND' ? hiddenNotFound() : jsonError(error));

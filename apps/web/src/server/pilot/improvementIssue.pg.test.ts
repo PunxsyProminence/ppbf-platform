@@ -882,7 +882,9 @@ describe('the locks of 7.2, in its order', () => {
     try {
       await other.query('begin');
       await other.query('select 1 from pilot.athletes where athlete_id = $1 for update', [athlete]);
+      const from = Date.now();
       expect(await nothingWritten(() => give(of))).toEqual(TRY_AGAIN);
+      expect(Date.now() - from).toBeLessThan(6_000);
     } finally {
       await other.end();
     }
