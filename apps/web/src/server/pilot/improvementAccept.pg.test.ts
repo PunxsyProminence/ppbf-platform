@@ -349,7 +349,7 @@ describe('what an acceptance stores', () => {
     const [[recommendation], [decision], [outcome], [audit]] = [stored.recommendations, stored.decisions, stored.outcomes, stored.audit];
     expect([stored.recommendations.length, stored.decisions.length, stored.outcomes.length, stored.audit.length]).toEqual([1, 1, 1, 1]);
     expect(answered).toEqual({
-      kind: 'accepted', created: true, acceptanceId: outcome.row_id, draftId: list.id, decisionId: decision.decision_id, acceptedOn: day,
+      kind: 'accepted', created: true, acceptanceId: outcome.row_id, draftId: list.id, decisionId: decision.decision_id, reason: null, acceptedOn: day,
       option: { kind: 'drill', lineage: 'jab', version: 1, demandLevel: 'B', contactLevel: 'conditioned', fromFullList: false },
       standing: {
         drills: [{ lineage: 'jab', version: 1, gym: 'runs_this_version', needsCue: false }],
@@ -370,6 +370,23 @@ describe('what an acceptance stores', () => {
     const kept = JSON.stringify(audit);
     for (const text of [athlete, decision.decision_id, recommendation.recommendation_id, outcome.row_id, sent.requestKey]) expect(kept).not.toContain(text);
     expect(stored.log.map((entry) => `${entry.entity_type} ${entry.action}`).sort()).toEqual(['decision recorded', 'recommendation created_provisional', 'recommendation decided_accepted']);
+  });
+
+  test.each(['done_it_before', 'fits_what_we_work_on', 'right_level_now'] as const)('accepted with the reason %s: its code is on the row and in the answer, and nowhere else', async (reason) => {
+    const athlete = await addAthlete(`ath-ac-why-${reason.length}`);
+    const list = await listFor(athlete);
+    const sent = request(list, { reason });
+    const first = await outcomes.acceptImprovementOption(coach, sent);
+    expect(first).toEqual(expect.objectContaining({ kind: 'accepted', created: true, reason }));
+    const stored = await written(athlete, list.id);
+    expect(stored.outcomes).toEqual([expect.objectContaining({ outcome: 'accepted', reason })]);
+    expect(stored.audit.map((row) => row.details)).toEqual([{ outcome: 'accepted', option_kind: 'drill' }]);
+    expect(await tablesNaming(reason)).toEqual(['improvement_drafts']);
+    // The same request with another reason, or none, gets the first one back.
+    for (const other of ['done_it_before', 'right_level_now', null, undefined] as const) {
+      expect(await outcomes.acceptImprovementOption(coach, { ...sent, reason: other })).toEqual({ ...first, created: false, standing: null });
+    }
+    expect((await written(athlete, list.id)).outcomes).toEqual(stored.outcomes);
   });
 
   test('a drill of the library that the list does not hold is accepted as from the full list, with how the gym stands to it', async () => {
@@ -468,7 +485,12 @@ describe('who may accept, and what', () => {
   });
 
   test.each<[string, Row, string]>([
-    ['a reason, which has no list yet', { reason: 'right_level_now' }, 'IMPROVEMENT_OUTCOME_UNKNOWN_FIELD'],
+    ['a reason of the other list', { reason: 'not_right_now' }, 'IMPROVEMENT_OUTCOME_REASON'],
+    ['a reason in words', { reason: 'Because' }, 'IMPROVEMENT_OUTCOME_REASON'],
+    ['a reason with a space after it', { reason: 'right_level_now ' }, 'IMPROVEMENT_OUTCOME_REASON'],
+    ['a reason every object has', { reason: 'toString' }, 'IMPROVEMENT_OUTCOME_REASON'],
+    ['an empty reason', { reason: '' }, 'IMPROVEMENT_OUTCOME_REASON'],
+    ['two reasons', { reason: ['right_level_now'] }, 'IMPROVEMENT_OUTCOME_REASON'],
     ['an athlete', { athleteId: ADULT }, 'IMPROVEMENT_OUTCOME_UNKNOWN_FIELD'],
     ['a claim of where the option is from', { fromFullList: false }, 'IMPROVEMENT_OUTCOME_UNKNOWN_FIELD'],
     ['no option', { option: undefined }, 'IMPROVEMENT_OPTION_INVALID'],
@@ -1087,7 +1109,7 @@ describe('the final purge', () => {
   const COMPLETED = expect.objectContaining({ event: 'retention.cleanup.completed' });
   const accepted = async (athlete: string) => {
     const list = await listFor(athlete);
-    const sent = request(list, { confirmations: FITS, option: drillAt('jab', 'B') });
+    const sent = request(list, { confirmations: FITS, option: drillAt('jab', 'B'), reason: 'right_level_now' });
     const value = await outcomes.acceptImprovementOption(coach, sent);
     if (value.kind !== 'accepted') throw new Error(JSON.stringify(value));
     return { list, sent, value };
@@ -1111,10 +1133,11 @@ describe('the final purge', () => {
     expect(await tablesNaming(athlete)).toEqual(['audit_events']);
     const naming = await sql(`select entity_type from pilot.audit_events a where to_jsonb(a)::text like $1`, [`%${athlete}%`]);
     expect(naming).toEqual([{ entity_type: 'fixture' }, { entity_type: 'fixture' }]);
-    // The acceptance stays, under the draft's token.
-    const kept = await sql(`select row_kind, athlete_id, deidentified_at is not null as gone, decision_id, limit_rows, request_key from pilot.improvement_drafts where draft_id = $1::uuid`, [list.id]);
+    // The acceptance stays, under the draft's token, and so does the reason (docs/DATA_RETENTION.md).
+    const kept = await sql(`select row_kind, reason, athlete_id, deidentified_at is not null as gone, decision_id, limit_rows, request_key from pilot.improvement_drafts where draft_id = $1::uuid`, [list.id]);
     expect(kept).toHaveLength(2);
     for (const row of kept) expect(row).toEqual(expect.objectContaining({ athlete_id: expect.stringMatching(/^anon_/), gone: true, decision_id: null, limit_rows: null, request_key: null }));
+    expect(kept.map((row) => [row.row_kind, row.reason]).sort()).toEqual([['asked', null], ['outcome', 'right_level_now']]);
     // From what the draft, the outcome and the audit row hold, over any number of rows.
     expect(await leadsTo(athlete, [list.id, value.acceptanceId, time as string, sent.requestKey])).toEqual([]);
     // The search does find a way where there is one.

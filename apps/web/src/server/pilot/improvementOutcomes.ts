@@ -20,11 +20,11 @@
  * wants the drafts only of an athlete already marked deleted, whom both refuse without waiting, so they do not deadlock
  * over an athlete. One may wait for the other, and when the purge is done no list or outcome names the athlete.
  *
- * WHAT IS STORED. Who answered, when, and the request's key. A close: which of the two ways; it checks no limit. An
- * acceptance: the option, its contact level, each limit's row in force, what the coach confirmed as codes, and the coach's
+ * WHAT IS STORED. Who answered, when, the request's key, and the coach's reason as a code when they gave one
+ * (improvementReasons.ts). A close: which of the two ways; it checks no limit. An acceptance: the option, its contact level, each limit's row in force, what the coach confirmed as codes, and the coach's
  * decision record, which is made with it: the recommendation, the decision on it, the record and the outcome are stored
  * together or not at all. One audit row names the draft and what was done, never the athlete, a decision, a
- * recommendation, a limit or the key: a kept audit row that named one would lead from a purged draft back to a child.
+ * recommendation, a limit, a reason or the key: a kept audit row that named one would lead from a purged draft back to a child.
  */
 import type { PoolClient } from 'pg';
 
@@ -42,6 +42,7 @@ import {
   optionContactLevel, type OptionLimits, type PastLimit, SCALE_LEVELS, type ScaleLevel,
 } from './improvementLimits';
 import { loadImprovementLimits } from './improvementLimitsLoader';
+import { ACCEPT_REASONS, type AcceptReason, CLOSE_REASONS, type CloseReason, reasonOf } from './improvementReasons';
 import { PARKED_DRILL_LINEAGES } from './parkedDrills';
 import { recordDecision } from './shadowDecisions';
 import { createProvisionalRecommendation, decideOnRecommendation } from './shadowRecommendations';
@@ -55,6 +56,8 @@ export interface CloseDraftRequest {
   draftId: string;
   requestKey: string;
   closedAs: ClosedAs;
+  /** One tap, and never required. */
+  reason?: CloseReason | null;
 }
 
 export interface ClosedDraft {
@@ -63,6 +66,7 @@ export interface ClosedDraft {
   outcomeId: string;
   draftId: string;
   closedAs: ClosedAs;
+  reason: CloseReason | null;
   closedOn: string;
 }
 
@@ -74,6 +78,8 @@ interface StoredRow {
   request_key: string | null;
   outcome: 'accepted' | 'closed' | null;
   closed_as: ClosedAs | null;
+  /** A code of improvementReasons.ts: one to accept, or one to close. */
+  reason: AcceptReason | CloseReason | null;
   decided_on: string | null;
   option_kind: OptionIdentity['kind'] | null;
   option_lineage: string | null;
@@ -83,7 +89,7 @@ interface StoredRow {
   option_from_full_list: boolean | null;
   decision_id: string | null;
 }
-const STORED = `row_id::text as row_id, draft_id::text as draft_id, athlete_id, row_kind, request_key, outcome, closed_as,
+const STORED = `row_id::text as row_id, draft_id::text as draft_id, athlete_id, row_kind, request_key, outcome, closed_as, reason,
   to_char(decided_on, 'YYYY-MM-DD') as decided_on, option_kind, option_lineage, option_version, option_demand_level,
   option_contact_level, option_from_full_list, decision_id::text as decision_id`;
 // This draft's outcome, and the row this key was used for: none, one or two rows.
@@ -124,6 +130,12 @@ const ALREADY = {
 const alreadyAnswered = (stored: StoredRow) => new ConflictError(
   `${ALREADY[stored.outcome === 'accepted' ? 'accepted' : stored.closed_as as ClosedAs]} (${stored.row_id}).`, 'IMPROVEMENT_DRAFT_ALREADY_ANSWERED',
 );
+/** The reason sent, when this list of them has it; null for none. */
+function assertReason<T extends string>(list: Readonly<Record<T, string>>, sent: unknown): T | null {
+  const reason = reasonOf(list, sent);
+  if (reason === undefined) throw new ValidationError('That reason is not one of those a coach can pick here.', 'IMPROVEMENT_OUTCOME_REASON');
+  return reason;
+}
 const tryAgain = () => new ConflictError('Something else was being saved at the same moment. Nothing was saved. Try again.', 'IMPROVEMENT_DRAFT_TRY_AGAIN');
 
 /** What the database ended or refused, in the words a person is given; anything else is a fault. */
@@ -208,22 +220,23 @@ async function writeOutcome(
 
 /** Closes a list without accepting an option. The same request again returns the first result and writes nothing. */
 export async function closeImprovementDraft(actor: ActorIdentity, request: CloseDraftRequest): Promise<ClosedDraft> {
-  onlyThese(request, ['draftId', 'requestKey', 'closedAs']);
+  onlyThese(request, ['draftId', 'requestKey', 'closedAs', 'reason']);
   const { requestKey, closedAs } = request;
   assertRequestKey(requestKey);
   if (!CLOSED_AS.includes(closedAs)) throw new ValidationError('Say how the list was closed: none, or something else.', 'IMPROVEMENT_DRAFT_CLOSED_AS');
+  const reason = assertReason(CLOSE_REASONS, request.reason);
   const draftId = draftIdOf(request.draftId);
   return once(
     actor, draftId, requestKey, (stored) => (stored.closed_as === closedAs ? closedDraft(stored, false) : null),
     async (client, athleteId, stillReaches) => closedDraft(await writeOutcome(
-      client, actor, stillReaches, { draft_id: draftId, athlete_id: athleteId, request_key: requestKey, outcome: 'closed', closed_as: closedAs },
+      client, actor, stillReaches, { draft_id: draftId, athlete_id: athleteId, request_key: requestKey, outcome: 'closed', closed_as: closedAs, reason },
       { outcome: 'closed', closed_as: closedAs },
     ), true),
   );
 }
 
 const closedDraft = (row: StoredRow, created: boolean): ClosedDraft => ({
-  created, outcomeId: row.row_id, draftId: row.draft_id, closedAs: row.closed_as as ClosedAs, closedOn: row.decided_on as string,
+  created, outcomeId: row.row_id, draftId: row.draft_id, closedAs: row.closed_as as ClosedAs, reason: row.reason as CloseReason | null, closedOn: row.decided_on as string,
 });
 
 /** One option to accept: a drill version at one of its levels, or a workout version. */
@@ -239,6 +252,8 @@ export interface AcceptOptionRequest {
   withoutSevenDayNumber: boolean;
   recommendationText: string;
   expectedOutcome: string;
+  /** One tap, and never required. */
+  reason?: AcceptReason | null;
 }
 
 /** How one drill of the option stands in the gym's own drills: it can be accepted in any of these. */
@@ -266,6 +281,7 @@ export type AcceptAnswer =
       draftId: string;
       option: OptionIdentity & { contactLevel: ContactStage; fromFullList: boolean };
       decisionId: string | null;
+      reason: AcceptReason | null;
       acceptedOn: string;
       /** As things stood when it was accepted; null for a request that had accepted it before. */
       standing: { drills: DrillStanding[]; limits: OptionLimits } | null;
@@ -366,7 +382,7 @@ const ANSWERS: Readonly<Record<LimitName, readonly string[]>> = {
 };
 /** The request's own shape, before anything is read. */
 function assertAcceptRequest(request: AcceptOptionRequest): void {
-  onlyThese(request, ['draftId', 'requestKey', 'option', 'limitRows', 'confirmations', 'withoutSevenDayNumber', 'recommendationText', 'expectedOutcome']);
+  onlyThese(request, ['draftId', 'requestKey', 'option', 'limitRows', 'confirmations', 'withoutSevenDayNumber', 'recommendationText', 'expectedOutcome', 'reason']);
   const { option, limitRows, confirmations } = request;
   const invalid = (message: string, code: string) => new ValidationError(message, code);
   if (!isRecord(option) || (option.kind !== 'drill' && option.kind !== 'workout') || typeof option.lineage !== 'string' || !option.lineage || option.lineage.includes(NUL)
@@ -430,6 +446,7 @@ export async function acceptImprovementOption(actor: ActorIdentity, request: Acc
   assertAcceptRequest(request);
   const { requestKey, option } = request;
   assertRequestKey(requestKey);
+  const reason = assertReason(ACCEPT_REASONS, request.reason);
   const draftId = draftIdOf(request.draftId);
   const org = actor.organizationId;
   const again = (stored: StoredRow): AcceptAnswer | null => (stored.outcome === 'accepted' && stored.option_kind === option.kind && stored.option_lineage === option.lineage
@@ -489,7 +506,7 @@ export async function acceptImprovementOption(actor: ActorIdentity, request: Acc
       // Only the answers that were about something: a limit in force, or one this option passes.
       confirmations: JSON.stringify(answers.filter((c) => (c.answer === 'confirmed' ? limits.pastLimits.some((past) => past.limit === c.limit) : limitRows[c.limit] !== 'not_set'))
         .map(({ limit, answer }) => ({ limit, answer }))),
-      without_7_day_number: noNumber ? true : null, decision_id: decision.decision_id,
+      without_7_day_number: noNumber ? true : null, reason, decision_id: decision.decision_id,
     }, { outcome: 'accepted', option_kind: option.kind });
     return accepted(stored, { drills: (today as OptionToday).standing, limits });
   });
@@ -501,5 +518,5 @@ const accepted = (row: StoredRow, standing: Extract<AcceptAnswer, { kind: 'accep
     kind: row.option_kind as OptionIdentity['kind'], lineage: row.option_lineage as string, version: row.option_version as number, demandLevel: row.option_demand_level,
     contactLevel: row.option_contact_level as ContactStage, fromFullList: row.option_from_full_list as boolean,
   },
-  decisionId: row.decision_id, acceptedOn: row.decided_on as string, standing,
+  decisionId: row.decision_id, reason: row.reason as AcceptReason | null, acceptedOn: row.decided_on as string, standing,
 });

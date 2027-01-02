@@ -35,8 +35,8 @@ export async function POST(request: NextRequest) {
     refuseSaveMadeByAnotherAccount(body, principal);
 
     await assertShadowRuntimeReadiness({ requiredTables: ['improvement_drafts'] });
-    const { created, outcomeId, draftId, closedAs, closedOn } = await closeImprovementDraft(principal, sent as unknown as CloseDraftRequest);
-    return uncached(NextResponse.json({ ok: true, created, outcomeId, draftId, closedAs, closedOn }));
+    const { created, outcomeId, draftId, closedAs, reason, closedOn } = await closeImprovementDraft(principal, sent as unknown as CloseDraftRequest);
+    return uncached(NextResponse.json({ ok: true, created, outcomeId, draftId, closedAs, reason, closedOn }));
   } catch (error) {
     return uncached(error instanceof NotFoundError && error.code === 'IMPROVEMENT_DRAFT_NOT_FOUND' ? hiddenNotFound() : jsonError(error));
   }

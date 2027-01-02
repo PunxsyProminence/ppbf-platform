@@ -256,12 +256,19 @@ describe.each(['accept', 'close'] as const)('%s', (which) => {
     }
   });
 
-  // A reason too, until the slice that gives a coach the list of them.
-  test('a field it does not use is refused: a gym, an athlete, an account, a role or a reason', async () => {
+  test('a field it does not use is refused: a gym, an athlete, an account or a role', async () => {
     const list = await listFor(ATHLETE);
-    for (const field of ['organizationId', 'organization_id', 'athleteId', 'athlete_id', 'accountId', 'account_id', 'role', 'reason', 'decidedByAccountId']) {
+    for (const field of ['organizationId', 'organization_id', 'athleteId', 'athlete_id', 'accountId', 'account_id', 'role', 'decidedByAccountId']) {
       expect([field, await sendsNothing(which, 'coach', ending(which, list, 'coach', { [field]: field.startsWith('org') ? OTHER_GYM : 'made-up' }))]).toEqual([field, refused(400, 'IMPROVEMENT_OUTCOME_UNKNOWN_FIELD')]);
     }
+  });
+
+  test('a reason of its own list is stored and comes back; one of the other list is refused', async () => {
+    const list = await listFor(ATHLETE);
+    const [own, other] = which === 'accept' ? ['right_level_now', 'not_right_now'] : ['not_right_now', 'right_level_now'];
+    expect(await sendsNothing(which, 'coach', ending(which, list, 'coach', { reason: other }))).toEqual(refused(400, 'IMPROVEMENT_OUTCOME_REASON'));
+    expect(await send(which, 'coach', ending(which, list, 'coach', { reason: own }))).toEqual({ status: 200, cache: NO_STORE, body: expect.objectContaining({ created: true, reason: own }) });
+    expect(await outcomesOf(list)).toEqual([expect.objectContaining({ reason: own })]);
   });
 
   test('the account the save was made on is required, and is the one signed in', async () => {
@@ -296,7 +303,7 @@ describe('each answer, field by field', () => {
       const list = await listFor(ATHLETE);
       const { body } = await send('close', 'coach', ending('close', list, 'coach', { closedAs }));
       const [outcome] = await outcomesOf(list);
-      expect(body).toEqual({ ok: true, created: true, outcomeId: outcome.row_id, draftId: list.id, closedAs, closedOn: await dayOf(list) });
+      expect(body).toEqual({ ok: true, created: true, outcomeId: outcome.row_id, draftId: list.id, closedAs, reason: null, closedOn: await dayOf(list) });
     }
   });
 
@@ -305,7 +312,7 @@ describe('each answer, field by field', () => {
     const { body } = await send('accept', 'coach', ending('accept', list));
     const [outcome] = await outcomesOf(list);
     expect(body).toEqual({
-      ok: true, created: true, acceptanceId: outcome.row_id, draftId: list.id, decisionId: outcome.decision_id, acceptedOn: await dayOf(list),
+      ok: true, created: true, acceptanceId: outcome.row_id, draftId: list.id, decisionId: outcome.decision_id, reason: null, acceptedOn: await dayOf(list),
       option: { kind: 'drill', lineage: 'jab', version: 1, demandLevel: 'B', contactLevel: 'conditioned', fromFullList: false },
       standing: [{ lineage: 'jab', version: 1, gym: 'not_in_gym_drills_yet', needsCue: true }],
     });

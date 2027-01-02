@@ -45,9 +45,9 @@ function answerOf(answer: AcceptAnswer): NextResponse {
       limitRows, changed, pastLimits, toAnswer, noSevenDayNumber,
     }, { status: 409 });
   }
-  const { created, acceptanceId, draftId, decisionId, acceptedOn, option, standing } = answer;
+  const { created, acceptanceId, draftId, decisionId, reason, acceptedOn, option, standing } = answer;
   // How the gym stands to each drill, as it was accepted: null for a request that had already accepted it.
-  return NextResponse.json({ ok: true, created, acceptanceId, draftId, decisionId, acceptedOn, option, standing: standing?.drills ?? null });
+  return NextResponse.json({ ok: true, created, acceptanceId, draftId, decisionId, reason, acceptedOn, option, standing: standing?.drills ?? null });
 }
 
 export async function POST(request: NextRequest) {

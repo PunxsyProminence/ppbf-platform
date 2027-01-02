@@ -274,7 +274,12 @@ describe('who may close a list', () => {
   });
 
   test.each<[string, Row, string]>([
-    ['a reason, which has no list yet', { reason: 'not_right_now' }, 'IMPROVEMENT_OUTCOME_UNKNOWN_FIELD'],
+    ['a reason of the other list', { reason: 'right_level_now' }, 'IMPROVEMENT_OUTCOME_REASON'],
+    ['a reason in words', { reason: 'Because' }, 'IMPROVEMENT_OUTCOME_REASON'],
+    ['a reason with a space after it', { reason: 'not_right_now ' }, 'IMPROVEMENT_OUTCOME_REASON'],
+    ['a reason every object has', { reason: 'toString' }, 'IMPROVEMENT_OUTCOME_REASON'],
+    ['an empty reason', { reason: '' }, 'IMPROVEMENT_OUTCOME_REASON'],
+    ['two reasons', { reason: ['not_right_now'] }, 'IMPROVEMENT_OUTCOME_REASON'],
     ['an athlete', { athleteId: ATHLETE }, 'IMPROVEMENT_OUTCOME_UNKNOWN_FIELD'],
     ['no way of closing', { closedAs: undefined }, 'IMPROVEMENT_DRAFT_CLOSED_AS'],
     ['another way of closing', { closedAs: 'accepted' }, 'IMPROVEMENT_DRAFT_CLOSED_AS'],
@@ -301,11 +306,26 @@ describe('what a close stores', () => {
       without_7_day_number: null, decided_on: closed.closedOn, decision_id: null,
     }]);
     const [{ day }] = await sql(`select to_char(pilot.improvement_drafts_gym_day(now()), 'YYYY-MM-DD') as day`);
-    expect(closed).toEqual({ created: true, outcomeId: closed.outcomeId, draftId: id, closedAs, closedOn: day });
+    expect(closed).toEqual({ created: true, outcomeId: closed.outcomeId, draftId: id, closedAs, reason: null, closedOn: day });
     expect((await auditRows(id)).map(({ event_type, actor_account_id, actor_role, organization_id, details }) => ({ event_type, actor_account_id, actor_role, organization_id, details })))
       .toEqual([{ event_type: 'update', actor_account_id: ADMIN, actor_role: 'organization_admin', organization_id: GYM, details: { outcome: 'closed', closed_as: closedAs } }]);
     // The list reads as it did.
     expect((await drafts.readImprovementDraft(coach, id)).draftId).toBe(id);
+  });
+
+  test.each(['not_right_now', 'already_has_a_plan', 'nothing_here_fits'] as const)('closed with the reason %s: its code is on the row and in the answer, and not in the audit row', async (reason) => {
+    const id = await listFor();
+    expect(await close(coach, id, { reason })).toEqual(expect.objectContaining({ created: true, reason }));
+    expect(await outcomeRows(id)).toEqual([expect.objectContaining({ closed_as: 'none', reason })]);
+    expect((await auditRows(id)).map((row) => row.details)).toEqual([{ outcome: 'closed', closed_as: 'none' }]);
+  });
+
+  test('a reason left out, and one that is null, are none', async () => {
+    for (const over of [{}, { reason: undefined }, { reason: null }]) {
+      const id = await listFor();
+      expect(await close(coach, id, over)).toEqual(expect.objectContaining({ created: true, reason: null }));
+      expect(await outcomeRows(id)).toEqual([expect.objectContaining({ reason: null })]);
+    }
   });
 
   test('if its audit row cannot be written, the list stays open', async () => {
@@ -323,6 +343,16 @@ describe('once', () => {
     const first = await outcomes.closeImprovementDraft(coach, sent);
     for (const who of [coach, admin]) expect(await outcomes.closeImprovementDraft(who, { ...sent, draftId: id.toUpperCase() })).toEqual({ ...first, created: false });
     expect([(await outcomeRows(id)).length, (await auditRows(id)).length]).toEqual([1, 1]);
+  });
+
+  test('the same request with another reason, or none, gets the first one back', async () => {
+    const id = await listFor();
+    const sent = request(id, { reason: 'not_right_now' });
+    const first = await outcomes.closeImprovementDraft(coach, sent);
+    for (const reason of ['nothing_here_fits', null, undefined] as const) {
+      expect(await outcomes.closeImprovementDraft(coach, { ...sent, reason })).toEqual({ ...first, created: false, reason: 'not_right_now' });
+    }
+    expect(await outcomeRows(id)).toEqual([expect.objectContaining({ reason: 'not_right_now' })]);
   });
 
   test('any second outcome is a conflict that names the one stored', async () => {
