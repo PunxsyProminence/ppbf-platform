@@ -1,8 +1,7 @@
 /**
  * The rules of improvementLimits.ts, each stated as a test (SHADOW_IMPROVE_DESIGN.md section 6). The golden
  * suite pins every answer; this one says why, and holds the facts a golden file cannot: that the list stop is
- * limitsStopReason's own, that a number JSON cannot hold is not a limit, and that nothing in the app calls the
- * module yet.
+ * limitsStopReason's own, that a number JSON cannot hold is not a limit, and which modules of the app call it.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -222,10 +221,9 @@ describe('the level an option is compared at', () => {
   });
 });
 
-// The design's slice 1 is unwired: "Nothing in the app may call the new module yet". A text scan of every
-// non-test source under apps/web, its root files included, as shadowChainWiring.test.ts does; a caller added
-// later turns this red on purpose, in the slice that wires it.
-describe('nothing in the app calls it yet', () => {
+// Who calls the module, by name. A text scan of every non-test source under apps/web, its root files included, as
+// shadowChainWiring.test.ts does; a caller added later turns this red on purpose, in the slice that wires it.
+describe('the modules of the app that call it', () => {
   const WEB_ROOT = path.resolve(__dirname, '../../..');
   const SOURCE = /\.[cm]?[jt]sx?$/;
   const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
@@ -264,10 +262,10 @@ describe('nothing in the app calls it yet', () => {
     expect(withTests.found).toEqual(expect.arrayContaining(['src/server/pilot/improvementLimits.test.ts', 'src/server/pilot/improvementLimitsGolden.test.ts']));
   });
 
-  // Three callers, all unwired: slice 11's improvementGather.ts and its loader, and slice 12's draft writer, whose
-  // gather suite holds that nothing in the app calls any of them.
-  it('no non-test source under apps/web imports the module or its loader, but the unwired gather module, its loader and the writer', () => {
+  // Four callers: slice 11's improvementGather.ts and its loader, slice 12's draft writer, and slice 13's outcomes, which
+  // read every limit again before an option is accepted. Their gather suite names whatever in the app calls any of them.
+  it('no non-test source under apps/web imports the module or its loader, but the gather module, its loader, the writer and the outcomes', () => {
     expect([...scan.found].sort()).toEqual(['src/server/pilot/improvementDrafts.ts', 'src/server/pilot/improvementGather.ts',
-      'src/server/pilot/improvementGatherLoader.ts']);
+      'src/server/pilot/improvementGatherLoader.ts', 'src/server/pilot/improvementOutcomes.ts']);
   });
 });

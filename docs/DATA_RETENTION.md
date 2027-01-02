@@ -409,7 +409,8 @@ goes as a phrase); a template step's coach note; a gym drill's own name (`pilot.
 library drill included; and a workout's name as copied when it is issued, into the issued workout
 (`pilot.workout_issues`) and its audit row. A purged list keeps the gym, the maker, the target,
 its days, whether the athlete was a minor, what the limits check recorded (a limit's own value only where an
-option went past it), counts of earlier work, the options and the outcome. The maker and the day still match the
+option went past it), counts of earlier work, the options and the outcome, with the coach's reason where one was
+given (one of six fixed codes, `improvementReasons.ts`). The maker and the day still match the
 decision's entry in SHADOW's decision log (`pilot.shadow_audit_entries`), so the cleanup (ALGO-IMPROVE slice 13)
 takes out of the athlete's entries there their own id (on their medical status entries), their medical status's id
 (on the recommendation and decision entries), their decisions' ids (a decision entry takes a fresh random id, and an
@@ -420,6 +421,10 @@ the athlete under those limit and observation ids, and an intervention record's 
 the athlete. An entry is the athlete's by their id, their status's, their recommendation row's or their
 decision's. The trigger
 `pilot_improvement_drafts_follow_athlete` deletes any list still naming the athlete when the athlete row goes.
+The link from an accepted option to the work issued for it (`pilot.improvement_issues`, ALGO-IMPROVE slice 14) is
+deleted with the athlete, not de-identified: the record that stays is the acceptance. The link holds the
+acceptance's id, ids of rows that go with the athlete, and their limit rows; who issued the work, when, and what was
+confirmed then go with it.
 
 **Marked deleted -- no screen shows them after the deletion:**
 - Videos: the video lists (coach and admin), any read of one video (publishing, clipping,

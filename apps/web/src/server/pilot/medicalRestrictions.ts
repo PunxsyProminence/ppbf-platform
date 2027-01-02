@@ -7,6 +7,7 @@ import { gymDayIso } from '@/src/lib/gymTime';
 import { type ContactStage, isHardOrOpen } from './athleteContactCaps';
 import { writePilotAuditEvent } from './audit';
 import { queryOne, query, withTransaction } from './db';
+import type { DrillScaleLevel } from './drillLibraryV3';
 import { ConflictError, ForbiddenError, ValidationError } from './errors';
 import { incidentOfGym } from './gymReferences';
 
@@ -905,11 +906,16 @@ export async function assertSparringExposureClearOfMedicalRestriction(input: Spa
  * drill_library_v3 the table or the reference_drill_id column is missing; then
  * no drill can carry a sparring level, so the answer is "no". Every other
  * error propagates, so the save fails closed.
+ *
+ * A drill given out at a demand level (A, B or C) is at a sparring level when
+ * the drill is, or when that level of it is (Overwatch 8299864730 on #3005):
+ * never less than the drill's own. The two tables came in one migration.
  */
 export async function drillIsAtSparringLevel(
   organizationId: string,
   drillId: string,
   client?: PoolClient,
+  demandLevel: DrillScaleLevel | null = null,
 ): Promise<boolean> {
   const row = await readTolerant<{ gated: boolean }>(
     `select exists (
@@ -917,9 +923,12 @@ export async function drillIsAtSparringLevel(
          join pilot.drill_library r
            on r.organization_id = d.organization_id and r.drill_id = d.reference_drill_id
         where d.organization_id = $1 and d.drill_id = $2
-          and r.contact_level = any($3::text[])
+          and ${demandLevel === null ? 'r.contact_level = any($3::text[])' : `(r.contact_level = any($3::text[]) or exists (
+            select 1 from pilot.drill_scale_levels s
+             where s.organization_id = r.organization_id and s.drill_id = r.drill_id and s.scale_level = $4
+               and s.contact_level = any($3::text[])))`}
      ) as gated`,
-    [organizationId, drillId, [...GATED_CONTACT_LEVELS]],
+    [organizationId, drillId, [...GATED_CONTACT_LEVELS], ...(demandLevel === null ? [] : [demandLevel])],
     'drill_contact_level_probe',
     client,
   );
@@ -931,9 +940,11 @@ export async function assertDrillClearOfMedicalRestriction(input: {
   organizationId: string;
   athleteId: string;
   drillId: string;
+  /** The level the work is given out or was done at, when it has one. */
+  demandLevel?: DrillScaleLevel | null;
   client?: PoolClient;
 }): Promise<void> {
-  if (!(await drillIsAtSparringLevel(input.organizationId, input.drillId, input.client))) return;
+  if (!(await drillIsAtSparringLevel(input.organizationId, input.drillId, input.client, input.demandLevel ?? null))) return;
   await assertNoMedicalRestriction({ organizationId: input.organizationId, athleteId: input.athleteId, client: input.client });
 }
 

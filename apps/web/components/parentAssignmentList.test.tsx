@@ -201,6 +201,28 @@ describe('what the coach set, as it stands', () => {
     expect(card).toHaveTextContent('Assigned');
   });
 
+  // ALGO-IMPROVE slice 14a (#3005, 8299224777): the level as a plain word beside the drill, and nothing else about it.
+  test('a drill issued at a level says the level; one that was not says none; a step says only its own', async () => {
+    installFetch(async () => jsonResponse({
+      items: [
+        assignment('a_level', 'Levelled drill', 'assigned', { demand_level: 'C' }), assignment('a_plain', 'Plain drill', 'assigned', { demand_level: null }),
+        assignment('a_step', 'Step drill', 'assigned', { demand_level: 'C' }),
+      ],
+      workouts: [{
+        issue_id: 'iss_level', athlete_id: 'ath_1', template_name: 'Short session', template_version: 1, issued_at: '2026-10-05T12:00:00.000Z', issued_by_name: 'Coach Dee',
+        steps: [{ ordinal: 1, block: 'main', scale_level: null, contact_level: 'no_contact', coach_note: null, assignment_id: 'a_step' }],
+      }],
+    }));
+    await renderAssignments();
+    const cardOf = (name: string) => screen.getByText(name).closest('[data-testid="assignment"]') as HTMLElement;
+    await screen.findByText('Levelled drill');
+    expect(cardOf('Levelled drill')).toHaveTextContent('Scale: Harder (C)');
+    expect(cardOf('Plain drill')).not.toHaveTextContent('Scale');
+    const step = screen.getByText('Step drill').closest('[data-testid="issued-workout-step"]') as HTMLElement;
+    expect(step).toHaveTextContent('Step drill');
+    expect(step).not.toHaveTextContent('Scale');
+  });
+
   test('an issued workout is one panel, its steps in the coach’s order under their blocks', async () => {
     installFetch();
     await renderAssignments();

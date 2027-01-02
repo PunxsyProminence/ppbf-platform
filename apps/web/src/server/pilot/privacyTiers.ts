@@ -512,9 +512,25 @@ const IMPROVEMENT_DRAFT_TIER: FieldTierEntry = {
     + 'word keys, limit row ids under their known keys and any text with a space in it. The request key is the asker\'s own '
     + 'text: the read never returns it and the purge empties it. STAFF ONLY (7.2). Its first row is written and read by improvementDrafts.ts (slice 12), which nothing in the '
     + 'app calls yet, behind DECISION_LOOP_ROLES, an active staff seat and the athlete chokepoint, on the athlete stored on the '
-    + 'row. An outcome is written by improvementOutcomes.ts (slice 13), behind the same gate; so far only a close. The slices '
-    + 'that add an acceptance or a route name them here. The purge gives it '
+    + 'row. An outcome is written by improvementOutcomes.ts (slice 13), behind the same gate: a close, or an '
+    + 'acceptance, asked for through app/api/pilot/shadow/options/accept and .../close and no other route. The slice that '
+    + 'adds another names it here. The purge gives it '
     + 'the token of the person\'s reports, empties limit_rows, request_key, gap_id and decision_id, and cuts created_at to the day.',
+};
+
+/** Slice 14a of item 21 (ALGO-IMPROVE): pilot.improvement_issues, every column, in the table's order. */
+export const IMPROVEMENT_ISSUE_COLUMNS = [
+  'organization_id', 'acceptance_id', 'athlete_id', 'assignment_id', 'workout_issue_id', 'issued_by_account_id', 'issued_at',
+  'limit_rows', 'confirmations',
+] as const;
+const IMPROVEMENT_ISSUE_TIER: FieldTierEntry = {
+  tier: 'organization',
+  enforcedBy: ['wallDisplayPrivacy.test.ts', 'wallOfNamesPrivacy.test.ts', 'improvementIssueStorage.pg.test.ts'],
+  note:
+    'Which work was issued for an option a coach accepted for one athlete (SHADOW_IMPROVE_DESIGN.md 7.2): ids, the limit rows '
+    + 'shown at issue and what the coach confirmed, from two fixed lists; no words and no limit\'s value. STAFF ONLY: nothing reads or '
+    + 'writes it yet, and slice 14b, which does, names its gate here. Never edited. Deleted with the athlete (ON DELETE CASCADE), '
+    + 'not de-identified: the record that stays after the final purge is the acceptance, on improvement_drafts, under its token.',
 };
 
 /**
@@ -1445,6 +1461,7 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
   'knowledge_ladder_supersessions.superseding_snapshot_id': KNOWLEDGE_LADDER_TIER,
   'knowledge_ladder_supersessions.recorded_at': KNOWLEDGE_LADDER_TIER,
   ...Object.fromEntries(IMPROVEMENT_DRAFT_COLUMNS.map((column) => [`improvement_drafts.${column}`, IMPROVEMENT_DRAFT_TIER])),
+  ...Object.fromEntries(IMPROVEMENT_ISSUE_COLUMNS.map((column) => [`improvement_issues.${column}`, IMPROVEMENT_ISSUE_TIER])),
 };
 
 /**
@@ -1527,6 +1544,8 @@ export const PUBLIC_SURFACE_FORBIDDEN_TABLES: readonly string[] = [
   'pilot.behaviour_observations',
   // A coach's list of options for one child, and what was chosen (ALGO-IMPROVE slice 12). Staff only.
   'pilot.improvement_drafts',
+  // The work issued for an option a coach accepted for one child, with the limits shown (ALGO-IMPROVE slice 14). Staff only.
+  'pilot.improvement_issues',
   // A staff member's words on what held and what did not in a child's attempt (FAIL-1).
   'pilot.training_attempt_partials',
   // A coach's words on what a session did for one objective (OUTCOME-1). Staff only.

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import StepNotes from '@/components/IssuedWorkoutStepNotes';
+import { scaleLevelName } from '@/src/lib/drillPresentation';
 import RabbitHole from '@/components/RabbitHole';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import BackHome from '@/components/BackHome';
@@ -59,6 +60,8 @@ interface DrillAssignment {
   drill_display_name?: string;
   drill_display_description?: string;
   drill_difficulty: string;
+  // The level of a single drill the coach issued at one (a workout's step carries its own).
+  demand_level?: string | null;
   rep_count?: number;
   duration_minutes?: number;
   frequency_per_week?: number;
@@ -163,6 +166,8 @@ function AssignmentRecord({
           <p {...wear('t-body mt-[var(--s2)]', undefined, 'var(--t-sm)')}>
             {assignment.drill_display_description || assignment.drill_description}
           </p>
+          {/* Inside the line: the card's grid has no row for another part once work is logged (RopeLadder.module.css). */}
+          {!step && assignment.demand_level ? <p className="t-body mt-[var(--s3)]">Scale: {scaleLevelName(assignment.demand_level)}</p> : null}
         </div>
         <StatusBadge status={assignment.status} type="assignment" />
       </div>

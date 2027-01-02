@@ -8,6 +8,7 @@ import {
   type ActorIdentity,
 } from './access';
 import { query, queryOne } from './db';
+import type { DrillScaleLevel } from './drillLibraryV3';
 import { ValidationError } from './errors';
 import {
   assertDrillClearOfMedicalRestriction,
@@ -19,9 +20,11 @@ import {
   ASSIGNMENT_FIELDS,
   assertNewAssignmentMeetsCueRule,
   assignableDrillPredicate,
+  drillHasLevel,
   drillNotAssignable,
   requireAssignableDrillId,
   type DrillAssignment,
+  whyNotAtLevel,
 } from './progression';
 
 // The shared projection plus the one column this feature's migration adds.
@@ -131,13 +134,23 @@ function newAssignmentId(): string {
  * adopted earlier on that same transaction, and nothing here takes a second
  * connection from the pool while the caller holds one. Omitted, both are the
  * pooled read and the pooled insert they have always been.
+ *
+ * Two levels, never both. demandLevel gives this one drill out at a level of
+ * its library row: it is stored, and a level the drill does not have is
+ * refused. No route passes one yet (ALGO-IMPROVE slice 14b-1). stepLevel is a
+ * workout step's own, kept on the step: here it counts for the medical check
+ * and is not stored.
  */
 export async function issueCoachCard(params: {
   organizationId: string;
   athleteId: string;
   assignedByAccountId: string;
+  demandLevel?: DrillScaleLevel | null;
+  stepLevel?: DrillScaleLevel | null;
 } & CardContent, client?: PoolClient): Promise<DrillAssignment> {
   const drillId = requireAssignableDrillId(params.drillId);
+  const demandLevel = params.demandLevel ?? null;
+  if (demandLevel !== null && params.stepLevel) throw new Error('issueCoachCard: one level, not two');
   // Spread rather than passed as `client`: with no transaction the rule is
   // called with the two arguments it always has, not a trailing undefined.
   const onClient: [] | [PoolClient] = client ? [client] : [];
@@ -147,6 +160,7 @@ export async function issueCoachCard(params: {
     organizationId: params.organizationId,
     athleteId: params.athleteId,
     drillId,
+    demandLevel: demandLevel ?? params.stepLevel ?? null,
     client,
   });
   const run = client
@@ -163,18 +177,18 @@ export async function issueCoachCard(params: {
       insert into pilot.drill_assignments (
         assignment_id, organization_id, gap_id, athlete_id, assigned_by_account_id,
         drill_name, drill_description, drill_difficulty, rep_count, duration_minutes,
-        frequency_per_week, due_date, drill_id, issuance_id, status, completion_percentage
+        frequency_per_week, due_date, drill_id, issuance_id, status, completion_percentage${demandLevel === null ? '' : ', demand_level'}
       )
       select $1::text, d.organization_id, null, $4::text, $5::text,
              d.name, d.focus, coalesce($6::text, d.difficulty),
              $7::integer, $8::integer, $9::integer, $10::date,
-             d.drill_id, null, 'assigned', 0
+             d.drill_id, null, 'assigned', 0${demandLevel === null ? '' : ', $11::text'}
       from pilot.drills d
-      where ${assignableDrillPredicate('$2', '$3')}
+      where ${assignableDrillPredicate('$2', '$3')}${demandLevel === null ? '' : ` and ${drillHasLevel('$11')}`}
       returning assignment_id, organization_id, gap_id, athlete_id, drill_id, drill_name,
                drill_description, drill_difficulty, rep_count, duration_minutes,
                frequency_per_week, due_date, status, completion_percentage,
-               assigned_by_account_id, assigned_at, issuance_id, created_at
+               assigned_by_account_id, assigned_at, issuance_id, created_at${demandLevel === null ? '' : ', demand_level'}
     )
     select ${CARD_FIELDS}
     from a
@@ -190,10 +204,11 @@ export async function issueCoachCard(params: {
       params.durationMinutes || null,
       params.frequencyPerWeek || null,
       params.dueDate || null,
+      ...(demandLevel === null ? [] : [demandLevel]),
     ],
   );
   if (rows.length === 0) {
-    throw drillNotAssignable();
+    throw demandLevel === null ? drillNotAssignable() : await whyNotAtLevel(params.organizationId, drillId, client);
   }
   return rows[0];
 }

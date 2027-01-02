@@ -102,6 +102,17 @@ describe.each([['coach', coach], ['athlete', athlete]] as const)('the short card
     expect(screen.getByText('Level A text.').closest('details')).toHaveAttribute('open');
     expect(screen.getByText('Level B text.').closest('details')).not.toHaveAttribute('open');
   });
+
+  // ALGO-IMPROVE slice 14a (#3005, 8299864730): only a single drill's own level changes these two lines.
+  test.each([
+    ['a block chose the level, and every caller that does not say', {}, 'Light technical contact', 'Easier (A) · chosen for this block'],
+    ['the level was set for a single drill', { setForDrill: true }, "Drill's contact level: Light technical contact", 'Easier (A) · set for this drill'],
+  ])('%s: the header\'s contact and the level\'s words', (_name, props, contact, level) => {
+    render(<DrillDetail view={view()} audience={audience} chosenScale="A" {...props} />);
+    expect(card().querySelector('header .plaque')?.textContent).toBe(contact);
+    expect(screen.getByText('Level A text.').closest('details')?.querySelector('summary')?.textContent).toBe(level);
+    expect(screen.getByText('Level B text.').closest('details')?.querySelector('summary')?.textContent).toBe('Standard (B) · where to start');
+  });
 });
 
 describe('the one draft line', () => {

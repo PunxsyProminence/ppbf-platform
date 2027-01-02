@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import StepNotes from './IssuedWorkoutStepNotes';
+import { scaleLevelName } from '@/src/lib/drillPresentation';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
@@ -42,6 +43,8 @@ interface FamilyAssignment {
   drill_description: string;
   drill_display_name?: string;
   drill_display_description?: string;
+  // The level of a single drill the coach issued at one (a workout's step carries its own).
+  demand_level?: string | null;
   rep_count?: number | null;
   duration_minutes?: number | null;
   frequency_per_week?: number | null;
@@ -137,6 +140,7 @@ function AssignmentCard({ assignment, step, markDone }: {
         {mark ? <span className={mark.className}><i aria-hidden="true">{mark.glyph}</i>{mark.label}</span> : null}
       </div>
       {step ? <StepNotes step={step} /> : null}
+      {!step && assignment.demand_level ? <p className="t-body mt-[var(--s3)]">Scale: {scaleLevelName(assignment.demand_level)}</p> : null}
       <dl className="mt-[var(--s3)] flex flex-wrap gap-x-[var(--s5)] gap-y-[var(--s2)]">
         {assignment.rep_count != null ? (
           <div>

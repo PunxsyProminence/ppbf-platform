@@ -6,7 +6,7 @@ import { issueOrder } from '../../lib/templateIssueOrder';
 import { writePilotAuditEvent } from './audit';
 import { issueCoachCard } from './coachCards';
 import type { PilotRole } from './contracts';
-import { query, queryOne, withTransaction } from './db';
+import { query, queryOne, readOnClient, withTransaction } from './db';
 import { listFloorValidations } from './drillFloorValidations';
 import {
   getDrillWithDetail,
@@ -1065,9 +1065,16 @@ export interface WorkoutTemplateIssueParams {
  * request whose key already issued this workout. Throws ConflictError for a
  * template that is withdrawn or has no steps, for a write that lost a race,
  * and for a request key already used for a different workout.
+ *
+ * `onClient` puts every read and write of it on the caller's transaction, which
+ * commits or rolls back with the rest. THE CALLER ROLLS BACK ON EVERY THROW: a
+ * step can be refused after a drill was adopted for an earlier one. A write
+ * that lost a race throws there even for a repeat, and the caller's own retry
+ * is answered as the repeat it is; when the race was for the request key, what
+ * is thrown is WorkoutIssueRequestKeyTakenError, which has no code of its own.
  */
-export async function issueWorkoutTemplate(params: WorkoutTemplateIssueParams): Promise<TemplateIssueResult> {
-  return issueReadingSteps(params, {});
+export async function issueWorkoutTemplate(params: WorkoutTemplateIssueParams, onClient?: PoolClient): Promise<TemplateIssueResult> {
+  return issueReadingSteps(params, {}, onClient);
 }
 
 /**
@@ -1076,19 +1083,21 @@ export async function issueWorkoutTemplate(params: WorkoutTemplateIssueParams): 
  * save, and the issue has already read them, from the version it issued. Not
  * in the result, so the result and the route's answer keep their shape.
  * stepLevels is null for anything but an issue written now (a refusal, a
- * repeat, not found), and a step missing from it is not read.
+ * repeat, not found), and a step missing from it is not read. scaleLevels is
+ * the level, A, B or C, each of those steps has its drill at; null for none.
  */
-export async function issueWorkoutTemplateWithLevels(params: WorkoutTemplateIssueParams): Promise<{
+export async function issueWorkoutTemplateWithLevels(params: WorkoutTemplateIssueParams, onClient?: PoolClient): Promise<{
   result: TemplateIssueResult;
   stepLevels: ReadonlyMap<string, WorkoutTemplateItemContactLevel> | null;
+  scaleLevels: ReadonlyMap<string, WorkoutTemplateItemWithDrillHead['scale_level']> | null;
 }> {
   const read: { items?: readonly WorkoutTemplateItemWithDrillHead[] } = {};
-  const result = await issueReadingSteps(params, read);
+  const result = await issueReadingSteps(params, read, onClient);
+  const written = result.outcome === 'issued' ? read.items : undefined;
   return {
     result,
-    stepLevels: result.outcome === 'issued' && read.items
-      ? new Map(read.items.map((item) => [item.item_id, item.contact_level]))
-      : null,
+    stepLevels: written ? new Map(written.map((item) => [item.item_id, item.contact_level])) : null,
+    scaleLevels: written ? new Map(written.map((item) => [item.item_id, item.scale_level])) : null,
   };
 }
 
@@ -1096,17 +1105,20 @@ export async function issueWorkoutTemplateWithLevels(params: WorkoutTemplateIssu
 async function issueReadingSteps(
   params: WorkoutTemplateIssueParams,
   read: { items?: readonly WorkoutTemplateItemWithDrillHead[] },
+  onClient?: PoolClient,
 ): Promise<TemplateIssueResult> {
+  const ownOrCallers: typeof withTransaction = onClient ? (write) => write(onClient) : withTransaction;
+  const reading = <T>(reads: () => Promise<T>): Promise<T> => (onClient ? readOnClient(onClient, reads) : reads());
   // FIRST, before the template is read: a request whose key already names an
   // issue is a repeat, and is answered with that issue whatever has happened
   // to the template since.
   const requestKey = params.requestKey ?? null;
   if (requestKey !== null) {
-    const repeat = await repeatOfIssuedRequest(params.organizationId, requestKey, params.athleteId, params.templateId);
+    const repeat = await reading(() => repeatOfIssuedRequest(params.organizationId, requestKey, params.athleteId, params.templateId));
     if (repeat) return repeat;
   }
 
-  const detail = await getWorkoutTemplateWithItems(params.organizationId, params.templateId);
+  const detail = await reading(() => getWorkoutTemplateWithItems(params.organizationId, params.templateId));
   if (!detail) {
     return { outcome: 'not_found' };
   }
@@ -1121,7 +1133,7 @@ async function issueReadingSteps(
     throw new ConflictError('This workout template has no steps to issue.', 'WORKOUT_TEMPLATE_EMPTY');
   }
 
-  const plan = await planTemplateIssue(params.organizationId, detail.items);
+  const plan = await reading(() => planTemplateIssue(params.organizationId, detail.items));
   // The steps as the plan judged them (head, or the gym's running version); the
   // writer reads the same resolved ids.
   const items = plan.items;
@@ -1131,7 +1143,7 @@ async function issueReadingSteps(
   }
 
   try {
-    return await withTransaction(async (client) => {
+    return await ownOrCallers(async (client) => {
       await assertIssueStillCurrent(
         client,
         params.organizationId,
@@ -1234,6 +1246,7 @@ async function issueReadingSteps(
             drillId,
             repCount: item.rep_count ?? undefined,
             durationMinutes: item.duration_minutes ?? undefined,
+            stepLevel: item.scale_level,
           },
           client,
         );
@@ -1314,6 +1327,7 @@ async function issueReadingSteps(
     // The same request arrived twice at the same moment and the other one
     // committed first. This transaction has rolled back -- no assignment and
     // no adoption of its own is kept -- so it is answered as the repeat it is.
+    // (On a caller's transaction the caller rolls back, so nothing is read here.)
     // The other one is met at whichever unique index this transaction reaches
     // first: the request key's, or, when the template adopts a drill, the
     // drill library's (adoption comes before the issue row). So all three are
@@ -1330,7 +1344,7 @@ async function issueReadingSteps(
       || error instanceof DrillNameTakenError
       || error instanceof ReferenceDrillAlreadyPromotedError
       || changedUnderLock;
-    if (lostARace && requestKey !== null) {
+    if (lostARace && requestKey !== null && !onClient) {
       const repeat = await repeatOfIssuedRequest(params.organizationId, requestKey, params.athleteId, params.templateId);
       if (repeat) return repeat;
     }

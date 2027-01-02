@@ -214,6 +214,14 @@ describe('GET /api/pilot/progression/assignments', () => {
       expect(item).not.toHaveProperty('gap_description');
     });
 
+    // ALGO-IMPROVE slice 14a: a family is sent the level and nothing about where it came from.
+    test('a linked parent is sent the level a drill was issued at, null where none was, and no other new field', async () => {
+      const [item, other] = await itemsFor('parent', [{ ...ROW, demand_level: 'C', limit_rows: { supervision: 'not_set' }, acceptance_id: 'acc-1' }, { ...SECOND_ROW, demand_level: null }]);
+      expect(item.demand_level).toBe('C');
+      expect(other.demand_level).toBeNull();
+      for (const field of ['limit_rows', 'acceptance_id', 'confirmations']) expect(item).not.toHaveProperty(field);
+    });
+
     // LIFE-SKILL HOMEWORK (lane LIFE-1, CAP-L-009). The same: a yes or no,
     // nothing about the need behind it on the assignment.
     test('a linked parent is told the work is life-skill work, as a boolean, and nothing about the need behind it', async () => {

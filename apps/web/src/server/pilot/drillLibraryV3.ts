@@ -109,7 +109,7 @@ export interface DrillStopRuleRow {
  * coach reads it with a drill. Only the CURRENT version of each rule is ever
  * returned (active, superseded_at null), and only when it applies to the drill:
  * applies_to_contact_levels is null (every drill) or names the drill's
- * contact_level.
+ * contact_level, or that of the level the drill was given out at.
  */
 export interface UniversalStopRuleRow {
   organization_id: string;
@@ -253,8 +253,8 @@ const UNIVERSAL_STOP_RULE_FIELDS =
   'organization_id, universal_rule_id, lineage_id, version, ordinal, condition_text, rule_kind, applies_to_contact_levels';
 
 /**
- * The gym's CURRENT stored-once stop rules that apply to a drill at
- * `contactLevel`, in checklist order. One query shared by the coach and athlete
+ * The gym's CURRENT stored-once stop rules that apply to a drill, and to the
+ * level it was given out at when there is one, in checklist order. One query shared by the coach and athlete
  * detail reads, so the two audiences can never be told a different set.
  *
  *   active and superseded_at is null
@@ -267,18 +267,29 @@ const UNIVERSAL_STOP_RULE_FIELDS =
  *     contact levels (the migration's CHECK keeps the list non-empty and
  *     inside the drill contact_level vocabulary).
  *
+ * For work given out at a demand level of the drill, the rules for that level's
+ * own contact level apply too (Overwatch 8299864730 on #3005): added to the
+ * drill's, never in their place, and one that applies to both comes once.
+ *
  * The organization term is the tenant boundary, as everywhere in this module.
  */
-async function readUniversalStopRules(organizationId: string, contactLevel: string): Promise<UniversalStopRuleRow[]> {
+async function readUniversalStopRules(
+  organizationId: string,
+  drill: { drill_id: string; contact_level: string },
+  demandLevel: DrillScaleLevel | null,
+): Promise<UniversalStopRuleRow[]> {
   const rows = await query<Omit<UniversalStopRuleRow, 'origin'>>(
     `select ${UNIVERSAL_STOP_RULE_FIELDS}
      from pilot.universal_stop_rules
      where organization_id = $1
        and active
        and superseded_at is null
-       and (applies_to_contact_levels is null or $2::text = any(applies_to_contact_levels))
+       and (applies_to_contact_levels is null or $2::text = any(applies_to_contact_levels)${demandLevel === null ? '' : `
+            or exists (select 1 from pilot.drill_scale_levels s
+                        where s.organization_id = $1 and s.drill_id = $3 and s.scale_level = $4
+                          and s.contact_level = any(applies_to_contact_levels))`})
      order by ordinal`,
-    [organizationId, contactLevel],
+    [organizationId, drill.contact_level, ...(demandLevel === null ? [] : [drill.drill_id, demandLevel])],
   );
   return rows.map((row) => ({ ...row, origin: 'universal' as const }));
 }
@@ -419,14 +430,19 @@ export async function listDrillLibrary(
  * TWO STOP-RULE SETS, KEPT APART (R3). stop_rules is every pilot.drill_stop_rules
  * row of THIS version -- the drill's own rules, the legacy scope='universal'
  * lines included. universal_stop_rules is the gym's current stored-once set that
- * applies to this drill's contact level. They are separate arrays because
+ * applies to this drill's contact level, and to the level asked for. They are separate arrays because
  * adoption readiness counts the first for every drill, and counts the second
  * for a drill with contact_level 'none' and no rule of its own ONLY (Jason
  * 2026-12-03 "Yes", option A; drillAdoptionReadiness.ts). A contact drill still
  * needs a rule of its own, and a merged list would let one gym-wide rule make
  * every drill look ready.
  */
-export async function getDrillWithDetail(organizationId: string, drillId: string): Promise<DrillWithDetail | null> {
+export async function getDrillWithDetail(
+  organizationId: string,
+  drillId: string,
+  /** The level the work was given out at, for the gym's stop rules. Null: the drill itself. */
+  demandLevel: DrillScaleLevel | null = null,
+): Promise<DrillWithDetail | null> {
   const drill = await queryOne<DrillLibraryRow>(
     `select ${DRILL_FIELDS} from pilot.drill_library where organization_id = $1 and drill_id = $2`,
     [organizationId, drillId],
@@ -448,7 +464,7 @@ export async function getDrillWithDetail(organizationId: string, drillId: string
        order by ordinal`,
       [organizationId, drillId],
     ),
-    readUniversalStopRules(organizationId, drill.contact_level),
+    readUniversalStopRules(organizationId, drill, demandLevel),
     query<DrillCueRow>(
       `select ${CUE_FIELDS} from pilot.drill_cues where organization_id = $1 and drill_id = $2`,
       [organizationId, drillId],
@@ -1255,8 +1271,9 @@ export async function listAthleteDrillLibrary(
 export async function getAthleteDrillDetail(
   organizationId: string,
   drillId: string,
+  demandLevel: DrillScaleLevel | null = null,
 ): Promise<AthleteDrillDetail | null> {
-  return readAthleteDrillDetail(organizationId, drillId, ATHLETE_PROMOTED_AND_LIVE);
+  return readAthleteDrillDetail(organizationId, drillId, ATHLETE_PROMOTED_AND_LIVE, demandLevel);
 }
 
 /**
@@ -1282,14 +1299,16 @@ export async function getAthleteDrillDetail(
 export async function getAthleteDrillDetailForOpenWork(
   organizationId: string,
   drillId: string,
+  demandLevel: DrillScaleLevel | null = null,
 ): Promise<AthleteDrillDetail | null> {
-  return readAthleteDrillDetail(organizationId, drillId, null);
+  return readAthleteDrillDetail(organizationId, drillId, null, demandLevel);
 }
 
 async function readAthleteDrillDetail(
   organizationId: string,
   drillId: string,
   adoptionPredicate: string | null,
+  demandLevel: DrillScaleLevel | null,
 ): Promise<AthleteDrillDetail | null> {
   const drill = await queryOne<AthleteDrillScalarRow & AthleteInstructionRow>(
     `select ${ATHLETE_DRILL_FIELDS}, ${ATHLETE_INSTRUCTION_FIELDS}
@@ -1323,7 +1342,7 @@ async function readAthleteDrillDetail(
        order by ordinal`,
       [organizationId, drillId],
     ),
-    readUniversalStopRules(organizationId, drill.contact_level),
+    readUniversalStopRules(organizationId, drill, demandLevel),
     // ORDERED, unlike the coach cue read this mirrors. That read has no ORDER BY
     // at all, so its row order is whatever Postgres returns; for a screen an
     // athlete reads while training, cue order changing between loads is a

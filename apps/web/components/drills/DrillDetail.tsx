@@ -87,6 +87,9 @@ export const DRILL_WORDS = {
   constraint: 'Constraint:',
   watchFor: 'Watch for:',
   chosen: ' · chosen for this block',
+  // A single drill has no block (`setForDrill`).
+  setForDrill: ' · set for this drill',
+  drillContact: "Drill's contact level",
   start: ' · where to start',
   gymSafety: 'Gym safety',
   more: 'More: good, avoid, fixes, when to move on',
@@ -119,6 +122,11 @@ export interface DrillDetailProps {
    * level opens as before.
    */
   chosenScale?: string | null;
+  /**
+   * The level was set for a single drill, not by a block (ALGO-IMPROVE slice 14): it says so, and the header names its
+   * contact as the drill's own, because the level may carry more.
+   */
+  setForDrill?: boolean;
 }
 
 export default function DrillDetail(props: DrillDetailProps) {
@@ -201,7 +209,7 @@ function draftLine(view: DrillDetailView): string | null {
 }
 
 /** Enough to run the drill, in the order a coach needs it; the rest one fold down. */
-function ShortDrill({ view, audience, actions, chosenScale = null, toggle }: DrillDetailProps & { toggle: ReactNode }) {
+function ShortDrill({ view, audience, actions, chosenScale = null, setForDrill = false, toggle }: DrillDetailProps & { toggle: ReactNode }) {
   const headingId = `drill-detail-${view.id}`;
   const lines = (text: string) => listItemsOrNotWritten(stripGroundingClaimTags(text));
   const ownStops = view.stopRules.filter((rule) => rule.origin === 'drill' && !rule.sharedReadiness);
@@ -215,7 +223,7 @@ function ShortDrill({ view, audience, actions, chosenScale = null, toggle }: Dri
       <header className="space-y-[var(--s2)]">
         <h2 id={headingId} tabIndex={-1} aria-describedby={hasGymSafety(view) ? `gym-safety-${view.id}` : undefined} className="t-command text-[length:var(--t-lg)]">{view.name}</h2>
         <p className="flex flex-wrap gap-[var(--s2)]">
-          <span className="plaque"><span className={KIOSK_TEXT}>{humanizeContactLevel(view.contactLevel)}</span></span>
+          <span className="plaque"><span className={KIOSK_TEXT}>{setForDrill ? `${DRILL_WORDS.drillContact}: ` : ''}{humanizeContactLevel(view.contactLevel)}</span></span>
           {view.coach && <span className="plaque"><span className={KIOSK_TEXT}>{view.coach.difficulty}</span></span>}
         </p>
         {view.requiresCoachAuthorization && (
@@ -241,6 +249,7 @@ function ShortDrill({ view, audience, actions, chosenScale = null, toggle }: Dri
                 level={{ ...level, authoringState: '' }}
                 open={openLevel ? level.level === openLevel : level.isStartingPoint}
                 chosen={level.level === openLevel}
+                setForDrill={setForDrill}
                 drillContactLevel={view.contactLevel}
                 audience={audience}
               />
@@ -791,10 +800,11 @@ export function DrillCues({ id, cues, mark = null }: { id: string; cues: string[
  * opens by default, so the ordinary way to run the drill is visible without a
  * click; a level the plan chose opens instead.
  */
-export function DrillScaleLevel({ level, open, chosen, drillContactLevel, audience, mark = null, press = null }: {
+export function DrillScaleLevel({ level, open, chosen, setForDrill = false, drillContactLevel, audience, mark = null, press = null }: {
   level: DrillDetailView['scaleLevels'][number];
   open: boolean;
   chosen: boolean;
+  setForDrill?: boolean;
   drillContactLevel: string;
   audience: 'athlete' | 'coach';
   mark?: ReactNode;
@@ -804,7 +814,7 @@ export function DrillScaleLevel({ level, open, chosen, drillContactLevel, audien
     <details className={EXPANDER} open={open}>
       <summary className={EXPANDER_SUMMARY}>
         {scaleLevelName(level.level)}
-        {chosen ? DRILL_WORDS.chosen : ''}
+        {chosen ? (setForDrill ? DRILL_WORDS.setForDrill : DRILL_WORDS.chosen) : ''}
         {level.isStartingPoint ? DRILL_WORDS.start : ''}
         {level.contactLevel && level.contactLevel !== drillContactLevel
           ? ` · ${humanizeContactLevel(level.contactLevel)}`

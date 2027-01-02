@@ -17,7 +17,7 @@ import {
 import { getDrill } from '@/src/server/pilot/drills';
 import { getOperationalDrillLifecycle } from '@/src/server/pilot/drillVersioning';
 import { requirePrincipal } from '@/src/server/pilot/http';
-import { getDrillAssignmentById, recordCompletion } from '@/src/server/pilot/progression';
+import { getDrillAssignmentById, readLevelOfWork, recordCompletion } from '@/src/server/pilot/progression';
 import type { AthleteInstructionAccess } from '@/src/server/pilot/assignmentDrillInstruction';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import type { PilotRole } from '@/src/server/pilot/contracts';
@@ -87,7 +87,7 @@ jest.mock('@/src/server/pilot/access', () => {
 // the route ever reached a writer, the writer would reach the db tripwire.
 jest.mock('@/src/server/pilot/progression', () => {
   const actual = jest.requireActual('@/src/server/pilot/progression');
-  return { ...actual, getDrillAssignmentById: jest.fn() };
+  return { ...actual, getDrillAssignmentById: jest.fn(), readLevelOfWork: jest.fn() };
 });
 
 jest.mock('@/src/server/pilot/achievements', () => {
@@ -150,6 +150,7 @@ jest.mock('@/src/server/pilot/db', () => {
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockAssertAccess = assertActorCanAccessAthlete as jest.Mock;
 const mockGetAssignment = getDrillAssignmentById as jest.Mock;
+const mockLevelOfWork = readLevelOfWork as jest.Mock;
 const mockCoachName = getCoachDisplayName as jest.Mock;
 const mockResolve = resolveAssignmentDrillInstruction as jest.Mock;
 const mockGetDrill = getDrill as jest.Mock;
@@ -394,6 +395,7 @@ afterEach(() => {
     mockOpenWorkDetail,
     mockCoachDetail,
     mockLifecycle,
+    mockLevelOfWork,
   ]) {
     mock.mockReset();
   }
@@ -1064,6 +1066,8 @@ describe('GET /api/pilot/progression/drill-instruction', () => {
 
         expect(mockGetDrill).toHaveBeenCalledTimes(1);
         expect(mockGetDrill).toHaveBeenCalledWith('org-1', OPERATIONAL_DRILL_ID);
+        // The level this very work was given out at: none here, so the reads below are asked for none.
+        expect(mockLevelOfWork.mock.calls).toEqual([['org-1', 'asg-1']]);
         expect(used).toHaveBeenCalledTimes(1);
         expect(used).toHaveBeenCalledWith('org-1', REFERENCE_ID);
         expect(unused).not.toHaveBeenCalled();

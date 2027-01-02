@@ -39,7 +39,7 @@ export function refuseSaveMadeByAnotherAccount(
   }
   if (madeBy !== principal.accountId) {
     throw new ConflictError(
-      'This save was made by a different account from the one signed in now, so it was not saved.',
+      'This save was made by a different account from the one signed in now, so nothing was saved now.',
       'SAVE_MADE_BY_ANOTHER_ACCOUNT',
     );
   }
