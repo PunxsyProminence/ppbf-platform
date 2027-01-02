@@ -32,17 +32,20 @@ function uncached(response: NextResponse): NextResponse {
   return response;
 }
 
-/** Its own fields by name: one added beside them in the functions' answers is not sent by itself. */
-function answerOf(answer: OptionsAnswer): NextResponse {
+/**
+ * Its own fields by name: one added beside them in the functions' answers is not sent by itself. With whose sign-in read it,
+ * as progression/gap-outcomes gives: a choice made from this list is saved as theirs, or refused (queuedSaveAccount.ts).
+ */
+function answerOf(answer: OptionsAnswer, readBy: string): NextResponse {
   if (answer.kind === 'stopped') {
     const where = (limits: typeof answer.stop.missing) => limits.map((limit) => ({ limit, whereSet: WHERE_LIMIT_IS_SET[limit] }));
-    return NextResponse.json({ ok: true, listed: false, reason: answer.stop.reason, missing: where(answer.stop.missing), unreadable: where(answer.stop.unreadable) });
+    return NextResponse.json({ ok: true, listed: false, read_by_account_id: readBy, reason: answer.stop.reason, missing: where(answer.stop.missing), unreadable: where(answer.stop.unreadable) });
   }
   const { draft, created, athleteIsMinor, limits, changed, askFor, drills, gymStopRules, spars, hold, restriction } = answer;
   const { draftId, athleteId, createdAt, askedOn, target, gapId, harderThan, ordering, list, names } = draft;
   const named = (options: unknown) => (options as Array<{ key: string }>).map((option) => ({ ...option, name: names[option.key], spars: spars[option.key] }));
   return NextResponse.json({
-    ok: true, listed: true, created, draftId, athleteId, createdAt, askedOn, target, gapId, harderThan, ordering,
+    ok: true, listed: true, read_by_account_id: readBy, created, draftId, athleteId, createdAt, askedOn, target, gapId, harderThan, ordering,
     athleteIsMinor, askFor, notes: list.notes, options: named(list.options), pastALimit: named(list.pastALimit),
     limits, changed, drills, gymStopRules, hold, restriction,
   });
@@ -56,7 +59,7 @@ export async function POST(request: NextRequest) {
     requireRole(principal, [...DECISION_LOOP_ROLES]);
     const asked = optionsRequestOf(await request.json().catch(() => null));
     await assertShadowRuntimeReadiness({ requiredTables: REQUIRED_TABLES });
-    return uncached(answerOf(await askForOptions(principal, asked)));
+    return uncached(answerOf(await askForOptions(principal, asked), principal.accountId));
   } catch (error) {
     return refusalOf(error);
   }
@@ -69,7 +72,7 @@ export async function GET(request: NextRequest) {
     const draftId = request.nextUrl.searchParams.get('draftId');
     if (!draftId) throw new ValidationError('draftId is required.');
     await assertShadowRuntimeReadiness({ requiredTables: REQUIRED_TABLES });
-    return uncached(answerOf(await readOptions(principal, draftId)));
+    return uncached(answerOf(await readOptions(principal, draftId), principal.accountId));
   } catch (error) {
     return refusalOf(error);
   }

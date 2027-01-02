@@ -6,7 +6,7 @@ import type { Delivery, EarlierStanding, GatherNote, GatherReason, GymStanding, 
 import { GATHER_WORDS } from '@/src/server/pilot/improvementGather';
 import { LIMIT_NAMES, type LimitName, type NotOrderedReason, type PastLimit, WHERE_LIMIT_IS_SET } from '@/src/server/pilot/improvementLimits';
 
-import { COPIED_WORDS, type DrawnAnswer, type DrawnOption, optionsInWords } from './gapOptionsWords';
+import { COPIED_WORDS, type DrawnAnswer, type DrawnOption, lookFirstInWords, optionsInWords } from './gapOptionsWords';
 
 // The two modules' own words are read below; their database client is not.
 jest.mock('@/src/server/pilot/db', () => ({}));
@@ -32,7 +32,7 @@ const held = (over: Row = {}): Row => ({
 });
 const limit = (name: LimitName, over: Row = {}): Row => ({ row: 'not_set', value: null, setOn: null, setByRole: null, whereSet: WHERE_LIMIT_IS_SET[name], ...over });
 const answer = (over: Row = {}): Row => ({
-  ok: true, listed: true, created: true, draftId: 'd', athleteId: 'ath-1', createdAt: '2026-11-02T17:04:00.000Z', askedOn: '2026-11-02', target: { kind: 'energy' }, gapId: null, harderThan: null,
+  ok: true, listed: true, read_by_account_id: 'acct-1', created: true, draftId: 'd', athleteId: 'ath-1', createdAt: '2026-11-02T17:04:00.000Z', askedOn: '2026-11-02', target: { kind: 'energy' }, gapId: null, harderThan: null,
   ordering: 'unordered', athleteIsMinor: false, askFor: [], notes: [], options: [option()], pastALimit: [], limits: Object.fromEntries(LIMIT_NAMES.map((name) => [name, limit(name)])), changed: [],
   drills: [{ lineage: 'slip', version: 2, level: 'B', held: held() }], gymStopRules: [{ id: 'any', text: 'Stop on any injury.' }, { id: 'other', text: 'Not for this drill.' }], hold: null, restriction: null, ...over,
 });
@@ -264,6 +264,7 @@ describe('an option', () => {
       key: 'slip-b', title: 'Slip and return, Standard (B)', steps: [], stopRules: ['Stop if they turn away.', 'Stop on any injury.'],
       lines: ['Drill, version 2.', 'Contact: Light technical contact.', 'At this level: A partner throws one jab.', 'Your gym runs it.',
         'Why it is here: Its skill matches what you are working on.', 'Not tried yet.'],
+      choosing: { option: { kind: 'drill', lineage: 'slip', version: 2, demandLevel: 'B' }, past: [], noSevenDayNumber: false, stops: [] },
     });
   });
   test('a drill at three levels, in two versions: easier, standard, harder, the older version first', () => {
@@ -275,7 +276,7 @@ describe('an option', () => {
   });
   test('a workout, each step with its own stop rules, and a step typed in words', () => {
     expect(listed({ options: [workout()] }).options[0]).toEqual({
-      key: 'w', title: 'Made-up workout', stopRules: null,
+      key: 'w', title: 'Made-up workout', stopRules: null, choosing: { option: { kind: 'workout', lineage: 'w', version: 1, demandLevel: null }, past: [], noSevenDayNumber: false, stops: [] },
       lines: ['Workout, version 1.', 'Contact, the most in any step: Light technical contact.', 'Why it is here: One of its steps is Slip and return.', 'Not tried yet.'],
       steps: [
         { title: 'Step 1: Slip and return, version 2, Standard (B)', stopRules: ['Stop if they turn away.', 'Stop on any injury.'],
@@ -344,10 +345,10 @@ describe('an option', () => {
 });
 
 describe('a stop', () => {
-  const stop = (over: Row = {}) => ({ ok: true, listed: false, reason: 'limits_not_set', missing: LIMIT_NAMES.map((name) => ({ limit: name, whereSet: WHERE_LIMIT_IS_SET[name] })), unreadable: [], ...over });
+  const stop = (over: Row = {}) => ({ ok: true, listed: false, read_by_account_id: 'acct-1', reason: 'limits_not_set', missing: LIMIT_NAMES.map((name) => ({ limit: name, whereSet: WHERE_LIMIT_IS_SET[name] })), unreadable: [], ...over });
   test('says each limit that is missing, with where it is set', () => {
     const drawn = optionsInWords(stop(), READ_AT);
-    expect(drawn).toEqual({ kind: 'stopped', line: 'No options yet. A limit is not set for this athlete, who is under 18.', limits: expect.any(Array) });
+    expect(drawn).toEqual({ kind: 'stopped', readBy: 'acct-1', line: 'No options yet. A limit is not set for this athlete, who is under 18.', limits: expect.any(Array) });
     expect((drawn as { limits: unknown[] }).limits).toEqual(LIMIT_NAMES.map((name) => ({ text: expect.stringMatching(/: not set\.$/), href: WHERE_LIMIT_IS_SET[name] })));
   });
   test('and each that could not be read, as that', () => {
@@ -355,10 +356,68 @@ describe('a stop', () => {
     const both = optionsInWords(stop({ missing: [{ limit: 'highest_allowed_stage', whereSet: WHERE_LIMIT_IS_SET.highest_allowed_stage }], unreadable }), READ_AT) as { limits: Array<{ text: string }> };
     expect(both.limits.map((line) => line.text)).toEqual(['Highest stage: not set.', 'Supervision the coach requires: could not be read.']);
     expect(optionsInWords(stop({ reason: 'limits_unavailable', missing: [], unreadable }), READ_AT)).toEqual({
-      kind: 'stopped', line: 'No options now. A limit could not be read.', limits: [{ text: 'Supervision the coach requires: could not be read.', href: WHERE_LIMIT_IS_SET.supervision }] });
+      kind: 'stopped', readBy: 'acct-1', line: 'No options now. A limit could not be read.', limits: [{ text: 'Supervision the coach requires: could not be read.', href: WHERE_LIMIT_IS_SET.supervision }] });
   });
   test.each<[string, Row]>([['a new reason', { reason: 'new' }], ['no limit', { missing: [] }], ['a new limit', { missing: [{ limit: 'new', whereSet: '/coach/x' }] }], ['another site', { missing: [{ limit: 'supervision', whereSet: 'https://example.com' }] }], ['another site, short', { missing: [{ limit: 'supervision', whereSet: '//example.com' }] }]])(
     '%s: not drawn', (_name, over) => { expect(optionsInWords(stop(over), READ_AT)).toBeNull(); });
+});
+
+describe('before an option is chosen', () => {
+  const choosing = (drawn: DrawnOption) => { if (typeof drawn.choosing === 'string') throw new Error(drawn.choosing); return drawn.choosing; };
+  const stops = (over: Row, rest: Row = {}) => choosing(first(over, rest)).stops;
+  const workoutOf = (over: Row, version = 2, named = true) => ({ workout: { requiresCoachAuthorization: false, steps: [{ ordinal: 1, typed: false, drill: { lineage: 'slip', version, demandLevel: 'B', ...facts(over) } }] },
+    drills: [{ lineage: 'slip', version, level: 'B', held: named ? held() : null }] });
+  const workoutStops = (over: Row, version = 2, rest: Row = {}) => { const { workout: steps, drills } = workoutOf(over, version); return choosing(listed({ options: [workout({ workout: steps, ...rest })], drills }).options[0]).stops; };
+
+  // Each where acceptImprovementOption refuses it, so no button is drawn for it.
+  test('what cannot be chosen says why', () => {
+    const drillAt = (level: string | null, over: Row | null = {}) => ({ drills: [{ lineage: 'slip', version: 2, level, held: over && held(over) }] });
+    expect(first({ name: null }, drillAt('B', null)).choosing).toBe('Your gym no longer has it, so it cannot be chosen.');
+    expect(first({ identity: { kind: 'drill', lineage: 'slip', version: 2, demandLevel: null } }, drillAt(null, { atLevel: null })).choosing).toBe('It has no level, so it cannot be chosen from this list.');
+    expect(first({}, drillAt('B', { atLevel: null })).choosing).toBe('It no longer has this level, so it cannot be chosen.');
+    expect(first({ limits: limits({ contactLevel: 'not_known' }) }).choosing).toBe('The contact level of some of it is not known, so it cannot be chosen from this list.');
+    expect(listed({ options: [workout({ limits: limits({ contactLevel: 'not_known' }) })] }).options[0].choosing).toBe('The contact level of some of it is not known, so it cannot be chosen from this list.');
+  });
+  test.each<[GymStanding, Row, string[]]>([
+    ['runs_this_version', {}, []],
+    ['not_in_gym_drills_yet', {}, ['Your gym does not run it yet. Adopt it in the Drill Library before you give it out.']],
+    ['runs_another_version', { gymVersion: 1 }, ['Your gym does not run this version of it, and only a version it runs can be given out.']],
+    ['retired_by_gym', {}, ['Your gym has retired it. Bring it back in the Drill Library before you give this out.']],
+    ['cannot_be_picked', { hidden: true }, ['Your gym does not run it and cannot bring it in, so this cannot be given out.']],
+    ['cannot_be_picked', { hidden: false }, ['Your gym does not run it and cannot bring it in, so this cannot be given out.']],
+  ])('a drill, %s %j: what stops it from being given out', (gym, over, said) => { expect(stops({ drill: facts({ gym, ...over }) })).toEqual(said); });
+  test.each<[GymStanding, Row, string[]]>([
+    ['runs_this_version', {}, []], ['not_in_gym_drills_yet', {}, []], ['runs_another_version', { gymVersion: 1 }, []], ['cannot_be_picked', { hidden: true }, []], ['cannot_be_picked', { hidden: undefined }, []],
+    ['runs_another_version', { gymVersion: 3 }, ['Your gym runs a newer version of Slip and return than this workout has, so this cannot be given out from here.']],
+    ['retired_by_gym', {}, ['Your gym has retired Slip and return. Bring it back in the Drill Library before you give this out.']],
+    ['cannot_be_picked', { hidden: false }, ['Your gym does not run Slip and return and cannot bring it in, so this cannot be given out.']],
+  ])('a step of a workout, %s %j: what stops the workout', (gym, over, said) => { expect(workoutStops({ gym, ...over })).toEqual(said); });
+  test('a missing cue, an older workout, and a medical restriction on what spars, or may', () => {
+    expect(stops({ drill: facts({ needsCue: true }) })).toEqual(['It has no coaching cue. It needs one before you give this out.']);
+    expect(workoutStops({ needsCue: true })).toEqual(['Slip and return has no coaching cue. It needs one before you give this out.']);
+    for (const currentVersion of [2, null]) expect(workoutStops({}, 2, { currentVersion })).toEqual(['This is not the version in use, and only that one can be given out.']);
+    const restriction = { message: 'Made-up words.' };
+    expect(stops({ spars: true }, { restriction })).toEqual(['It spars, so it will not be given out while the medical restriction is in force.']);
+    expect(stops({ spars: null }, { restriction: 'unreadable' })).toEqual(['Whether it spars is not known. If it does, it will not be given out until the medical restrictions can be read.']);
+    expect(stops({ spars: false }, { restriction })).toEqual([]);
+  });
+  test('the limits it goes over, in the words of its own lines, and a minor without a 7-day number', () => {
+    const drawn = listed({ options: [], pastALimit: [option({ limits: limits({ contactLevel: 'open_sparring', pastLimits: [{ limit: 'highest_allowed_stage', highestAllowedStage: 'conditioned', optionLevel: 'open_sparring' }], notOrdered: [{ reason: 'no_7_day_number' }] }) })] }).pastALimit[0];
+    const words = 'The highest stage set is “Conditioned contact”. This is “Open sparring”.';
+    expect([choosing(drawn).past, choosing(drawn).noSevenDayNumber, drawn.lines.includes(words)]).toEqual([[{ limit: 'highest_allowed_stage', words }], true, true]);
+  });
+  test('the limits as they are now, by name, with the row that is sent back, and what was set again', () => {
+    const now = listed({ athleteIsMinor: true, changed: ['supervision'], limits: { ...(answer().limits as Row), supervision: limit('supervision', { row: 'row-9', value: 'A parent stays', setOn: '2026-10-30' }) } });
+    expect([now.athleteIsMinor, now.changed, now.draftId, now.readBy]).toEqual([true, ['supervision'], 'd', 'acct-1']);
+    expect(now.limitsNow.supervision).toEqual({ row: 'row-9', text: 'Supervision the coach requires: A parent stays (set October 30, 2026)', href: WHERE_LIMIT_IS_SET.supervision });
+    expect(Object.entries(now.limitsNow).map(([name, { row }]) => [name, row]).sort()).toEqual(LIMIT_NAMES.map((name) => [name, name === 'supervision' ? 'row-9' : 'not_set']).sort());
+  });
+  test('a refusal to look first, in words; one this screen does not know is null', () => {
+    const body = { limitRows: { supervision: 'row-9' }, changed: ['supervision'], toAnswer: [], noSevenDayNumber: false, pastLimits: [{ limit: 'max_hard_open_sessions_per_7_days', most: 2 }] };
+    expect(lookFirstInWords(body)).toEqual({ limitRows: { supervision: 'row-9' }, changed: ['supervision'], noSevenDayNumber: false,
+      past: [{ limit: 'max_hard_open_sessions_per_7_days', words: 'The limit is at most 2 hard or open sessions in any 7 days. With this, there would be more.' }] });
+    for (const over of [{ changed: ['new'] }, { pastLimits: [{ limit: 'new' }] }, { limitRows: null }, { noSevenDayNumber: undefined }]) expect(lookFirstInWords({ ...body, ...over })).toBeNull();
+  });
 });
 
 describe('an answer this screen does not know is never drawn', () => {
@@ -373,7 +432,7 @@ describe('an answer this screen does not know is never drawn', () => {
     ['spars missing under a restriction', { ...inOption({ spars: undefined }), restriction: 'unreadable' }], ['past a limit, in the other list', inOption({ limits: limits({ pastLimits: [{ limit: 'supervision' }] }) })],
     ['not past one, under that heading', { pastALimit: [option()] }], ['a drill it gives no facts for', { drills: [] }], ['a stop rule it does not give', { gymStopRules: [] }], ['stop rules missing', { drills: [{ lineage: 'slip', version: 2, level: 'B', held: held({ stopRules: undefined }) }] }],
     ['a new note', { notes: [{ note: 'new' }] }], ['a limit missing', { limits: {} }], ['a limit too many', { limits: { ...(answer().limits as Row), new: limit('supervision') } }], ['a new limit changed', { changed: ['new'] }], ['no list of changes', { changed: undefined }], ['no askFor', { askFor: undefined }],
-    ['a new hold', { hold: { scope: 'new', athlete_explanation: 'x', lift_condition_text: '' } }], ['no word on a hold', { hold: undefined }], ['no word on a restriction', { restriction: undefined }], ['no athlete', { athleteId: undefined }], ['no time', { createdAt: 'soon' }],
+    ['a new hold', { hold: { scope: 'new', athlete_explanation: 'x', lift_condition_text: '' } }], ['no word on a hold', { hold: undefined }], ['no word on a restriction', { restriction: undefined }], ['no athlete', { athleteId: undefined }], ['no word on who read it', { read_by_account_id: undefined }], ['no list named', { draftId: '' }], ['no word on who is under 18', { athleteIsMinor: undefined }], ['no time', { createdAt: 'soon' }],
   ])('%s', (_name, over) => {
     expect(optionsInWords(answer(over), READ_AT)).toBeNull();
   });

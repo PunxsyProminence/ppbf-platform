@@ -25,7 +25,7 @@ import { pathToFileURL } from 'node:url';
 import { NextRequest } from 'next/server';
 import { Client } from 'pg';
 
-import { optionsInWords } from '@/components/gapOptionsWords';
+import { type DrawnAnswer, lookFirstInWords, optionsInWords } from '@/components/gapOptionsWords';
 
 import { PILOT_SESSION_COOKIE } from './env';
 
@@ -140,7 +140,7 @@ const NOT_FOUND = { status: 404, cache: NO_STORE, body: { error: 'Not found' } }
 const refused = (status: number, code?: string, error: unknown = expect.any(String)) => ({ status, cache: NO_STORE, body: { error, ...(code ? { code } : {}) } });
 const stopped = (reason: string, missing: string[], unreadable: string[] = []) => {
   const where = (limits: string[]) => limits.map((limit) => ({ limit, whereSet: limit.startsWith('highest') || limit.startsWith('max') ? CAPS_PAGE : LIMITS_PAGE }));
-  return { status: 200, cache: NO_STORE, body: { ok: true, listed: false, reason, missing: where(missing), unreadable: where(unreadable) } };
+  return { status: 200, cache: NO_STORE, body: { ok: true, listed: false, read_by_account_id: COACH, reason, missing: where(missing), unreadable: where(unreadable) } };
 };
 /** Every table this route, or what it calls, could write. */
 const WRITES = ['improvement_drafts', 'audit_events', 'shadow_audit_entries', 'shadow_recommendations', 'shadow_events', 'shadow_telemetry_events', 'drill_assignments'];
@@ -275,7 +275,7 @@ describe('who', () => {
     const list = await listed(person, ask(ATHLETE));
     expect(await sql('select organization_id, athlete_id, created_by_account_id from pilot.improvement_drafts where row_id = $1::uuid', [list.draftId]))
       .toEqual([{ organization_id: GYM, athlete_id: ATHLETE, created_by_account_id: accountOf(person) }]);
-    expect(await open('next coach', list.draftId)).toEqual({ status: 200, cache: NO_STORE, body: { ...list, created: false } });
+    expect(await open('next coach', list.draftId)).toEqual({ status: 200, cache: NO_STORE, body: { ...list, created: false, read_by_account_id: accountOf('next coach') } });
   });
 
   test("asking for an athlete who is not there, another gym's and a deleted one: one answer, and nothing is written", async () => {
@@ -341,7 +341,7 @@ describe('the answer', () => {
     const jab = { name: 'Jab on the line', contactLevel: 'light_technical', stopRules: ['Stop when the guard drops.', 'Stop when breath goes.'] };
     const spar = { name: 'Body sparring', contactLevel: 'none', stopRules: [] };
     expect(body).toEqual({
-      ok: true, listed: true, created: true, draftId: row.id, athleteId: ATHLETE, createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/), askedOn: row.asked_on,
+      ok: true, listed: true, read_by_account_id: COACH, created: true, draftId: row.id, athleteId: ATHLETE, createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/), askedOn: row.asked_on,
       target: { kind: 'behaviour', behaviourKey: KEY }, gapId: request.gapId, harderThan: null, ordering: 'unordered',
       athleteIsMinor: false, askFor: [], notes: kept.notes,
       options: kept.options.map((option) => ({ ...option, name: expect.any(String), spars: option.key === '["workout","w-mix",1,null]' ? null : option.key === '["drill","spar",1,"C"]' })),
@@ -554,7 +554,7 @@ describe('the limits come first, every time', () => {
     const first = await listed('coach', request);
     await clearHeat(athlete);
     const missing = stopped('limits_not_set', [HEAT]);
-    expect(await nothingWritten(() => post('next coach', request))).toEqual(missing);
+    expect(await nothingWritten(() => post('next coach', request))).toEqual({ ...missing, body: { ...missing.body, read_by_account_id: accountOf('next coach') } });
     expect(await nothingWritten(() => open('coach', first.draftId))).toEqual(missing);
     const heat = await setHeat(athlete, 15);
     const limits = { ...first.limits as Body, [HEAT]: { ...(first.limits as Record<string, Body>)[HEAT], row: heat, value: 15 } };
@@ -672,5 +672,73 @@ describe('what it may be asked for', () => {
     const request = ask(ATHLETE);
     await listed('coach', request);
     expect(await nothingWritten(() => post('coach', { ...request, harderThan: { lineage: 'jab', version: 1, demandLevel: 'A' } }))).toEqual(refused(409, 'IMPROVEMENT_DRAFT_REQUEST_KEY_REUSED'));
+  });
+});
+
+// What the coach's form (slice 15c-2a) sends is put together from these words, so they are put through the real routes: the
+// option, the rows and the account as the list gave them, and the refusal to look first as the form reads it.
+describe('a choice made from the answer', () => {
+  type List = Extract<DrawnAnswer, { kind: 'listed' }>;
+  const wordsOf = (body: Body): List => { const words = optionsInWords(body, new Date()); if (words?.kind !== 'listed') throw new Error('no list'); return words; };
+  const choice = (list: List, title: string, over: Body = {}): Body => {
+    const option = [...list.options, ...list.pastALimit].find((each) => each.title === title);
+    if (!option || typeof option.choosing === 'string') throw new Error(`${title}: ${option?.choosing}`);
+    return {
+      draftId: list.draftId, requestKey: `answer-${randomUUID()}`, made_by_account_id: list.readBy, option: option.choosing.option, limitRows: Object.fromEntries(Object.entries(list.limitsNow).map(([limit, { row }]) => [limit, row])),
+      confirmations: [], withoutSevenDayNumber: false, recommendationText: 'Made-up words.', expectedOutcome: 'Made-up words.', reason: null, ...over,
+    };
+  };
+  const send = async (to: 'accept' | 'close', person: Person, body: Body) => {
+    const { POST } = await (to === 'accept' ? import('@/app/api/pilot/shadow/options/accept/route') : import('@/app/api/pilot/shadow/options/close/route'));
+    return answerOf(await POST(new NextRequest(`${URL_OF}/${to}`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...signedIn(person) } })));
+  };
+
+  test('each read names who read it, and a choice is saved only as theirs', async () => {
+    const athlete = await addAthlete('ath-op-reader');
+    const list = await listed('coach', ask(athlete));
+    const theirs = (await open('admin', list.draftId as string)).body;
+    expect([list.read_by_account_id, theirs.read_by_account_id]).toEqual([COACH, accountOf('admin')]);
+    expect(await nothingWritten(() => send('accept', 'admin', choice(wordsOf(list), 'Jab on the line, Easier (A)')))).toEqual(refused(409, 'SAVE_MADE_BY_ANOTHER_ACCOUNT'));
+    expect((await send('accept', 'admin', choice(wordsOf(theirs), 'Jab on the line, Easier (A)'))).body).toEqual(expect.objectContaining({ ok: true, created: true }));
+  });
+
+  test('a limit set after the list was made: the refusal in words, the list read again, and the same choice with the coach\'s answer', async () => {
+    const athlete = await addAthlete('ath-op-look');
+    const list = await listed('coach', ask(athlete));
+    const title = 'Body sparring, Harder (C)';
+    const first = choice(wordsOf(list), title);
+    await setCap(athlete, 'conditioned', null);
+    const refusal = await nothingWritten(() => send('accept', 'coach', first));
+    const look = lookFirstInWords(refusal.body);
+    expect([refusal.status, refusal.body.code, look]).toEqual([409, 'IMPROVEMENT_OPTION_TO_CONFIRM', {
+      limitRows: refusal.body.limitRows, changed: ['highest_allowed_stage'], noSevenDayNumber: false,
+      past: [{ limit: 'highest_allowed_stage', words: expect.stringMatching(/^The highest stage set is “Conditioned contact”\. This is “/) }],
+    }]);
+    const again = wordsOf((await open('coach', list.draftId as string)).body);
+    expect([again.changed, again.limitsNow.highest_allowed_stage.row]).toEqual([['highest_allowed_stage'], look!.limitRows.highest_allowed_stage]);
+    const saved = await send('accept', 'coach', choice(again, title, { confirmations: [{ limit: 'highest_allowed_stage', answer: 'confirmed' }] }));
+    expect(saved).toEqual({ status: 200, cache: NO_STORE, body: expect.objectContaining({ ok: true, created: true, acceptedOn: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) }) });
+  });
+
+  test('every option with a button is one the route takes, and each without one is refused', async () => {
+    const athlete = await addAthlete('ath-op-buttons');
+    const seen: string[] = [];
+    for (let at = 0; ; at += 1) {
+      const body = await listed('coach', ask(athlete));
+      const list = wordsOf(body);
+      const option = list.options[at];
+      if (!option) break;
+      const { identity } = optionsOf(body).find((each) => (each as unknown as Body).key === option.key)! as { identity: Body };
+      const answer = await send('accept', 'coach', { ...choice(list, list.options.find((each) => typeof each.choosing !== 'string')!.title), option: identity });
+      expect([option.title, answer.status]).toEqual([option.title, typeof option.choosing === 'string' ? 409 : 200]);
+      seen.push(typeof option.choosing);
+    }
+    expect([new Set(seen).size, seen.length]).toEqual([2, 5]);
+  });
+
+  test('a list closed from its answer', async () => {
+    const list = wordsOf(await listed('coach', ask(await addAthlete('ath-op-close'))));
+    const answer = await send('close', 'coach', { draftId: list.draftId, requestKey: `answer-${randomUUID()}`, made_by_account_id: list.readBy, closedAs: 'something_else', reason: 'nothing_here_fits' });
+    expect(answer).toEqual({ status: 200, cache: NO_STORE, body: expect.objectContaining({ ok: true, created: true, closedAs: 'something_else', closedOn: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) }) });
   });
 });

@@ -67,6 +67,7 @@ const LIMITS: Readonly<Record<LimitName, { name: string; value: (set: unknown) =
   max_hard_open_sessions_per_7_days: { name: 'Hard or open sessions in any 7 days', value: (set) => `at most ${whole(set)}` },
 };
 const limitName = (limit: unknown) => wordOf(LIMITS, limit).name;
+const limitOf = (limit: unknown): LimitName => { limitName(limit); return limit as LimitName; };
 
 const DELIVERY: Readonly<Record<Delivery, string>> = { delivered: 'delivered', planned: 'planned', not_delivered: 'not delivered', unknown: 'not known whether delivered' };
 const counts = (from: Row) => Object.keys(DELIVERY).filter((each) => whole(from[each]) > 0).map((each) => `${from[each]} ${wordOf(DELIVERY, each)}`).join(', ');
@@ -100,6 +101,23 @@ const GYM: Words<GymStanding> = {
   not_in_gym_drills_yet: sentence(COPIED_WORDS.not_in_gym_drills_yet),
   cannot_be_picked: (from) => `Your gym does not run it, and it cannot be brought in${from.hidden === false ? ', because it is not the current version' : ''}.`,
 };
+/** What stops it from being given out as things stand, by the words of improvementIssue.ts and workoutTemplates.ts. */
+function stopsGivingOut(facts: Row, name: string | null): string[] {
+  const it = name ?? 'it';
+  const inWorkout = name !== null;
+  const gym: Record<GymStanding, string> = {
+    runs_this_version: '',
+    // A workout brings in a drill that is new to the gym, and brings one up to a newer version. A single drill does neither.
+    not_in_gym_drills_yet: inWorkout ? '' : 'Your gym does not run it yet. Adopt it in the Drill Library before you give it out.',
+    runs_another_version: inWorkout && whole(facts.gymVersion ?? 0) < whole(facts.version) ? ''
+      : inWorkout ? `Your gym runs a newer version of ${it} than this workout has, so this cannot be given out from here.`
+        : 'Your gym does not run this version of it, and only a version it runs can be given out.',
+    retired_by_gym: `Your gym has retired ${it}. Bring it back in the Drill Library before you give this out.`,
+    // A hidden one is not said of a workout: today's writer does not ask about it.
+    cannot_be_picked: inWorkout && facts.hidden !== false ? '' : `Your gym does not run ${it} and cannot bring it in, so this cannot be given out.`,
+  };
+  return [wordOf(gym, facts.gym), yesOrNo(facts.needsCue) ? `${inWorkout ? name : 'It'} has no coaching cue. It needs one before you give this out.` : ''].filter(Boolean);
+}
 const PAST: Words<PastLimit['limit']> = {
   highest_allowed_stage: (from) => `The highest stage set is “${wordOf(CONTACT, from.highestAllowedStage)}”. This is ${from.atLeast ? 'at least ' : ''}“${wordOf(CONTACT, from.optionLevel)}”.`,
   max_hard_open_sessions_per_7_days: (from) => `The limit is at most ${whole(from.most)} ${SEVEN_DAYS}. With this, there would be more.`,
@@ -142,10 +160,29 @@ const STOPPED: Readonly<Record<Extract<ImprovementLimitsResult, { kind: 'stopped
 export interface Line { text: string; href?: string }
 /** A drill, or a workout's step: its stop rules are never folded away. */
 export interface Part { title: string; lines: string[]; stopRules: string[] }
-export interface DrawnOption { key: string; title: string; lines: string[]; stopRules: string[] | null; steps: Part[] }
+/** What a coach reads and answers before choosing an option (GapOptionChoice.tsx). */
+export interface Choosing {
+  option: { kind: 'drill' | 'workout'; lineage: string; version: number; demandLevel: ScaleLevel | null };
+  /** The limits it goes over, as the list has them. */
+  past: PastInWords[];
+  /** It spars or may, and there was no 7-day number. */
+  noSevenDayNumber: boolean;
+  /** What the list knows that stops it from being given out as things stand. It stops no choice. */
+  stops: string[];
+}
+export interface PastInWords { limit: LimitName; words: string }
+/** `choosing` is a sentence where an acceptance would be refused: why this one cannot be chosen here. */
+export interface DrawnOption { key: string; title: string; lines: string[]; stopRules: string[] | null; steps: Part[]; choosing: Choosing | string }
 export type DrawnAnswer =
-  | { kind: 'stopped'; line: string; limits: Line[] }
+  | { kind: 'stopped'; readBy: string; line: string; limits: Line[] }
   | {
+      /** Whose sign-in read it: a choice is saved as theirs, or not at all. */
+      readBy: string;
+      draftId: string; athleteIsMinor: boolean;
+      /** Each limit as it is now: the row an acceptance sends back, and its words. */
+      limitsNow: Record<LimitName, Line & { row: string }>;
+      /** Set again or ended since the list was made, so what the list says an option goes over is about another one. */
+      changed: LimitName[];
       kind: 'listed'; athleteId: string; made: string; warnings: string[]; limits: Line[]; notes: Line[];
       options: DrawnOption[]; pastALimit: DrawnOption[];
       /** The drills on it with a level, for "something harder": what is sent, and its words. */
@@ -201,7 +238,7 @@ export function optionsInWords(body: Row, readAt: Date): DrawnAnswer | null {
 function stoppedInWords(body: Row): DrawnAnswer {
   const lines = (value: unknown, state: string) => rows(value).map((each): Line => ({ text: `${limitName(each.limit)}: ${state}.`, href: page(each.whereSet) }));
   const limits = [...lines(body.missing, 'not set'), ...lines(body.unreadable, 'could not be read')];
-  return { kind: 'stopped', line: wordOf(STOPPED, body.reason), limits: limits.length > 0 ? limits : unknown() };
+  return { kind: 'stopped', readBy: text(body.read_by_account_id), line: wordOf(STOPPED, body.reason), limits: limits.length > 0 ? limits : unknown() };
 }
 
 function listInWords(body: Row, readAt: Date): DrawnAnswer {
@@ -256,7 +293,24 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
       return text((step && heldAt(step)?.name) ?? nameOf(lineage));
     };
     const current = option.currentVersion === null ? null : whole(option.currentVersion);
+    const pastInWords = passed.map((each): PastInWords => ({ limit: limitOf(each.limit), words: say(PAST, each.limit, { ...each, atLeast: limits.contactLevel === 'not_known' }, unknown) }));
+    const notGivenOut = restrictionLine(restriction, option.spars);
+    // As acceptImprovementOption refuses them.
+    const cannot = option.name === null ? 'Your gym no longer has it, so it cannot be chosen.'
+      : drill && identity.demandLevel === null ? 'It has no level, so it cannot be chosen from this list.'
+        : drill && held?.atLevel === null ? 'It no longer has this level, so it cannot be chosen.'
+          : limits.contactLevel === 'not_known' ? 'The contact level of some of it is not known, so it cannot be chosen from this list.' : '';
     return {
+      choosing: cannot || {
+        option: { kind: drill ? 'drill' : 'workout', lineage: text(identity.lineage), version: whole(identity.version), demandLevel: identity.demandLevel as ScaleLevel | null },
+        past: pastInWords,
+        noSevenDayNumber: rows(limits.notOrdered).some((each) => each.reason === 'no_7_day_number'),
+        stops: [
+          ...(workout && current !== identity.version ? ['This is not the version in use, and only that one can be given out.'] : []),
+          ...(drill ? stopsGivingOut(drill, null) : rows(workout!.steps).flatMap((step) => (step.drill === null ? [] : stopsGivingOut(row(step.drill), text(heldAt(row(step.drill))?.name ?? 'one of its drills'))))),
+          notGivenOut,
+        ].filter(Boolean),
+      },
       key: text(option.key),
       title: `${option.name === null ? `A ${kind.toLowerCase()} your gym no longer has` : text(option.name)}${drill ? `, ${level ?? 'no level'}` : ''}`,
       lines: [
@@ -265,8 +319,8 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
         current === null ? (drill && drill.hidden !== false ? '' : 'It has no current version.') : current === identity.version ? '' : `The current version is ${current}.`,
         `Contact${workout ? ', the most in any step' : ''}: ${limits.contactLevel === 'not_known' ? 'not known' : wordOf(CONTACT, limits.contactLevel)}.`,
         // With a part whose contact is not known, the level is only the most among the others.
-        ...passed.map((each) => say(PAST, each.limit, { ...each, atLeast: limits.contactLevel === 'not_known' }, unknown)),
-        restrictionLine(restriction, option.spars),
+        ...pastInWords.map(({ words }) => words),
+        notGivenOut,
         ...rows(limits.notOrdered).map((each) => say(NOT_CHECKED, each.reason, each, unknown)),
         ...(drill ? [asks(held), ...factLines(drill)] : [yesOrNo(workout!.requiresCoachAuthorization) ? 'Coach authorization required.' : '']),
         `Why it is here: ${reasons.map((each) => say(REASONS, each.via, each, named)).join(' ')}`,
@@ -285,11 +339,11 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
 
   const limitsNow = row(body.limits);
   if (Object.keys(limitsNow).length !== Object.keys(LIMITS).length) unknown();
-  const limitLines = Object.entries(LIMITS).map(([limit, { name, value }]): Line => {
+  const limitLines = Object.entries(LIMITS).map(([limit, { name, value }]): Line & { limit: string; row: string } => {
     const now = row(limitsNow[limit]);
     const state = now.row === 'not_set' ? 'not set' : now.row === 'not_read' ? 'could not be read'
       : text(now.row) && `${value(now.value)}${now.setOn === null ? '' : ` (set ${formatGymDay(text(now.setOn)) ?? unknown()})`}`;
-    return { text: `${name}: ${state}`, href: page(now.whereSet) };
+    return { limit, row: text(now.row), text: `${name}: ${state}`, href: page(now.whereSet) };
   });
   const changed: unknown[] = Array.isArray(body.changed) ? body.changed : unknown();
   // The app checks an option against these two only.
@@ -299,7 +353,9 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
   }));
   const made = formatGymDateTime(text(body.createdAt)) ?? unknown();
   return {
-    kind: 'listed', athleteId: text(body.athleteId),
+    kind: 'listed', athleteId: text(body.athleteId), readBy: text(body.read_by_account_id), draftId: text(body.draftId), athleteIsMinor: yesOrNo(body.athleteIsMinor),
+    limitsNow: Object.fromEntries(limitLines.map(({ limit, ...line }) => [limit, line])) as Record<LimitName, Line & { row: string }>,
+    changed: changed.map(limitOf),
     made: `This list was made on ${made}. Limits, holds and restrictions are as read on ${formatGymDateTime(readAt) ?? unknown()}.`,
     warnings: [
       hold === 'unreadable' ? 'Whether this athlete is under a training hold could not be read. Do not read this as “no hold”.'
@@ -308,7 +364,7 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
         : restriction === null ? '' : text(row(body.restriction).message),
     ].filter(Boolean),
     limits: [
-      ...askFor, ...limitLines,
+      ...askFor, ...limitLines.map(({ text: words, href }) => ({ text: words, href })),
       ...(changed.length > 0 ? [{ text: `Set or ended since this list was made: ${changed.map(limitName).join('; ')}.${checkedBefore ? ' The options were checked against the contact limits as they were then. Press “Show options” for a new list.' : ''}` }] : []),
       ...(['heat_exposure_minutes_per_session', 'supervision'].some((limit) => !['not_set', 'not_read'].includes(text(row(limitsNow[limit]).row)))
         ? [{ text: 'The app cannot check an option against heat or supervision. The limit is here, above the list.' }] : []),
@@ -325,4 +381,19 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
       return { sent: JSON.stringify({ lineage, version, demandLevel }), words: `${option.name}, version ${version}, ${levelOf(demandLevel)}` };
     }),
   };
+}
+
+/** What came back in place of a choice, when a coach has to look first: the limits changed, or the option is past one. */
+export interface LookFirst { limitRows: Record<string, unknown>; changed: LimitName[]; past: PastInWords[]; noSevenDayNumber: boolean }
+/** The accept route's "look first" in words, or null for one this screen does not know. */
+export function lookFirstInWords(body: Row): LookFirst | null {
+  try {
+    return {
+      limitRows: row(body.limitRows), noSevenDayNumber: yesOrNo(body.noSevenDayNumber),
+      changed: (Array.isArray(body.changed) ? body.changed : unknown()).map(limitOf),
+      past: rows(body.pastLimits).map((each) => ({ limit: limitOf(each.limit), words: say(PAST, each.limit, each, unknown) })),
+    };
+  } catch {
+    return null;
+  }
 }
