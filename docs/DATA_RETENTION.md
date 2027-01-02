@@ -416,7 +416,12 @@ takes out of the athlete's entries there their own id (on their medical status e
 (on the recommendation and decision entries), their decisions' ids (a decision entry takes a fresh random id, and an
 outcome or near miss entry loses the one it holds), and, in a saved SHADOW draft's entry, the ids of the draft, its
 formula result, its input observations and the coach-set limits, the hash of the limit lines and the citations (a
-document filed for the athlete can be named for them), and keeps the rest of each entry; `pilot.audit_events` names
+document filed for the athlete can be named for them). What the athlete's medical status was goes from them too, the
+word and its end date (`status` and `expiresAt` on a medical status entry, `medicalStatusOnFile` and
+`medicalStatusExpiresAt` on a recommendation or decision entry). The rest of each entry is kept. The check written
+each time a medical status is saved or refused (`pilot.shadow_authority_checks`, actions
+`shadow.medical_administrative_status.set.*`) holds the same beside the athlete's id, and is deleted.
+`pilot.audit_events` names
 the athlete under those limit and observation ids, and an intervention record's row there pairs a decision id with
 the athlete. An entry is the athlete's by their id, their status's, their recommendation row's or their
 decision's. The trigger
@@ -548,7 +553,8 @@ queue is not in this table: it drops a deleted athlete's publications at once (v
 - Not yet built (its own build-list item): the SHADOW event, telemetry and authority-check
   lists (`shadowReadModels.ts` `listShadowEvents`, `listShadowTelemetry`,
   `listShadowAuthorityChecks`) still show, to an organization admin, entries whose payload names
-  a deleted athlete, such as an intake case's approve or reject event. From 2026-10-05 those
+  a deleted athlete, such as an intake case's approve or reject event. The final purge deletes
+  the checks of a medical status and leaves the others. From 2026-10-05 those
   entries carry the promoted athlete's id.
 
 **Stored files.** Deletion erases no stored file. The cleanup job, when it purges an athlete

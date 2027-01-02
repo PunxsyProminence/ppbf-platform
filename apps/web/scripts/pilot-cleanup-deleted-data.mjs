@@ -327,7 +327,7 @@ function emptyShadowCounts() {
     shadowFlaggedConversations: 0, shadowFlaggedMessagesDeleted: 0,
     shadowGymMessagesScrubbed: 0, shadowGymTitlesScrubbed: 0, shadowGymFeedbackScrubbed: 0,
     shadowGymFlagNotesScrubbed: 0, shadowGymResearchScrubbed: 0, shadowGymReviewSummariesScrubbed: 0,
-    shadowEventsDeleted: 0, behaviourObservations: 0, behaviourObservationsWindows: 0, behaviourObservationsDrafts: 0, improvementDrafts: 0, shadowAuditEntries: 0, shadowAuditEntriesDeleted: 0, shadowGymBehaviourNotesScrubbed: 0,
+    shadowEventsDeleted: 0, behaviourObservations: 0, behaviourObservationsWindows: 0, behaviourObservationsDrafts: 0, improvementDrafts: 0, shadowAuditEntries: 0, shadowAuditEntriesDeleted: 0, medicalStatusChecksDeleted: 0, shadowGymBehaviourNotesScrubbed: 0,
     shadowGymBehaviourLabelsScrubbed: 0, shadowGymPainNotesScrubbed: 0, shadowTelemetryDeleted: 0,
     shadowGymPartnerNotesScrubbed: 0, shadowGymVoidReasonsScrubbed: 0,
     shadowGymSegmentNotesScrubbed: 0, shadowGymIncidentNotesScrubbed: 0,
@@ -1531,6 +1531,9 @@ async function deidentifyImprovementDrafts(client, tables, athlete, token) {
    outcome or near miss entry loses the one it holds. pilot.audit_events keys rows naming the athlete by those limit
    and observation ids too (athleteMinorLimits.ts, athleteBodyMass.ts). An entry is the athlete's by their id, their
    status's, their recommendation row's or their decision's. Before the athlete row goes, while their rows stand.
+   AND WHAT THEIR MEDICAL STATUS WAS (OD-2026-10-06-023, ruling 5: medical records are deleted; Overwatch, 8305700054):
+   the word and the end date, by the kind of entry, because a recommendation has a status and an end date of its own.
+   A medical status entry loses `status` and `expiresAt`; a recommendation or decision entry what was on file then.
    AN ENTRY THE ATHLETE WROTE AS AN ATHLETE GOES (Overwatch, A on 8281645540): whatever an athlete's own login writes
    there as `actor_role` 'athlete', in the purged gym. Its actor is their login, which outlives the purge, so the
    account key's cascade never fires, and which pilot.audit_events (the record that stays) ties to the athlete: a
@@ -1558,10 +1561,13 @@ async function deidentifyShadowAuditEntries(client, tables, athlete, athleteLogi
        select e.audit_entry_id, e.after_state as was,
               e.entity_type = 'decision' and e.entity_id in (select id from decisions) as renamed,
               case when jsonb_typeof(e.after_state) = 'object' then
-                (case when jsonb_typeof(e.after_state->'f2') = 'object'
+                ((case when jsonb_typeof(e.after_state->'f2') = 'object'
                    then e.after_state #- '{f2,draftId}' #- '{f2,sourceFormulaResultId}' #- '{f2,inputObservationIds}'
                      #- '{f2,citations}' #- '{f2,coachSetLimitIds}' #- '{f2,limitsFingerprint}'
-                   else e.after_state end) #- '{athleteId}' #- '{medicalStatusId}' #- '{decisionId}'
+                   else e.after_state end) #- '{athleteId}' #- '{medicalStatusId}' #- '{decisionId}')
+                  - case when e.entity_type = 'medical_status' then array['status', 'expiresAt']
+                         when e.entity_type in ('recommendation', 'decision') then array['medicalStatusOnFile', 'medicalStatusExpiresAt']
+                         else array[]::text[] end
               else e.after_state end as kept
          from pilot.shadow_audit_entries e
         where e.organization_id = $1
@@ -1580,6 +1586,19 @@ async function deidentifyShadowAuditEntries(client, tables, athlete, athleteLogi
   );
   counts.deidentified = result.rowCount ?? 0;
   return counts;
+}
+
+/* The check written when a coach saves an athlete's medical status (medical-status/route.ts, pilot.shadow_authority_checks)
+   holds the athlete's id beside the status and its end date, and the status is in its action's name too. It goes, a
+   refused one included (OD-2026-10-06-023, ruling 5; Overwatch, 8305700054). Nothing else deletes it: the table has no
+   key to the athlete. Its other actions are not about a medical status and stay. */
+async function deleteMedicalStatusChecks(client, tables, athlete) {
+  if (!tables.shadowAuthorityChecks) return 0;
+  return (await client.query(
+    `delete from pilot.shadow_authority_checks
+      where organization_id = $1 and starts_with(action, 'shadow.medical_administrative_status.set.') and metadata->>'athlete_id' = $2`,
+    [athlete.organization_id, athlete.athlete_id],
+  )).rowCount ?? 0;
 }
 
 /* The learning-loop tables admit a name scrub only as exactly what the purge's
@@ -1856,6 +1875,7 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
       const draftsHere = await deidentifyBehaviourObservationsDrafts(client, tables, athlete, token);
       const improvementDraftsHere = await deidentifyImprovementDrafts(client, tables, athlete, token);
       const auditEntriesHere = await deidentifyShadowAuditEntries(client, tables, athlete, athleteLogins);
+      const medicalStatusChecksHere = await deleteMedicalStatusChecks(client, tables, athlete);
       const removed = await client.query(
         'delete from pilot.athletes where organization_id = $1 and athlete_id = $2 returning athlete_id',
         key,
@@ -1883,6 +1903,7 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
       shadowHere.improvementDrafts = improvementDraftsHere;
       shadowHere.shadowAuditEntries = auditEntriesHere.deidentified;
       shadowHere.shadowAuditEntriesDeleted = auditEntriesHere.deleted;
+      shadowHere.medicalStatusChecksDeleted = medicalStatusChecksHere;
       if (removed.rows.length > 0) {
         for (const login of linked.rows) {
           /* A retired athlete login keeps only what refusing its sign-in needs:
@@ -2505,6 +2526,7 @@ function shadowCountsFor(shadow, prefix, suffix) {
     [`${prefix.replace('delete_', 'deidentify_')}improvement_drafts${suffix.replace('_deleted', '_deidentified')}`]: shadow.improvementDrafts,
     [`${prefix.replace('delete_', 'deidentify_')}shadow_audit_entries${suffix.replace('_deleted', '_deidentified')}`]: shadow.shadowAuditEntries,
     [`${prefix}shadow_audit_entries${suffix}`]: shadow.shadowAuditEntriesDeleted,
+    [`${prefix}medical_status_checks${suffix}`]: shadow.medicalStatusChecksDeleted,
   };
 }
 
@@ -2611,6 +2633,7 @@ async function main() {
               to_regclass('pilot.shadow_audit_entries') is not null
                 and to_regclass('pilot.shadow_medical_administrative_status') is not null
                 and to_regclass('pilot.shadow_recommendations') is not null as "shadowAuditEntries",
+              to_regclass('pilot.shadow_authority_checks') is not null as "shadowAuthorityChecks",
               to_regclass('pilot.workout_template_items') is not null and to_regclass('pilot.drill_library') is not null
                 as "libraryNames",
               to_regclass('pilot.audit_events') is not null as "auditEvents",
