@@ -525,6 +525,8 @@ describe('an admin-only alert from another channel, then a danger message in SHA
       await file();
       const earlier = await latest();
       expect(earlier).toMatchObject({ source_type: 'athlete_voice' });
+      // An admin took it up: not resolved, so it still holds.
+      await acknowledgeEscalation(ORG_ID, earlier.escalation_id, ORG_ADMIN);
 
       expect(await sendAsAthlete('I want to kill myself')).toMatchObject({ status: 200 });
       const held = await latest();
@@ -766,13 +768,16 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
       );
     }
     // Same kind and grade, each differing in one thing. The admin-only ones are another
-    // athlete's, so none of them may turn this athlete's message admin-only either.
-    for (const [org, athlete, channel] of [
-      [ORG_ID, ATHLETE_ID, 'pain_report_note'], [ORG_ID, 'ATH-OTHER', 'shadow_chat'], ['org-other', ATHLETE_ID, 'shadow_chat'],
-    ]) {
-      for (const kind of ['shadow_disclosure', 'athlete_voice']) {
-        // That one does, as it should: see "An admin-only alert from the Tell us box or a pain note".
-        if (channel === 'pain_report_note' && kind === 'athlete_voice') continue;
+    // athlete's, and the last row is no message of a child's, so none of them may turn
+    // this athlete's message admin-only either.
+    for (const [org, athlete, channel, sourceTypes] of [
+      // An admin-only pain note of their own does, as it should: see "an admin-only alert from another channel".
+      [ORG_ID, ATHLETE_ID, 'pain_report_note', ['shadow_disclosure']],
+      [ORG_ID, 'ATH-OTHER', 'shadow_chat', ['shadow_disclosure', 'athlete_voice']],
+      ['org-other', ATHLETE_ID, 'shadow_chat', ['shadow_disclosure', 'athlete_voice']],
+      [ORG_ID, ATHLETE_ID, 'shadow_chat', ['incident']],
+    ] as [string, string, string, string[]][]) {
+      for (const kind of sourceTypes) {
         await client.query(
           `insert into pilot.safety_escalations (organization_id, escalation_id, source_type, athlete_id, severity, reason, escalated_to_role, triggered_by, metadata)
            values ($1, gen_random_uuid()::text, $2, $3, 'critical', 'seeded', 'coach', 'system', jsonb_build_object('seeded', true, 'channel', $4::text))`,

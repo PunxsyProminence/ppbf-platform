@@ -30,7 +30,8 @@ import type { ShadowValidationResult } from './shadowChat';
  *
  * WHO IS TOLD. Two routes, decided per message:
  * - The message names a coach or other gym staff, carries a grooming, secrecy
- *   or touch cue, or comes in a conversation that already filed admin-only:
+ *   or touch cue, or comes in a conversation that already filed admin-only,
+ *   or while any admin-only alert about this athlete is unresolved:
  *   filed as 'athlete_voice', which every coach-scoped read excludes. The
  *   coach of record may be who the child is telling on, and even the
  *   existence of a disclosure tells them (escalationLadder.ts
@@ -371,8 +372,10 @@ export interface FileShadowDisclosureParams {
  * Any other admin-only alert keeps all of this athlete's later ones admin-only
  * until an admin resolves it, whether it is from another chat, the Tell us box or
  * a note on a pain report (App Overwatch, 2027-01-02, issue #3013), as for those
- * notes (painReportNotes.ts). The box does not say whether staff were named, so
- * one about somebody at home holds the coaches back too. The next message after
+ * notes (painReportNotes.ts). The box does not say whether staff were named, and
+ * files for every cue, so one about somebody at home, or about sore legs, holds
+ * the coaches back too. A chat that filed such a held alert has one of its own,
+ * so it stays admin-only after that as well; a new chat does not. The next message after
  * "my coach hits me" must not go to that coach either, and the chat alone does
  * not tell: the "Ask SHADOW" tab opens a new one for every message, and a first
  * message that is stopped, gets the emergency answer or gets no answer has no
