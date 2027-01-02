@@ -79,6 +79,9 @@ export type OptionsAnswer =
 type Listed = { key: string; identity: { kind: 'drill' | 'workout'; lineage: string; version: number; demandLevel: ScaleLevel | null };
   limits: { contactLevel: string | null; pastLimits: PastLimit[] }; workout: { steps: Array<{ drill: { lineage: string; version: number; demandLevel: ScaleLevel | null; levelMarks: unknown[] } | null }> } | null };
 
+/** An option's drills: its own, or those of a workout's steps that name one. */
+const partsOf = ({ identity, workout }: Listed): Array<Pick<Listed['identity'], 'lineage' | 'version' | 'demandLevel'>> => (workout ? workout.steps.flatMap((step) => (step.drill ? [step.drill] : [])) : [identity]);
+
 function limitsNow(read: ImprovementLimitsReading): Record<LimitName, LimitNow> {
   const rows = limitRowsOf(read);
   const { minorLimits, contactCap } = read.reading!;
@@ -97,7 +100,7 @@ function limitsNow(read: ImprovementLimitsReading): Record<LimitName, LimitNow> 
 
 /** Every drill on the list, each once at each level it is there at, with its stop rules as the library has them now. */
 async function drillsOnList(org: string, listed: readonly Listed[]): Promise<Pick<Extract<OptionsAnswer, { kind: 'listed' }>, 'drills' | 'gymStopRules'>> {
-  const named = new Map(listed.flatMap((option) => (option.workout ? option.workout.steps.flatMap((step) => step.drill ?? []) : [option.identity]))
+  const named = new Map(listed.flatMap(partsOf)
     .map(({ lineage, version, demandLevel }) => [JSON.stringify([lineage, version, demandLevel]), { lineage, version, level: demandLevel }]));
   const wanted = [...named.values()];
   const held = await query<{ drill_id: string; lineage_id: string; version: number; name: string; contact_level: string }>(
@@ -144,11 +147,11 @@ const SEVEN_DAYS = 'max_hard_open_sessions_per_7_days';
  * count. A step whose drill has levels, with none picked, is in that one level at the drill's highest, for the limits; a
  * medical restriction is not asked about a level nobody picked (design section 6). So what only such a step brings is not known.
  */
-function sparsOf({ identity, limits, workout }: Listed, drills: readonly DrillOnList[]): boolean | null {
+function sparsOf(option: Listed, drills: readonly DrillOnList[]): boolean | null {
+  const { limits, workout } = option;
   const unpicked = workout?.steps.some((step) => step.drill?.demandLevel === null && step.drill.levelMarks.length > 0) ?? false;
   if (limits.contactLevel !== 'not_known' && !(unpicked && isGatedContactLevel(limits.contactLevel))) return isGatedContactLevel(limits.contactLevel);
-  const parts = workout ? workout.steps.flatMap((step) => step.drill ?? []) : [identity];
-  const held = parts.map((part) => drills.find((one) => one.lineage === part.lineage && one.version === part.version && one.level === part.demandLevel)?.held);
+  const held = partsOf(option).map((part) => drills.find((one) => one.lineage === part.lineage && one.version === part.version && one.level === part.demandLevel)?.held);
   const past = !unpicked && limits.pastLimits.some((one) => one.limit === 'highest_allowed_stage' && isGatedContactLevel(one.optionLevel));
   return past || held.some((drill) => isGatedContactLevel(drill?.contactLevel) || isGatedContactLevel(drill?.atLevel?.contactLevel)) ? true : null;
 }
