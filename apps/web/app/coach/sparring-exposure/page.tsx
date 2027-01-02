@@ -13,6 +13,7 @@ import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleS
 import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
 import BackHome from '@/components/BackHome';
 import { type RecheckOutcome, recheckLine } from '@/components/saveFailureWords';
+import CapWarningNotices, { type CapWarning, isCapWarningList } from '@/components/CapWarningNotices';
 import ClusterNav from '@/components/ClusterNav';
 import ContactCapPanel from '@/components/ContactCapPanel';
 import MinorLimitsPanel from '@/components/MinorLimitsPanel';
@@ -290,7 +291,6 @@ interface Cap {
   max_hard_open_sessions_per_7_days: number | null;
   set_by_name?: string;
 }
-interface CapWarning { kind: string; message: string }
 interface CapCheck {
   cap_state: 'set' | 'none' | 'unknown';
   cap: Cap | null;
@@ -332,12 +332,8 @@ function isCapCheck(value: unknown): value is CapCheck {
 
 /** A save's check must carry its warnings as a list of messages; anything else is "not checked". */
 function isSaveCheck(value: unknown): value is CapCheck & { warnings: CapWarning[] } {
-  if (!isCapCheck(value) || !Array.isArray(value.warnings)) return false;
-  return value.warnings.every((w) => w && typeof w.kind === 'string' && typeof w.message === 'string');
+  return isCapCheck(value) && isCapWarningList(value.warnings);
 }
-
-/** Only these two mean the segment went OVER the cap; the rest mean it could not be fully checked. */
-const OVER_KINDS: ReadonlySet<string> = new Set(['stage_above_cap', 'hard_open_days_over_cap']);
 
 /** One segment in the shape the route stores it, every field its key compares: a Save's body or a listed row. */
 type Segment = Record<string, string | number | boolean | null>;
@@ -1101,32 +1097,8 @@ export default function CoachSparringExposurePage() {
             {message?.kind === 'ok' && savedCheck === 'unreadable' && (
               <p>The cap check did not come back, so this segment was not checked against a cap.</p>
             )}
-            {/* Titled by what the warnings ARE: "over" only for an actual
-                overage; a stage not recorded, a cap that could not be read or a
-                count that failed is "not checked", never "over". */}
-            {message?.kind === 'ok' && savedCheck !== null && savedCheck !== 'unreadable'
-              && (savedCheck.warnings ?? []).some((w) => OVER_KINDS.has(w.kind)) && (
-              <div className="alert alert--warning" role="alert" data-testid="spar-cap-warnings">
-                <span className="alert-icon" aria-hidden="true">▲</span>
-                <div className="alert-body">
-                  <p className="alert-title" style={KIOSK_TITLE}>Over the coach-set cap</p>
-                  {(savedCheck.warnings ?? []).filter((w) => OVER_KINDS.has(w.kind)).map((warning) => (
-                    <p key={warning.kind} className="alert-msg" style={KIOSK_TEXT}>{warning.message}</p>
-                  ))}
-                </div>
-              </div>
-            )}
-            {message?.kind === 'ok' && savedCheck !== null && savedCheck !== 'unreadable'
-              && (savedCheck.warnings ?? []).some((w) => !OVER_KINDS.has(w.kind)) && (
-              <div className="alert alert--warning" data-testid="spar-cap-unchecked">
-                <span className="alert-icon" aria-hidden="true">▲</span>
-                <div className="alert-body">
-                  <p className="alert-title" style={KIOSK_TITLE}>Not fully checked against the cap</p>
-                  {(savedCheck.warnings ?? []).filter((w) => !OVER_KINDS.has(w.kind)).map((warning) => (
-                    <p key={warning.kind} className="alert-msg" style={KIOSK_TEXT}>{warning.message}</p>
-                  ))}
-                </div>
-              </div>
+            {message?.kind === 'ok' && savedCheck !== null && savedCheck !== 'unreadable' && (
+              <CapWarningNotices warnings={savedCheck.warnings ?? []} />
             )}
             {/* P14 notes (BB2-13): information, after the save, never a hold. Shown while
                 savedNotes holds them: set only by a successful save, cleared by the next save

@@ -490,10 +490,11 @@ describe('who was in a session, and notes on a run, are reached only from staff 
       'const writer = await import("./knowledgeLadderWriter");',
     ]) expect(WRITER_IMPORT.test(line)).toBe(true);
     expect(WRITER_IMPORT.test("import { x } from './knowledgeLadderWriterNotes';")).toBe(false);
-    // Three modules import it: the staff route; the nightly job, which nothing under app, components or src imports; and the
-    // raw-facts module, held below to the writer's pure pieces and to having no importer.
+    // Four modules import it: the staff route; the nightly job, which nothing under app, components or src imports; and the
+    // raw-facts module and the lesson evaluator, each held below to the writer's pure pieces and to having no importer.
     expect(ALL_SOURCE.filter((file) => /\bknowledgeLadderWriter(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative))
-      .toEqual(['app/api/pilot/coach/knowledge-ladder/route.ts', 'src/server/pilot/improvementRawFacts2.ts', 'src/server/pilot/knowledgeLadderSweep.ts']);
+      .toEqual(['app/api/pilot/coach/knowledge-ladder/route.ts', 'src/server/pilot/improvementRawFacts2.ts', 'src/server/pilot/knowledgeLadderSweep.ts',
+        'src/server/pilot/lessonEvaluator.ts']);
     expect(ALL_SOURCE.filter((file) => /\bknowledgeLadderSweep(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative)).toEqual([]);
   });
 
@@ -547,14 +548,17 @@ describe('who was in a session, and notes on a run, are reached only from staff 
       .toContain("export const DECISION_LOOP_ROLES: readonly PilotRole[] = [\n  'coach',\n  'organization_admin',\n  'admin',\n];");
   });
 
-  it('the lesson evaluator takes one read of the reports from the behaviour writer, and nothing imports the evaluator', () => {
+  it('the lesson evaluator takes one read of the reports from the behaviour writer and only pure pieces from the ladder\'s, and nothing imports the evaluator', () => {
     const text = source(path.join(PILOT_DIR, 'lessonEvaluator.ts'));
-    expect(text.split('\n').filter((line) => WRITER_IMPORT.test(line))).toEqual(["import { readBehaviourReadingsWithReplaced } from './behaviourObservations';"]);
-    // Every export but a type is counted: these two, and nothing passed on from the writer.
+    expect(text.split('\n').filter((line) => WRITER_IMPORT.test(line))).toEqual([
+      "import { readBehaviourReadingsWithReplaced } from './behaviourObservations';",
+      "import { assertLessonEvaluation, LESSON_ALGORITHM_VERSION, ladderCutoff, type LadderSnapshotRow } from './knowledgeLadderWriter';",
+    ]);
+    // Every export but a type is counted: these two, and nothing passed on from either writer.
     const exports = Array.from(text.matchAll(/^\s*export\b(?!\s+(?:interface|type)\s).*$/gm), (match) => match[0].trim());
     expect(exports).toEqual([
-      'export async function readLessonRecord(client: PoolClient, subject: LessonSubject): Promise<LessonRecord> {',
-      'export async function evaluateLessons(subject: LessonSubject): Promise<LessonJudgement> {',
+      'export async function readLessonRecord(client: PoolClient, subject: LessonSubject): Promise<ReadRecord> {',
+      'export async function evaluateLessons(subject: LessonSubject): Promise<LessonJudgement & { readonly rows: readonly LadderSnapshotRow[] }> {',
     ]);
     // And anywhere on a line: the word is only on those two and the one exported interface.
     expect(text.split('\n').filter((line) => /\bexport\b/.test(line))).toEqual(['export interface LessonSubject {', ...exports]);

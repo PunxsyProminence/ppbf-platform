@@ -37,6 +37,7 @@ import { Client } from 'pg';
 
 import type { ActorIdentity } from './access';
 import type { GatherInput, GatherResult } from './improvementGather';
+import { PARKED_DRILL_LINEAGES } from './parkedDrills';
 
 jest.setTimeout(300_000);
 
@@ -354,6 +355,8 @@ beforeAll(async () => {
   await drill(GYM_A, 'plain', { skill: null });
   await drill(GYM_A, 'plain-gone', { skill: null, retired: true });
   await drill(GYM_A, 'plain-old', { skill: null, superseded: true });
+  // No code, current and active, on a hidden drill's lineage (parkedDrills.ts): not counted as uncoded.
+  await drill(GYM_A, 'plain-hidden', { skill: null, lineage: Object.keys(PARKED_DRILL_LINEAGES)[0] });
   await sql(
     `insert into pilot.drill_stop_rules (organization_id, stop_rule_id, drill_id, ordinal, condition_text, scope, rule_kind)
      values ($1, 'sec-stop-2', 'sec', 2, 'Stop when the feet cross.', 'universal', 'safety')`,
@@ -596,7 +599,7 @@ describe("one gym's list", () => {
       'workout t-easy v1 null', 'workout t-jab v1 null', 'workout t-slip v1 null',
     ]);
     expect(keysOf(result.pastALimit)).toEqual(['drill spar v1 A', 'drill spar v1 B', 'drill spar v1 C', 'workout t-up v1 null']);
-    // plain only: plain-gone is retired and plain-old superseded.
+    // plain only: plain-gone is retired, plain-old superseded and plain-hidden hidden from the library.
     expect(result.notes).toEqual(expect.arrayContaining([{ note: 'uncoded_drills', count: 1 }]));
     // The athlete has no work: it is read, and no option is known to have been tried.
     expect(result.notes.filter((n) => n.note.startsWith('earlier_work'))).toEqual([]);

@@ -67,6 +67,34 @@ test('the target is the test site or nothing: each is red, one line, a code and 
   ]));
 }, 120_000);
 
+// The command's own file, run here and not as a process: a target past its guards is the real one, so what reaches the database is replaced.
+// So are the guards, whose file jest cannot load: the cases above are of the real ones.
+test.each([
+  ['not set', undefined, false], ['empty', '', false], ['"false"', 'false', false], ['"TRUE"', 'TRUE', false], ['"APPLY"', 'APPLY', false], ['"1"', '1', false],
+  ['"true"', 'true', true],
+])('APPLY %s: only the word the workflow sends for APPLY keeps the rows, anything else is a dry run', async (_name, value, apply) => {
+  const [env, heard] = [process.env, process.listeners('uncaughtException')];
+  const load = jest.fn().mockResolvedValue({ refused: null, lines: [] });
+  process.env = { ...env, ...TEST_SITE, ...ASKED, PPBF_MADE_UP_HISTORY_APPLY: value };
+  if (value === undefined) delete process.env.PPBF_MADE_UP_HISTORY_APPLY;
+  const write = jest.spyOn(process.stdout, 'write');
+  try {
+    const said = new Promise<string>((resolve) => { write.mockImplementation((text) => { resolve(String(text)); return true; }); });
+    jest.isolateModules(() => {
+      jest.doMock('./lib/postgres-write-target.mjs', () => ({ assertDeclaredWriteTargetFromEnv: () => undefined }));
+      jest.doMock('./pilot-made-up-lesson-history-rows', () => ({ MAX_ATHLETES, REPORTS_PER_ATHLETE: 1, loadMadeUpLessonHistory: load }));
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      require('./pilot-load-made-up-lesson-history');
+    });
+    expect(JSON.parse(await said)).toMatchObject({ event: `made_up_lesson_history.${apply ? 'applied' : 'dry_run'}` });
+    expect(load.mock.calls.map(([asked]) => asked)).toEqual([{ organizationId: 'org-made-up', athletes: 1, apply }]);
+  } finally {
+    write.mockRestore();
+    process.env = env;
+    for (const each of process.listeners('uncaughtException')) if (!heard.includes(each)) process.removeListener('uncaughtException', each);
+  }
+});
+
 describe('the workflow', () => {
   const text = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/load-made-up-lesson-history.yml'), 'utf8');
   const code = text.split('\n').filter((line) => !line.trim().startsWith('#')).join('\n');
@@ -84,6 +112,21 @@ describe('the workflow', () => {
       expect(code.match(new RegExp(`\\b${name}(:|=)`, 'g'))).toHaveLength(1);
     }
     expect(text).not.toMatch(/production/i);
+  });
+
+  test('runs one at a time, from main only, as the test site\'s environment, and masks the connection string before it hands it on', () => {
+    expect(code).toContain('\nconcurrency:\n  group: load-made-up-lesson-history\n  cancel-in-progress: false\n');
+    expect(code).toContain('\n    environment: staging\n');
+    const step = (name: string) => code.slice(code.indexOf(`      - name: ${name}\n`)).split(/\n(?=      - )/)[0].split('\n').slice(1).map((line) => line.trim()).filter(Boolean);
+    expect(step('Verify Running From Main')).toEqual([
+      'env:', 'REF: ${{ github.ref }}', 'run: |', 'if [ "$REF" != "refs/heads/main" ]; then',
+      'echo "::error::load-made-up-lesson-history runs from main only, not $REF. Nothing was changed."', 'exit 1', 'fi',
+    ]);
+    expect(step('Resolve Test Site Database Connection').slice(0, 9)).toEqual([
+      'run: |', 'CONN="$(az containerapp secret show \\', '--name "$CONTAINER_APP_NAME" \\', '--resource-group "$RESOURCE_GROUP" \\',
+      '--secret-name azure-postgres-connection-string \\', '--query value -o tsv)"', 'test -n "$CONN"', 'echo "::add-mask::$CONN"',
+      'echo "AZURE_POSTGRES_CONNECTION_STRING=$CONN" >> "$GITHUB_ENV"',
+    ]);
   });
 
   test('hands its inputs to the script as variables, never into a shell line, and masks the gym before anything can print it', () => {
