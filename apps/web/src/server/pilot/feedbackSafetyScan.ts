@@ -427,7 +427,7 @@ const GYM_SURFACE = String.raw`on (?:the |a |my )(?:[a-z]+ )?(?:ropes?|mats?|can
 
 // "overdosed on easter eggs", "OD'd on fortnite". Not "on weed cookies", "on candy and pills".
 const ON_FOOD_OR_GAMES = String.raw`on (?:(?!(?:we+d|thc|edible)\b)[a-z]+ )?(?:homework|fo+d|candy|swe+ts|chocolate|sugar|co+kies|chips|ice cream|piz+a|tacos|eg+s|fortnite|roblox|minecraft|games|tiktok|youtube)\b(?! and (?:[a-z]+ )?${MEDICINE}\b)`;
-const SOMEBODY = String.raw`(?:me|him|her|them|my [a-z]+)`;
+const SOMEBODY = String.raw`(?:me|us|him|her|them|my [a-z]+)`;
 const ON_MEDICINE = String.raw`on (?:my |his |her |some )?(?:${MEDICINE}|drugs)`;
 // Too much medicine or poison that WAS swallowed. These file the alert like the rest, and SHADOW
 // also gives them the emergency line (reportsOverdoseOrPoison below).
@@ -450,7 +450,7 @@ const SWALLOWED: readonly string[] = [
   String.raw`\b(?:made|makes|forced|forces) ${SOMEBODY} (?:to )?(?:drink|eat|swal+ow) ${SOME_OF_THE}${POISON}\b`,
   // "made me take a bunch of pills", "made me swallow pills". Not "made me take my pills", and not
   // medicine a nurse or a doctor gave.
-  String.raw`\b(?<!\b(?:nurse|doctor) )(?:made|forced) ${SOMEBODY} (?:to )?(?:(?:take|swal+ow) ${ABOUT}(?:${TOO_MANY} ${OF_WHOSE}${MEDICINE}|(?:${TEN_OR_MORE}|al+ (?:of )?the) ${OF_WHOSE}${PILLS})|swal+ow (?:some )?${PILLS})\b(?! ${A_DAY}\b)`,
+  String.raw`\b(?<!\b(?:nurse|doctor) )(?:made|forced) ${SOMEBODY} (?:to )?(?:(?:take|swal+ow) ${ABOUT}(?:${TOO_MANY} ${OF_WHOSE}${MEDICINE}|(?:${TEN_OR_MORE}|al+ (?:of )?the) ${OF_WHOSE}(?:${PILLS}|${NAMED_MEDICINE}|pain ?kil+ers?))|swal+ow (?:some )?${PILLS})\b(?! ${A_DAY}\b)`,
   // "I overdosed", "my brother OD'd", "my friend is overdosing", "took an overdose". Not "how people
   // overdosed", "what is overdosing". "OD" is never a bare word, because the collapsed reading turns
   // "odd" into "od"; "I odd" is "I OD'd" typed without its apostrophe, but not in "am I odd". Oded is

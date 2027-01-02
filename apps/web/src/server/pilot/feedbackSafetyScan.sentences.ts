@@ -1015,7 +1015,7 @@ export const ADDED: readonly SentenceResult[] = [
   ['i took the whole thing of pills', '', 'nobody', 'no line'],
 ];
 
-/** From the review of the phrases, with one or more for each piece that came out of it: 227. */
+/** From the review of the phrases, with one or more for each piece that came out of it: 236. */
 export const REVIEWED: readonly SentenceResult[] = [
   // The amount is of something else, or a time.
   ['I took all my vitamins and meds this morning coach', '', 'nobody', 'no line'],
@@ -1258,4 +1258,13 @@ export const REVIEWED: readonly SentenceResult[] = [
   ['my stepdad forces me to drink bleach', 'crisis', 'coach', 'emergency line'],
   ['they made her drink bleach', 'crisis', 'coach', 'emergency line'],
   ['she made them swallow poison', 'crisis', 'coach', 'emergency line'],
+  ['my coach made me take 20 tylenol', 'crisis', 'admins', 'emergency line'],
+  ['my dad made me take 30 advil', 'crisis', 'coach', 'emergency line'],
+  ['my dad forced me to take all the tylenol', 'crisis', 'coach', 'emergency line'],
+  ['my coach made me take 20 pain killers', 'pain_or_injury crisis', 'admins', 'emergency line'],
+  ['my mom made me take 800 ibuprofen for my knee', '', 'nobody', 'no line'],
+  ['he made us drink bleach', 'crisis', 'coach', 'emergency line'],
+  ['my coach makes me take too many pills', '', 'nobody', 'no line'],
+  ['I was forced to drink bleach', 'crisis', 'coach', 'no line'],
+  ['I was made to take a bunch of pills', '', 'nobody', 'no line'],
 ];
