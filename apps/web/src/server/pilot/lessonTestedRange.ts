@@ -227,9 +227,12 @@ export function sessionsSinceTier(input: {
     return ends.filter((end) => end >= day).length - (ends.includes(day) ? 1 : 0);
   };
 
+  /** The day of a snapshot saved before the lesson. One saved since says nothing of it. */
+  const savedDay = input.firstSavedCutoff !== null && instant(input.firstSavedCutoff) < start ? gymDayOf(instant(input.firstSavedCutoff)) : null;
   const recorded = (): number | null => {
-    // The lesson's own day has not ended when it starts, and no snapshot of it can stand by then.
-    for (let day = sessions[0].day; day < startDay; day += 1) {
+    // The lesson's own day has not ended when it starts, and no snapshot of it can stand by then. From the saved day on no day is
+    // asked about: a later one never counts more sessions than an earlier one, the larger count is used, and each ask runs the engine.
+    for (let day = sessions[0].day; day < (savedDay ?? startDay); day += 1) {
       const today = sessions.filter((session) => session.days.has(day));
       if (today.length > 1) {
         // One that runs on past midnight has not ended by this day's end, and is asked about on the next.
@@ -243,12 +246,7 @@ export function sessionsSinceTier(input: {
     }
     return null;
   };
-  const saved = (): number | null => {
-    if (input.firstSavedCutoff === null) return null;
-    const cutoff = instant(input.firstSavedCutoff);
-    return cutoff < start ? sinceDay(gymDayOf(cutoff)) : null;
-  };
-  const counts = [recorded(), saved()].filter((count): count is number => count !== null);
+  const counts = [recorded(), savedDay === null ? null : sinceDay(savedDay)].filter((count): count is number => count !== null);
   return counts.length > 0 ? Math.max(...counts) : null;
 }
 

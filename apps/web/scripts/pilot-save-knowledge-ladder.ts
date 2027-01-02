@@ -43,7 +43,7 @@ async function main(): Promise<void> {
     const summary = await runKnowledgeLadderSweep({ apply });
     emit({ event: apply ? 'knowledge_ladder.save.applied' : 'knowledge_ladder.save.dry_run', ...summary });
     // Everything was tried; one failure still fails the run.
-    if (summary.failed > 0) process.exitCode = 1;
+    if (summary.failed + summary.lessons.failed > 0) process.exitCode = 1;
   } catch (error) {
     emit({ event: 'knowledge_ladder.save.failed', reason: failureCode(error) }, process.stderr);
     process.exitCode = 1;

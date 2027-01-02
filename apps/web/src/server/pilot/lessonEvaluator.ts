@@ -263,7 +263,7 @@ function evaluateRecord(record: ReadRecord, clock: () => () => void = () => () =
   };
   const tonight = judge(record);
   const [lessonBar, pattern, calibration] = (['athlete_lesson', 'pattern_formation', 'observer_calibration'] as const).map((kind) => barInForce(record.activePolicies, kind));
-  if (!lessonBar) return { tonight, lessons: [], rows: [], outOfTime: [] };
+  if (!lessonBar) return { tonight, lessons: [], rows: [], outOfTime: [], answers: [] };
   const barsInForce: LessonBarIds = { lesson: lessonBar.policy_id, pattern: pattern?.policy_id ?? null, calibration: calibration?.policy_id ?? null };
   const nameOf = (bars: LessonBarIds): string => JSON.stringify([bars.lesson, bars.pattern, bars.calibration]);
   // One judging for each set of bars: every lesson of the record is in each, because one lesson bears on another.
@@ -277,7 +277,7 @@ function evaluateRecord(record: ReadRecord, clock: () => () => void = () => () =
   };
   const savedOf = new Map(record.saved.map((each) => [each.executionId, each]));
   const ids = new Set([...record.executions.filter((each) => each.behaviourKey !== null).map((each) => each.executionId), ...savedOf.keys()]);
-  const [lessons, rows, outOfTime]: [JudgedLesson[], RowToSave[], string[]] = [[], [], []];
+  const [lessons, rows, outOfTime, answers]: [JudgedLesson[], RowToSave[], string[], string[]] = [[], [], [], []];
   for (const executionId of ids) {
     const saved = savedOf.get(executionId) ?? null;
     const judgedUnder = saved?.labelled ? saved.judgedUnder : barsInForce;
@@ -291,6 +291,7 @@ function evaluateRecord(record: ReadRecord, clock: () => () => void = () => () =
     const unjudged = (reason: UnjudgedLesson['reasons'][number]): UnjudgedLesson => ({ state: 'no_look', executionId, reasons: [reason], datesMoved: false, takeBacks: saved?.takeBacks ?? [] });
     const answer = given ?? unjudged(judged === null ? 'TIME_LIMIT' : judged.state === 'not_judged' ? judged.reason as UnjudgedLesson['reasons'][number]
       : saved?.onThisBehaviour === false ? 'LESSON_ON_ANOTHER_BEHAVIOUR' : 'NOT_BEGUN_BY_REVIEW_POINT');
+    answers.push(...(answer.state === 'no_look' ? answer.reasons : [answer.state]));
     const row = lessonRow({
       answer, barsInForce, judgedUnder, saved, readings: record.gymReadings, reviewPoint: record.reviewPoint,
       // What the saved row said, when tonight's record did not read the lesson: of the same pattern and calibration bars only.
@@ -304,7 +305,7 @@ function evaluateRecord(record: ReadRecord, clock: () => () => void = () => () =
       evidenceCutoff: ladderCutoff(record.reviewPoint), algorithmVersion: LESSON_ALGORITHM_VERSION, tier: null, ...row,
     } });
   }
-  return { tonight, lessons, rows, outOfTime };
+  return { tonight, lessons, rows, outOfTime, answers };
 }
 
 const readAlone = (subject: LessonSubject): Promise<ReadRecord> => hearing(withTransaction, async (client) => {
@@ -338,6 +339,8 @@ export interface LessonSave {
   readonly standingUnderReplacedBars: number;
   /** Lessons whose judging ran out of time. */
   readonly outOfTime: number;
+  /** How many lessons got each answer: `looked`, `review_missing`, or the code that left one without a look. Never a label. */
+  readonly answers: Readonly<Record<string, number>>;
 }
 
 export interface LessonSaveOptions {
@@ -346,6 +349,8 @@ export interface LessonSaveOptions {
   /** Judges and checks as usual, in a READ ONLY transaction, and keeps nothing. */
   readonly dryRun?: boolean;
   readonly judgingLimitMs?: number;
+  /** The caller's own limit, asked as often as the judging's. It throws to stop the judging: nothing is saved and the caller gets its error. */
+  readonly mayGoOn?: () => void;
   /** For tests: the time in milliseconds. */
   readonly now?: () => number;
   /** For tests: after the judging, before the saving begins; under the lock, before the first insert; and before COMMIT's last look. */
@@ -386,16 +391,27 @@ const sayingOf = (row: Omit<LadderSnapshotRow, 'organizationId' | 'athleteId' | 
   return textOf(said);
 };
 
+function countOf(codes: readonly string[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const code of codes) counts[code] = (counts[code] ?? 0) + 1;
+  return counts;
+}
+
 async function attemptSave(subject: LessonSubject, attempt: number, started: number, options: LessonSaveOptions): Promise<LessonSave> {
   const { now = () => performance.now(), judgingLimitMs = JUDGING_LIMIT_MS, lockTimeoutMs = LADDER_LOCK_TIMEOUT_MS } = options;
   if (!Number.isInteger(lockTimeoutMs) || lockTimeoutMs < 1) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LOCK_TIMEOUT_INVALID');
   const record = await readAlone(subject);
-  const { tonight, rows: toSave, outOfTime } = evaluateRecord(record, () => {
+  const { tonight, rows: toSave, outOfTime, answers } = evaluateRecord(record, () => {
     // A try after the first has what the first left: only a judging that runs out by itself may say so on a row (8300803865).
     const end = (attempt === 1 ? now() : started) + judgingLimitMs;
-    return () => { if (now() > end) throw new JudgingStopped(); };
+    return () => {
+      if (now() > end) throw new JudgingStopped();
+      options.mayGoOn?.();
+    };
   });
-  const answer = (outcome: LessonSaveOutcome, rows = 0, standing = 0): LessonSave => ({ outcome, rows, standingUnderReplacedBars: standing, outOfTime: outOfTime.length });
+  const answer = (outcome: LessonSaveOutcome, rows = 0, standing = 0): LessonSave => ({
+    outcome, rows, standingUnderReplacedBars: standing, outOfTime: outOfTime.length, answers: countOf(answers),
+  });
   if (attempt > 1 && outOfTime.length > 0) return answer('busy');
   if (tonight?.state === 'not_judged' && tonight.reason === 'NO_LESSON_BAR_IN_FORCE') return answer('no_lesson_bar_in_force');
   if (toSave.length === 0) return answer('nothing_to_save');
@@ -463,5 +479,5 @@ export async function saveLessons(subject: LessonSubject, options: LessonSaveOpt
       if (!(error instanceof LadderRetry) && !isLockFailure(error)) throw error;
     }
   }
-  return { outcome: 'busy', rows: 0, standingUnderReplacedBars: 0, outOfTime: 0 };
+  return { outcome: 'busy', rows: 0, standingUnderReplacedBars: 0, outOfTime: 0, answers: {} };
 }
