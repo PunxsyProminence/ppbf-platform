@@ -41,6 +41,7 @@ const OTHER_GYM = 'org-oc-b';
 const COACH = 'acct-oc-coach';
 const ADMIN = 'acct-oc-admin';
 const LEAVING = 'acct-oc-leaving';
+const ENDED = 'acct-oc-ended';
 const LAPSED = 'acct-oc-lapsed';
 const OFF = 'acct-oc-off';
 const OTHER_COACH = 'acct-oc-other-coach';
@@ -100,6 +101,9 @@ async function listFor(athlete = ATHLETE, over: Row = {}): Promise<string> {
   await sql('insert into pilot.improvement_drafts select * from jsonb_populate_record(null::pilot.improvement_drafts, $1::jsonb)', [JSON.stringify(row)]);
   return row.row_id;
 }
+const addGap = (gap: string, athlete: string) => sql(
+  `insert into pilot.progression_gaps (gap_id, organization_id, athlete_id, coach_account_id, gap_type, gap_description, detected_from)
+   values ($1, $2, $3, $4, 'technique', 'Fixture gap', 'coach_observation')`, [gap, GYM, athlete, COACH]);
 /** An accepted option on a list, as 13c-2 will store it. */
 async function accepted(draftId: string): Promise<string> {
   const rowId = randomUUID();
@@ -126,7 +130,7 @@ type Answer = { value?: unknown; refused?: { status?: number; code?: string; mes
 const answer = (run: Promise<unknown>): Promise<Answer> => run.then((value) => ({ value }), (error: { status?: number; code?: string; message?: string }) => (
   { refused: { status: error.status, code: error.code, message: error.message } }));
 const HIDDEN = { refused: { status: 404, code: 'IMPROVEMENT_DRAFT_NOT_FOUND', message: 'That list of options was not found.' } };
-const TRY_AGAIN = { refused: { status: 409, code: 'IMPROVEMENT_DRAFT_TRY_AGAIN', message: 'This list was being changed by someone else. Nothing was saved. Try again.' } };
+const TRY_AGAIN = { refused: { status: 409, code: 'IMPROVEMENT_DRAFT_TRY_AGAIN', message: 'Something else was being saved at the same moment. Nothing was saved. Try again.' } };
 const reused = (draftId: string | null) => ({ refused: { status: 409, code: 'IMPROVEMENT_DRAFT_REQUEST_KEY_REUSED',
   message: `This request was already used for another list of options${draftId === null ? '' : ` (${draftId})`}.` } });
 const already = (words: string, outcomeId: unknown) => ({ refused: { status: 409, code: 'IMPROVEMENT_DRAFT_ALREADY_ANSWERED', message: `${words} (${outcomeId}).` } });
@@ -209,7 +213,7 @@ beforeAll(async () => {
 
   for (const org of [GYM, OTHER_GYM]) await sql(`insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`, [org]);
   for (const [account, role, org, seat] of [
-    [COACH, 'coach', GYM, 'coach'], [ADMIN, 'organization_admin', GYM, 'organization_admin'], [LEAVING, 'coach', GYM, 'coach'], [LAPSED, 'coach', GYM, 'coach'],
+    [COACH, 'coach', GYM, 'coach'], [ADMIN, 'organization_admin', GYM, 'organization_admin'], [LEAVING, 'coach', GYM, 'coach'], [ENDED, 'coach', GYM, 'coach'], [LAPSED, 'coach', GYM, 'coach'],
     [OFF, 'coach', GYM, 'coach'], [OTHER_COACH, 'coach', OTHER_GYM, 'coach'], [PARENT, 'parent', GYM, null], [LOGIN, 'athlete', GYM, null], [SEATED, 'athlete', GYM, 'athlete'],
   ]) {
     await sql(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, $2, $3, 'microsoft')`, [account, role, org]);
@@ -296,7 +300,7 @@ describe('what a close stores', () => {
       option_version: null, option_demand_level: null, option_contact_level: null, option_from_full_list: null, closed_as: closedAs, reason: null, confirmations: null,
       without_7_day_number: null, decided_on: closed.closedOn, decision_id: null,
     }]);
-    const [{ day }] = await sql(`select to_char(current_date, 'YYYY-MM-DD') as day`);
+    const [{ day }] = await sql(`select to_char(pilot.improvement_drafts_gym_day(now()), 'YYYY-MM-DD') as day`);
     expect(closed).toEqual({ created: true, outcomeId: closed.outcomeId, draftId: id, closedAs, closedOn: day });
     expect((await auditRows(id)).map(({ event_type, actor_account_id, actor_role, organization_id, details }) => ({ event_type, actor_account_id, actor_role, organization_id, details })))
       .toEqual([{ event_type: 'update', actor_account_id: ADMIN, actor_role: 'organization_admin', organization_id: GYM, details: { outcome: 'closed', closed_as: closedAs } }]);
@@ -340,7 +344,8 @@ describe('once', () => {
     const id = await listFor(ATHLETE, { request_key: 'ask-own-key' });
     const other = await listFor(ATHLETE, { request_key: 'ask-other-key' });
     await close(coach, other, { requestKey: 'close-other-key' });
-    expect(await answer(close(coach, id, { requestKey: 'ask-own-key' }))).toEqual(reused(id));
+    expect(await answer(close(coach, id, { requestKey: 'ask-own-key' }))).toEqual({ refused: { status: 409, code: 'IMPROVEMENT_DRAFT_REQUEST_KEY_REUSED',
+      message: 'This request was already used to ask for this list. Send the answer as a new request.' } });
     for (const requestKey of ['ask-other-key', 'close-other-key']) expect(await answer(close(coach, id, { requestKey }))).toEqual(reused(other));
     expect(await outcomeRows(id)).toEqual([]);
     // The same key in another gym is that gym's own.
@@ -437,24 +442,48 @@ describe('two at once', () => {
       expect([(await outcomeRows(id)).length, (await auditRows(id)).length]).toEqual([closedMeanwhile ? 1 : 0, 0]);
     });
 
-    test('a seat that ends while the close waits for its key: not found, and the other list is not named', async () => {
-      const [id, other] = [await listFor(), await listFor()];
-      const requestKey = `seat-${randomUUID()}`;
-      const first = await connect();
+    // The table asks for the seat before the insert waits for the key.
+    test.each([['saved: the other list is not named', true], ['undone: nothing is written', false]])(
+      'a seat that ends while the close waits for its key, the other request then %s', async (_name, commits) => {
+        const [id, other] = [await listFor(), await listFor()];
+        const requestKey = `seat-${randomUUID()}`;
+        const first = await connect();
+        try {
+          await first.query('begin');
+          await first.query(
+            `insert into pilot.improvement_drafts (organization_id, draft_id, row_kind, athlete_id, created_by_account_id, request_key, outcome, closed_as)
+             values ($1, $2::uuid, 'outcome', $3, $4, $5, 'closed', 'none')`, [GYM, other, ATHLETE, COACH, requestKey]);
+          const run = answer(close(leaving, id, { requestKey }));
+          await waiting(ON_THE_KEY);
+          await seat(false);
+          await first.query(commits ? 'commit' : 'rollback');
+          expect(await run).toEqual(HIDDEN);
+        } finally {
+          await first.end();
+        }
+        expect([await outcomeRows(id), await auditRows(id)]).toEqual([[], []]);
+      },
+    );
+
+    test('a seat the app itself ends, holding the account the insert waits for: not found, and nothing is written', async () => {
+      const id = await listFor();
+      const { upsertOrganizationMembership } = await import('./auth');
+      const gate = await connect();
       try {
-        await first.query('begin');
-        await first.query(
-          `insert into pilot.improvement_drafts (organization_id, draft_id, row_kind, athlete_id, created_by_account_id, request_key, outcome, closed_as)
-           values ($1, $2::uuid, 'outcome', $3, $4, $5, 'closed', 'none')`, [GYM, other, ATHLETE, COACH, requestKey]);
-        const run = answer(close(leaving, id, { requestKey }));
+        // The app locks the account, then changes the seat: held here between the two.
+        await gate.query('begin');
+        await gate.query('select 1 from pilot.organization_memberships where account_id = $1 for update', [ENDED]);
+        const ending = upsertOrganizationMembership(ENDED, GYM, 'coach', false);
+        await waiting('%organization_memberships%');
+        const run = answer(close(actor(ENDED, GYM, 'coach'), id));
         await waiting(ON_THE_KEY);
-        await seat(false);
-        await first.query('commit');
+        await gate.query('commit');
+        await ending;
         expect(await run).toEqual(HIDDEN);
       } finally {
-        await first.end();
+        await gate.end();
       }
-      expect(await outcomeRows(id)).toEqual([]);
+      expect([await outcomeRows(id), await auditRows(id)]).toEqual([[], []]);
     });
 
     test('a seat or an athlete that goes after access was last asked is refused by the table, with the same answer', async () => {
@@ -491,6 +520,28 @@ describe('two at once', () => {
     expect(await outcomes.closeImprovementDraft(coach, sent)).toEqual(expect.objectContaining({ created: true }));
   });
 
+  test('asks for no second connection while it holds one: it closes on the last one the app has', async () => {
+    const id = await listFor();
+    const soon = (what: string, ms: number) => new Promise<string>((resolve) => { setTimeout(() => resolve(what), ms).unref(); });
+    let giveBack: () => void = () => {};
+    const held = new Promise<void>((resolve) => { giveBack = resolve; });
+    const holders: Promise<void>[] = [];
+    const hold = () => new Promise<void>((taken, failed) => { holders.push(pilotDb.withTransaction(async () => { taken(); await held; }).catch(failed)); });
+    let closing: Promise<Row> | undefined;
+    try {
+      // db.ts gives the app ten. Nine are taken here; then the tenth too, to see that there is no eleventh.
+      for (let n = 0; n < 9; n += 1) await hold();
+      closing = answer(close(coach, id));
+      expect(await Promise.race([closing, soon('waits for a second connection', 5_000)])).toEqual({ value: expect.objectContaining({ created: true, draftId: id }) });
+      await hold();
+      closing = answer(close(coach, id));
+      expect(await Promise.race([closing, soon('waits', 300)])).toBe('waits');
+    } finally {
+      giveBack();
+      await Promise.all([...holders, closing]);
+    }
+  });
+
   test('a deadlock the database settles against the close: nothing is written, and it is told to try again', async () => {
     const id = await listFor();
     const other = await connect();
@@ -524,30 +575,34 @@ describe('the final purge', () => {
   test('a closed list: no table names the athlete, and nothing its audit row holds leads back to them', async () => {
     const athlete = 'ath-oc-purged';
     await addAthlete(athlete);
-    const id = await listFor(athlete);
+    const [gap, limit] = ['gap-oc-purged', randomUUID()];
+    await addGap(gap, athlete);
+    const id = await listFor(athlete, { gap_id: gap, limit_rows: { ...LIMITS, supervision: limit } });
     const sent = request(id);
     const closed = await outcomes.closeImprovementDraft(coach, sent);
-    expect(await tablesNaming(athlete)).toEqual(['athletes', 'improvement_drafts']);
-    const [event] = await auditRows(id);
-    // Positive control: before the purge the draft's id, and the outcome's time, do lead to the athlete.
-    // In SQL: a JavaScript date drops the microseconds.
-    const led = (by: string) => sql(
-      `select d.row_kind, d.athlete_id from pilot.audit_events a join pilot.improvement_drafts d on ${by} where a.entity_type = 'improvement_draft' and a.entity_id = $1 order by 1`, [id]);
-    const [BY_ID, BY_TIME] = ['d.draft_id::text = a.entity_id', 'd.created_at = a.created_at'];
-    expect([await led(BY_ID), await led(BY_TIME)]).toEqual([
-      [{ row_kind: 'asked', athlete_id: athlete }, { row_kind: 'outcome', athlete_id: athlete }], [{ row_kind: 'outcome', athlete_id: athlete }]]);
+    // The close's exact time, as every table writes it: a kept row with it would lead to whatever else was written then.
+    const [{ time }] = await sql(`select to_jsonb(created_at) #>> '{}' as time from pilot.improvement_drafts where row_id = $1::uuid`, [closed.outcomeId]);
+    const named = async () => {
+      const found: Record<string, string[]> = {};
+      for (const [what, text] of Object.entries({ athlete, draft: id, outcome: closed.outcomeId, key: sent.requestKey, gap, limit, time: time as string })) found[what] = await tablesNaming(text);
+      return found;
+    };
+    expect(await named()).toEqual({
+      athlete: ['athletes', 'improvement_drafts', 'progression_gaps'], draft: ['audit_events', 'improvement_drafts', 'shadow_events'], outcome: ['improvement_drafts'],
+      key: ['improvement_drafts'], gap: ['improvement_drafts', 'progression_gaps'], limit: ['improvement_drafts'],
+      time: ['audit_events', 'improvement_drafts', 'shadow_events', 'shadow_telemetry_events'],
+    });
+    const events = await auditRows(id);
 
     await deletedLongAgo(athlete);
     expect(await purge()).toEqual(COMPLETED);
     await leavesNothing(athlete, id, 2);
-    expect(await led(BY_TIME)).toEqual([]);
-    expect(await led(BY_ID)).toEqual([{ row_kind: 'asked', athlete_id: token }, { row_kind: 'outcome', athlete_id: token }]);
-    // The audit row stays as it was written. It names a person on the staff, the gym, the draft and the way.
-    expect(await auditRows(id)).toEqual([event]);
-    expect(Object.fromEntries(Object.entries(event).filter(([, value]) => typeof value === 'string' || (value !== null && typeof value === 'object' && !(value instanceof Date)))))
-      .toEqual({ audit_id: expect.anything(), event_type: 'update', actor_account_id: COACH, actor_role: 'coach', organization_id: GYM, entity_type: 'improvement_draft', entity_id: id,
-        details: { outcome: 'closed', closed_as: 'none' } });
-    for (const held of [closed.outcomeId, sent.requestKey]) expect([held, JSON.stringify(event).includes(held)]).toEqual([held, false]);
+    // The rows that stay name a person on the staff, the gym, the draft and the way; the draft names a token.
+    expect(await named()).toEqual({
+      athlete: [], draft: ['audit_events', 'improvement_drafts', 'shadow_events'], outcome: ['improvement_drafts'], key: [], gap: [], limit: [],
+      time: ['audit_events', 'shadow_events', 'shadow_telemetry_events'],
+    });
+    expect(await auditRows(id)).toEqual(events);
   });
 
   /** Runs `then` when access has been asked for the first time, as if the athlete's deletion and purge came right after. */
@@ -585,14 +640,15 @@ describe('the final purge', () => {
     await leavesNothing(athlete, id, 1);
   });
 
-  test.each([['an open list', 'ath-oc-second', false], ['a list that was already closed', 'ath-oc-second-closed', true]])(
-    'the purge first, with the draft in hand, and %s: the close waits, then finds a list that names no one', async (_name, athlete, closedBefore) => {
+  test.each<[string, string, boolean, string | null]>([
+    ['an open list', 'ath-oc-open', false, null], ['a list that was already closed', 'ath-oc-closed', true, null],
+    ['an open list, and the purge is ended while the close waits', 'ath-oc-stopped', false, 'pg_cancel_backend'],
+    ['an open list, and the purge loses its connection while the close waits', 'ath-oc-cut', false, 'pg_terminate_backend'],
+  ])('the purge first, with the draft in hand, and %s: the close waits, then finds nothing it may close', async (_name, athlete, closedBefore, end) => {
     await addAthlete(athlete);
     const id = await listFor(athlete);
     if (closedBefore) await close(coach, id);
-    await sql(
-      `insert into pilot.progression_gaps (gap_id, organization_id, athlete_id, coach_account_id, gap_type, gap_description, detected_from)
-       values ($4, $1, $2, $3, 'technique', 'Fixture gap', 'coach_observation')`, [GYM, athlete, COACH, `gap-${athlete}`]);
+    await addGap(`gap-${athlete}`, athlete);
     const holder = await connect();
     try {
       // The purge gives the draft its token, then deletes the athlete, which takes the gap: held here, it stops there.
@@ -606,9 +662,15 @@ describe('the final purge', () => {
       });
       const closing = answer(close(coach, id));
       await waiting(ON_THE_DRAFT);
-      await holder.query('commit');
+      if (end) await sql(`select ${end}(pid) from pg_stat_activity where datname = $1 and wait_event_type = 'Lock' and query like '%delete from pilot.athletes%'`, [DB_NAME]);
+      else await holder.query('commit');
       expect(await closing).toEqual(HIDDEN);
-      expect(await run).toEqual(COMPLETED);
+      if (end) {
+        expect(await run).not.toEqual(COMPLETED);
+        await holder.query('commit');
+        expect(await outcomeRows(id)).toEqual([]);
+        expect(await purge()).toEqual(COMPLETED);
+      } else expect(await run).toEqual(COMPLETED);
     } finally {
       await holder.end();
     }

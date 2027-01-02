@@ -5,15 +5,15 @@
  * NOTHING IN THE APP CALLS IT YET: the routes are their own pull request (13d).
  *
  * WHO. The gate of the draft's own read (improvementDrafts.ts reaches), on the athlete stored on the draft, and its one
- * answer for a list that is not there and one that is not the reader's. It is asked before the transaction, and again
- * inside it after each wait. A seat or an athlete that goes after that is refused by the table, and that refusal is the
- * same one answer.
+ * answer for a list that is not there and one that is not the reader's. It is asked before the transaction, and inside it
+ * after everything this may have waited for: the draft's lock, then the insert, which can wait for the request key and for
+ * the account of whoever closes. A seat or an athlete that goes in between gets the same answer, and nothing is written.
  *
  * THE LOCK. The draft's first row, FOR UPDATE, for at most 2 seconds; then what is stored is read, in a later statement.
- * So two outcomes for one draft come one after the other, and the second sees the first. A close the database ends, for
- * the time limit or a deadlock, has written nothing, and the person is told to try again. The final purge takes the
- * athlete, then the draft. It takes only an athlete already marked deleted, whom the table's own check refuses without
- * waiting, so a close and a purge never wait for each other: whichever is first, the purge leaves no row with the id.
+ * So two outcomes for one draft come one after the other, and the second sees the first. When the database ends one, for
+ * the time limit or a deadlock, nothing of it is written and the person is told to try again. The final purge wants the
+ * drafts only of an athlete already marked deleted, and the table refuses that athlete without waiting, so the two do not
+ * deadlock over an athlete. One may wait for the other, and when the purge is done no row with the athlete's id is left.
  *
  * WHAT IS STORED. Which of the two ways it was closed, who closed it, when, and the request's key. No words and no
  * limit: closing checks none. One audit row names the draft and the way, never the athlete, a limit or the key: a kept
@@ -23,6 +23,7 @@ import type { PoolClient } from 'pg';
 
 import type { ActorIdentity } from './access';
 import { writePilotAuditEvent } from './audit';
+import type { PilotRole } from './contracts';
 import { queryOne, readOnClient, withTransaction } from './db';
 import { ConflictError, ValidationError } from './errors';
 import { assertRequestKey, hidden, keyReused, reaches, UUID } from './improvementDrafts';
@@ -88,8 +89,7 @@ const ALREADY = {
 const alreadyAnswered = (stored: StoredRow) => new ConflictError(
   `${ALREADY[stored.outcome === 'accepted' ? 'accepted' : stored.closed_as as ClosedAs]} (${stored.row_id}).`, 'IMPROVEMENT_DRAFT_ALREADY_ANSWERED',
 );
-
-const tryAgain = () => new ConflictError('This list was being changed by someone else. Nothing was saved. Try again.', 'IMPROVEMENT_DRAFT_TRY_AGAIN');
+const tryAgain = () => new ConflictError('Something else was being saved at the same moment. Nothing was saved. Try again.', 'IMPROVEMENT_DRAFT_TRY_AGAIN');
 
 /** What the database ended or refused, in the words a person is given; anything else is a fault. */
 function asAnswer(error: unknown): unknown {
@@ -100,6 +100,75 @@ function asAnswer(error: unknown): unknown {
   return error;
 }
 
+/** Another list's request took this key while this one waited for it: what this one wrote is undone, then it is answered. */
+class KeyTaken extends Error {}
+type StillReaches = () => Promise<PilotRole>;
+
+/**
+ * One outcome for one draft. Under the draft's lock, with access asked again, what is stored answers first: `repeat` turns
+ * the outcome this same request stored into its first result (null: it is another request). Otherwise `write` runs.
+ */
+async function once<T>(
+  actor: ActorIdentity, draftId: string, requestKey: string, repeat: (stored: StoredRow) => T | null,
+  write: (client: PoolClient, athleteId: string, stillReaches: StillReaches) => Promise<T>,
+): Promise<T> {
+  const draft = await queryOne<{ athlete_id: string }>(
+    `select athlete_id from pilot.improvement_drafts where organization_id = $1 and row_id = $2::uuid and row_kind = 'asked'`,
+    [actor.organizationId, draftId],
+  );
+  if (!draft || !(await reaches(actor, draft.athlete_id))) throw hidden();
+  const underLock = (orWrite: typeof write) => withTransaction(async (client) => {
+    const stillReaches = async () => {
+      const role = await readOnClient(client, () => reaches(actor, draft.athlete_id));
+      if (!role) throw hidden();
+      return role;
+    };
+    if (!(await lockDraft(client, actor.organizationId, draftId, draft.athlete_id))) throw hidden();
+    await stillReaches();
+    const stored = (await client.query<StoredRow>(STORED_FOR, [actor.organizationId, draftId, requestKey])).rows;
+    const outcome = stored.find((row) => row.row_kind === 'outcome' && row.draft_id === draftId);
+    const first = outcome?.request_key === requestKey ? repeat(outcome) : null;
+    if (first) return first;
+    if (outcome) throw alreadyAnswered(outcome);
+    if (stored[0]?.draft_id === draftId) {
+      throw new ConflictError('This request was already used to ask for this list. Send the answer as a new request.', 'IMPROVEMENT_DRAFT_REQUEST_KEY_REUSED');
+    }
+    if (stored[0]) throw await readOnClient(client, () => keyReused(actor, stored[0]));
+    return orWrite(client, draft.athlete_id, stillReaches);
+  });
+  try {
+    return await underLock(write).catch((error: unknown) => {
+      if (!(error instanceof KeyTaken)) throw error;
+      // Its key names a list now. If that one was purged in between, the key is free again: the person can send it again.
+      return underLock(() => { throw tryAgain(); });
+    });
+  } catch (error) {
+    throw asAnswer(error);
+  }
+}
+
+/** The outcome row, then its audit row, which names the draft and never the athlete, a decision, a limit or the key. */
+async function writeOutcome(
+  client: PoolClient, actor: ActorIdentity, stillReaches: StillReaches, row: Readonly<Record<string, unknown>>, details: Record<string, string>,
+): Promise<StoredRow> {
+  const columns = { organization_id: actor.organizationId, row_kind: 'outcome', created_by_account_id: actor.accountId, ...row };
+  const names = Object.keys(columns);
+  const inserted = (await client.query<StoredRow>(
+    `insert into pilot.improvement_drafts (${names.join(', ')}) values (${names.map((_, at) => `$${at + 1}`).join(', ')})
+     on conflict (organization_id, request_key) where request_key is not null do nothing
+     returning ${STORED}`,
+    Object.values(columns),
+  )).rows[0];
+  if (!inserted) throw new KeyTaken();
+  // The table asked who this is before the insert waited, for its key or for the account.
+  const role = await stillReaches();
+  await writePilotAuditEvent({
+    event_type: 'update', actor_account_id: actor.accountId, actor_role: role, organization_id: actor.organizationId,
+    entity_type: 'improvement_draft', entity_id: inserted.draft_id, details,
+  }, client);
+  return inserted;
+}
+
 /** Closes a list without accepting an option. The same request again returns the first result and writes nothing. */
 export async function closeImprovementDraft(actor: ActorIdentity, request: CloseDraftRequest): Promise<ClosedDraft> {
   onlyThese(request, ['draftId', 'requestKey', 'closedAs']);
@@ -108,57 +177,13 @@ export async function closeImprovementDraft(actor: ActorIdentity, request: Close
   if (!CLOSED_AS.includes(closedAs)) throw new ValidationError('Say how the list was closed: none, or something else.', 'IMPROVEMENT_DRAFT_CLOSED_AS');
   if (typeof request.draftId !== 'string' || !UUID.test(request.draftId)) throw hidden();
   const draftId = request.draftId.toLowerCase();
-  const { organizationId, accountId } = actor;
-  const draft = await queryOne<{ athlete_id: string }>(
-    `select athlete_id from pilot.improvement_drafts where organization_id = $1 and row_id = $2::uuid and row_kind = 'asked'`, [organizationId, draftId],
+  return once(
+    actor, draftId, requestKey, (stored) => (stored.closed_as === closedAs ? closedDraft(stored, false) : null),
+    async (client, athleteId, stillReaches) => closedDraft(await writeOutcome(
+      client, actor, stillReaches, { draft_id: draftId, athlete_id: athleteId, request_key: requestKey, outcome: 'closed', closed_as: closedAs },
+      { outcome: 'closed', closed_as: closedAs },
+    ), true),
   );
-  if (!draft || !(await reaches(actor, draft.athlete_id))) throw hidden();
-
-  try {
-    return await withTransaction(async (client) => {
-      const stored = async () => (await client.query<StoredRow>(STORED_FOR, [organizationId, draftId, requestKey])).rows;
-      // Asked again after each wait, before anything stored is named (REVIEW 8299813540, point 5).
-      const stillReaches = async () => {
-        const role = await readOnClient(client, () => reaches(actor, draft.athlete_id));
-        if (!role) throw hidden();
-        return role;
-      };
-      if (!(await lockDraft(client, organizationId, draftId, draft.athlete_id))) throw hidden();
-      const role = await stillReaches();
-      const before = await stored();
-      if (before.length > 0) return readOnClient(client, () => answerFrom(actor, before, draftId, requestKey, closedAs));
-      // Another draft's request may be taking this key now: this waits for it, and then writes nothing.
-      const inserted = (await client.query<StoredRow>(
-        `insert into pilot.improvement_drafts
-           (organization_id, draft_id, row_kind, athlete_id, created_by_account_id, request_key, outcome, closed_as)
-         values ($1, $2::uuid, 'outcome', $3, $4, $5, 'closed', $6)
-         on conflict (organization_id, request_key) where request_key is not null do nothing
-         returning ${STORED}`,
-        [organizationId, draftId, draft.athlete_id, accountId, requestKey, closedAs],
-      )).rows[0];
-      if (!inserted) {
-        await stillReaches();
-        const after = await stored();
-        return readOnClient(client, () => answerFrom(actor, after, draftId, requestKey, closedAs));
-      }
-      await writePilotAuditEvent({
-        event_type: 'update', actor_account_id: accountId, actor_role: role, organization_id: organizationId,
-        entity_type: 'improvement_draft', entity_id: draftId, details: { outcome: 'closed', closed_as: closedAs },
-      }, client);
-      return closedDraft(inserted, true);
-    });
-  } catch (error) {
-    throw asAnswer(error);
-  }
-}
-
-/** What is stored already answers: the first result for the same request, a conflict that names it for any other. */
-async function answerFrom(actor: ActorIdentity, stored: StoredRow[], draftId: string, requestKey: string, closedAs: ClosedAs): Promise<ClosedDraft> {
-  const outcome = stored.find((row) => row.row_kind === 'outcome' && row.draft_id === draftId);
-  if (outcome && outcome.request_key === requestKey && outcome.closed_as === closedAs) return closedDraft(outcome, false);
-  if (outcome) throw alreadyAnswered(outcome);
-  // The key is another list's. Gone again, if that list was purged in between: the same request can then be sent again.
-  throw stored[0] ? await keyReused(actor, stored[0]) : tryAgain();
 }
 
 const closedDraft = (row: StoredRow, created: boolean): ClosedDraft => ({
