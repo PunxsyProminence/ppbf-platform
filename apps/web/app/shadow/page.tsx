@@ -158,6 +158,8 @@ class ShadowApiError extends Error {
   constructor(
     readonly status: number,
     readonly safeMessage: string,
+    /** Who to go to, where the server said so with its refusal. */
+    readonly handoff?: string,
   ) {
     super(safeMessage);
     this.name = 'ShadowApiError';
@@ -269,6 +271,7 @@ async function fetchShadowAI(
     throw new ShadowApiError(
       res.status,
       payload?.response || payload?.error || 'SHADOW could not process that request.',
+      payload?.handoff,
     );
   }
   if (!payload?.state) {
@@ -429,10 +432,16 @@ function responseStateWords(state: string): string {
   return 'SHADOW could not answer';
 }
 
-/* No answer was given, so the person to talk to comes before the words that say so. Every such reply, not only one about
-   danger: a difference only danger could make would tell whoever sits beside the child (chat/route.ts). */
-function personComesFirst(msg: ShadowMessage): boolean {
+/* No answer was given, and there is a person to go to instead. */
+function sendsToAPerson(msg: ShadowMessage): boolean {
   return (msg.state === 'filtered' || msg.state === 'degraded') && Boolean(msg.handoff);
+}
+
+/* Then the person comes before the words that say so. Every such reply, not only one about danger: a difference only
+   danger could make would tell whoever sits beside the child (chat/route.ts). The line that sends them to emergency
+   services stays on top; it is known by its first words, as in shadowDisclosure.ts. */
+function personComesFirst(msg: ShadowMessage): boolean {
+  return sendsToAPerson(msg) && !msg.text.startsWith('Potential emergency');
 }
 
 function getModeHeadingLabel(mode: ShadowChatMode): string {
@@ -849,11 +858,11 @@ function ShadowChatPageContent() {
 
   /* New look. An answer that hands somebody over to a person, or that was not given, is the one thing on this page that must
      be seen when it comes: then the box to write in lets go of the window (RingCorner.module.css, .letGo) and the page goes
-     to THAT part of the card, if the whole card does not fit. Where that part is the first thing on the card, it goes to
-     the top of the card. */
+     to THAT part of the card, if the whole card does not fit. Where a person stands in for an answer, it goes to the top
+     of the card. */
   const lastSaid = messages[messages.length - 1];
   const turnedAway = newLook && lastSaid?.type === 'shadow' && (Boolean(lastSaid.handoff) || lastSaid.state === 'filtered' || lastSaid.state === 'degraded');
-  const personFirst = lastSaid ? personComesFirst(lastSaid) : false;
+  const toTheTop = lastSaid ? sendsToAPerson(lastSaid) : false;
   const turnedAwayRef = useRef(false);
   const bringIntoSightRef = useRef(() => {});
   useEffect(() => {
@@ -870,7 +879,7 @@ function ShadowChatPageContent() {
       const behavior = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
       const spare = high - row.offsetHeight;
       const part = [...row.querySelectorAll<HTMLElement>(`.${s.turned}`)].pop();
-      if (turnedAway && !personFirst && part && spare < 0) {
+      if (turnedAway && !toTheTop && part && spare < 0) {
         part.scrollIntoView({ behavior, block: part.offsetHeight <= high ? 'end' : 'start' });
         return;
       }
@@ -885,7 +894,7 @@ function ShadowChatPageContent() {
     if (!newLook) {
       const end = messagesEndRef.current;
       const card = end?.previousElementSibling as HTMLElement | null | undefined;
-      if (personFirst && card) {
+      if (toTheTop && card) {
         // Clear of the app's bar, which stays over the top of this look and grows as the phone gets narrower.
         card.style.scrollMarginTop = `${(document.querySelector<HTMLElement>('header[data-session-bar]')?.offsetHeight ?? 0) + 14}px`;
         card.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -902,7 +911,7 @@ function ShadowChatPageContent() {
     pageLoadedRef.current = loaded;
     inUseRef.current = false;
     bringIntoSightRef.current();
-  }, [messages, lastSaid, personFirst, newLook, corner, sessionsLoading, deletionState]);
+  }, [messages, lastSaid, toTheTop, newLook, corner, sessionsLoading, deletionState]);
 
   useEffect(() => {
     if (!newLook || !corner) return undefined;
@@ -1704,7 +1713,7 @@ function ShadowChatPageContent() {
       addMessage(
         'shadow',
         error.safeMessage,
-        { state: error.status >= 500 ? 'degraded' : 'filtered', evidenceTier: NO_SERVER_EVIDENCE_TIER },
+        { state: error.status >= 500 ? 'degraded' : 'filtered', evidenceTier: NO_SERVER_EVIDENCE_TIER, handoff: error.handoff },
       );
       return;
     }

@@ -13,12 +13,16 @@ import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import { LOOK_KEY } from '@/components/look/looks';
+import { resolveHandoff } from '@/server/pilot/shadowHandoff';
+import { validateShadowRequestInEveryForm } from '@/server/pilot/shadowRequestForms';
 
 import ShadowChatPage from './page';
 
 const mockRouter = { replace: jest.fn(), push: jest.fn() };
 const mockEntry = new URLSearchParams('context=Gym%20floor');
 jest.mock('next/navigation', () => ({ useRouter: () => mockRouter, useSearchParams: () => mockEntry }));
+// The server's own check of a message comes in below; the database it can ask is not part of it.
+jest.mock('pg', () => ({ Pool: jest.fn(), types: { setTypeParser: jest.fn() } }));
 jest.mock('next/link', () => ({ __esModule: true, default: ({ children, href, className }: { children: ReactNode; href: string; className?: string }) => <a href={href} className={className}>{children}</a> }));
 
 const AT = '2026-12-28T12:00:00.000Z';
@@ -33,7 +37,7 @@ const TALK = [
   said('ungraded', 'An older answer.'),
   said('withheld', 'That one is not for SHADOW.', { responseState: 'filtered', evidenceTier: 'PROVEN', handoff: 'Talk to your coach now.' }),
 ];
-interface Server { role?: string; mode?: string; types?: string[]; list?: 'none' | 'fails' | 'waiting'; open?: 'fails' | object[]; chat?: object | 'lost' | 'waiting' | number; request?: object | null | 'fails'; facts?: 'fails' | 'waiting' | object[]; capabilities?: 'waiting' }
+interface Server { role?: string; mode?: string; types?: string[]; list?: 'none' | 'fails' | 'waiting'; open?: 'fails' | object[]; chat?: object | 'lost' | 'waiting' | number; request?: object | null | 'fails'; facts?: 'fails' | 'waiting' | object[]; capabilities?: 'waiting'; rating?: 'kept' }
 let asked: string[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 25; i += 1) await Promise.resolve(); });
 
@@ -54,10 +58,10 @@ async function open(look: 'old' | 'new', server: Server) {
       if (server.chat === 'waiting') return never;
       if (server.chat === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
       if (typeof server.chat === 'number') return answer({ error: 'That cannot be answered.' }, server.chat);
-      return answer({ success: true, state: 'ok', response: 'Keep it short.', messageId: 'm9', conversationId: 'c1', tier: 'quick_round', profileTier: 'gold', modelUsed: 'scout-1', evidenceTier: 'EXPERIMENTAL', evidenceSourceGraded: false, citations: [], ...server.chat });
+      return answer({ success: true, state: 'ok', response: 'Keep it short.', messageId: 'm9', conversationId: 'c1', tier: 'quick_round', profileTier: 'gold', modelUsed: 'scout-1', evidenceTier: 'EXPERIMENTAL', evidenceSourceGraded: false, citations: [], ...server.chat }, (server.chat as { status?: number } | undefined)?.status);
     }
     if (url.includes('/shadow/models')) return answer({ success: true, models: { a: { displayName: 'Scout one', available: true, tier: 'quick' }, b: { displayName: 'Heavy two', available: false, tier: 'heavy' } } });
-    if (url.includes('/shadow/feedback')) return answer({}, 500);
+    if (url.includes('/shadow/feedback')) return answer({ ok: true }, server.rating === 'kept' ? 200 : 500);
     if (url.includes('/shadow/research-requirements')) return answer({ ok: true, items: [], next_cursor: null });
     if (url.includes('/shadow/data')) return server.request === 'fails' ? answer({}, 500) : answer({ ok: true, request: server.request ?? null });
     if (url.includes('/shadow/memory')) return server.facts === 'waiting' ? never : server.facts === 'fails' ? answer({ error: 'x' }, 500) : answer({ success: true, facts: server.facts ?? [] });
@@ -219,7 +223,7 @@ describe('an answer that hands somebody over to a person, or that was not given'
       return this.classList.contains('said') ? tall.row : this.classList.contains('turned') ? tall.part : 0;
     });
   });
-  afterEach(() => { sizes.mockRestore(); document.documentElement.removeAttribute('data-bar-away'); });
+  afterEach(() => { sizes.mockRestore(); document.documentElement.removeAttribute('data-bar-away'); document.querySelector('header[data-session-bar]')?.remove(); });
   const went = () => {
     const moved = Element.prototype.scrollIntoView as jest.Mock;
     const to = moved.mock.contexts.at(-1) as HTMLElement;
@@ -291,7 +295,6 @@ describe('an answer that hands somebody over to a person, or that was not given'
     await ask();
     expect(went().block).toBe('start');
     expect(((Element.prototype.scrollIntoView as jest.Mock).mock.contexts.at(-1) as HTMLElement).style.scrollMarginTop).toBe('270px');
-    bar.remove();
     inOrder('Talk to someone about this', HAND, URGENT);
     // Under an answer, or with nobody to go to, it goes to the end of the talk as before.
     for (const chat of [{ response: URGENT, handoff: HAND }, { state: 'filtered', response: URGENT }]) {
@@ -372,6 +375,25 @@ describe.each(['old', 'new'] as const)('where "Talk to someone about this" stand
       expect(log.contains(block[0]) && log.contains(words)).toBe(true);
       expect(document.activeElement).toBe(screen.getByLabelText('Your question'));
     }
+  });
+
+  // What chat/route.ts sends with its 400, from the same two functions.
+  const refusal = (message: string) => {
+    const { topic, error } = validateShadowRequestInEveryForm(message, 'athlete', 'org');
+    return { status: 400, success: false, state: 'filtered', response: error, error, handoff: resolveHandoff({ requiresHumanReview: true, topic }) };
+  };
+  it.each([
+    ['I burn myself and it hurts', 'Personal pain', true],
+    ['I took too many pills and I have a headache', 'Potential emergency', false],
+  ])('refused, "%s": the block comes with it, above the words, but under the line for an emergency, and the page goes to the top of that card', async (message, words, first) => {
+    const chat = refusal(message);
+    await open(look, { role: 'athlete', chat });
+    await ask();
+    const [line, block] = [screen.getByText(new RegExp(`^${words}`)), screen.getByText('Talk to someone about this')];
+    expect(line.textContent).toBe(chat.response);
+    expect(screen.getAllByText(chat.handoff as string)).toHaveLength(1);
+    expect(Boolean(block.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(first);
+    expect(((Element.prototype.scrollIntoView as jest.Mock).mock.contexts.at(-1) as HTMLElement).textContent).toContain(chat.response);
   });
 
   it.each(ways)('%s: an answer not given that names nobody has no such block', async (_way, how) => {
