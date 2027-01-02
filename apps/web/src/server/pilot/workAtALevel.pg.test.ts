@@ -183,6 +183,8 @@ beforeAll(async () => {
   await addDrill('jab', 'light_technical', { A: 'none', B: 'light_technical', C: 'controlled_sparring' });
   await addDrill('jab', 'light_technical', { A: 'none', B: 'light_technical', C: 'conditioned' }, OTHER_GYM);
   await addDrill('two', 'light_technical', { A: 'none', B: 'light_technical' });
+  // The other gym has a level of it that this one does not.
+  await addDrill('two', 'light_technical', { A: 'none', B: 'light_technical', C: 'controlled_sparring' }, OTHER_GYM);
   await addDrill('spar', 'open_sparring', { A: 'none', B: 'open_sparring' });
   await sql(`insert into pilot.drills (organization_id, drill_id, name, category, focus, cues, active) values
     ($1, 'gym-own', 'gym-own', 'footwork', 'Focus.', '{cue}', true), ($1, 'gym-old', 'gym-old', 'footwork', 'Focus.', '{cue}', false)`, [GYM]);
@@ -348,14 +350,22 @@ describe('a whole workout on the caller\'s transaction', () => {
     expect(await workOf(athlete)).toHaveLength(1);
   });
 
+  test('with its steps\' levels told too', async () => {
+    const athlete = await addAthlete();
+    const ask = { organizationId: GYM, templateId: 'wt-jab-B', athleteId: athlete, actorAccountId: COACH, actorRole: 'coach' as const };
+    const { result, stepLevels } = await inTransaction(false, (client) => templates.issueWorkoutTemplateWithLevels(ask, client));
+    expect([result.outcome, [...(stepLevels ?? new Map()).values()]]).toEqual(['issued', ['none']]);
+    expect([await issuesOf(athlete), await workOf(athlete)]).toEqual([[], []]);
+  });
+
   test('a write that lost a race is refused there, and its next try is answered as the repeat it is', async () => {
     const athlete = await addAthlete();
     const key = randomUUID();
     let other: Promise<unknown> = Promise.resolve();
-    const lost = inTransaction(true, async (client) => {
+    const [held, error] = await inTransaction(false, async (client) => {
       await client.query(`set local lock_timeout = '20s'`);
       // The same request, already written by another transaction that has not ended yet.
-      const held = await pilotDb.withTransaction(async (first) => {
+      const waited = await pilotDb.withTransaction(async (first) => {
         await workout(athlete, 'wt-jab-B', first, key);
         other = workout(athlete, 'wt-jab-B', client, key).then(() => null, (error: unknown) => error);
         for (let i = 0; i < 200; i += 1) {
@@ -364,12 +374,9 @@ describe('a whole workout on the caller\'s transaction', () => {
         }
         return false;
       });
-      expect(held).toBe(true);
-      const error = await other;
-      expect(error).toBeInstanceOf(Error);
-      throw error;
+      return [waited, await other];
     });
-    await expect(lost).rejects.toThrow();
+    expect([held, error]).toEqual([true, expect.any(Error)]);
     expect(await workout(athlete, 'wt-jab-B', undefined, key)).toEqual(expect.objectContaining({ outcome: 'already_issued' }));
     expect(await issuesOf(athlete)).toHaveLength(1);
   });

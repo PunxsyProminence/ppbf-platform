@@ -313,11 +313,11 @@ describe('a template whose drills the gym already runs', () => {
     expect(mockPromote).not.toHaveBeenCalled();
     expect(mockCard.mock.calls).toEqual([
       [
-        { organizationId: ORG, athleteId: ATHLETE, assignedByAccountId: 'coach-1', drillId: 'op-1', repCount: undefined, durationMinutes: 8 },
+        { organizationId: ORG, athleteId: ATHLETE, assignedByAccountId: 'coach-1', drillId: 'op-1', repCount: undefined, durationMinutes: 8, stepLevel: 'B' },
         transactionClient,
       ],
       [
-        { organizationId: ORG, athleteId: ATHLETE, assignedByAccountId: 'coach-1', drillId: 'op-2', repCount: 20, durationMinutes: undefined },
+        { organizationId: ORG, athleteId: ATHLETE, assignedByAccountId: 'coach-1', drillId: 'op-2', repCount: 20, durationMinutes: undefined, stepLevel: 'B' },
         transactionClient,
       ],
     ]);
