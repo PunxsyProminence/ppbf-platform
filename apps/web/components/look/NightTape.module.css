@@ -3,7 +3,7 @@
 .wall .name { margin: 0; color: #f6f1e2; font: 400 28px/1.1 var(--head, var(--font-display)); text-transform: uppercase; text-shadow: 0 2px 3px #000, 0 0 12px #000; }
 .wall .about { margin: 4px 0 12px; max-width: 46ch; color: #f6f1e2; font: 600 var(--t-md)/1.35 var(--font-body); text-shadow: 0 1px 2px #000, 0 0 9px #000; }
 .strips { display: flex; flex-wrap: wrap; gap: 10px 8px; margin: 0; padding: 0; list-style: none; }
-.strips li { position: relative; display: grid; place-items: center; min-width: 128px; min-height: 46px; padding: 5px 24px 4px; background: url('/look/tape.webp') center / 100% 100% no-repeat; filter: drop-shadow(0 3px 3px rgb(0 0 0 / .55)); rotate: -1.2deg; }
+.strips li { position: relative; display: grid; place-items: center; min-width: 128px; padding: 12px 24px 10px; background: url('/look/tape.webp') center / 100% 100% no-repeat; filter: drop-shadow(0 3px 3px rgb(0 0 0 / .55)); rotate: -1.2deg; }
 .strips li:nth-child(3n + 2) { rotate: 1.6deg; translate: 0 3px; }
 .strips li:nth-child(3n) { rotate: -2.4deg; translate: 0 -2px; }
 .strips li:nth-child(4n) { min-width: 142px; }
