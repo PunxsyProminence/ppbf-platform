@@ -317,7 +317,9 @@ describe('lane W4-8 drills for the typed steps of the mixed templates (committed
         'AI draft, lane ALGO-IMPROVE-S5E-DEFENSE, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
         'AI draft, lane ALGO-IMPROVE-S5F-REST, 2026-12-31 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
       ].includes(labels[field]?.draft);
-      expect({ drill: drill.drill_id, fields: Object.keys(labels).filter((field) => !isR7(field) && !isS5(field)).sort() }).toEqual({ drill: drill.drill_id, fields: LABELLED });
+      // And lane CONTENT-FIX-7's (2027-01-02), on the "What to avoid" and "Corrections" it filled where a drill had none.
+      const isCF7 = (field: string) => (field === 'what_bad_looks_like' || field === 'corrections') && String(labels[field]?.draft ?? '').startsWith('AI draft, lane CONTENT-FIX-7, 2027-01-02 ');
+      expect({ drill: drill.drill_id, fields: Object.keys(labels).filter((field) => !isR7(field) && !isS5(field) && !isCF7(field)).sort() }).toEqual({ drill: drill.drill_id, fields: LABELLED });
       for (const field of LABELLED) {
         expect(labels[field].status).toBe('INFERRED');
         expect(labels[field].draft).toMatch(MARKER);
