@@ -368,19 +368,20 @@ export interface FileShadowDisclosureParams {
  * admin-only: "my coach yells at me" followed by "he touched me" must not
  * reach the coach on the second message.
  *
- * A new chat that is STOPPED never gets a conversation id, so there is none to
- * look for. Such a message stays admin-only while an admin-only SHADOW-chat
- * alert without an id is not resolved: acknowledging "my coach hits me" must
- * not open the next message to that coach.
+ * The first message of a new chat gets no conversation id when it is stopped,
+ * when it gets the emergency answer, or when no model answers. Nothing then ties
+ * its alert to the chat the athlete goes on in. Such an admin-only alert keeps
+ * all of this athlete's later SHADOW-chat alerts admin-only until an admin
+ * resolves it (App Overwatch, 2027-01-02, issue #3013): the next message after
+ * "my coach hits me" must not go to that coach either.
  */
 async function conversationAlreadyNamedStaff(params: FileShadowDisclosureParams): Promise<boolean> {
-  if (!params.conversationId && !params.stopped) return false;
   const row = await queryOne<{ found: boolean }>(
     `select true as found from pilot.safety_escalations
      where organization_id = $1 and athlete_id = $2 and source_type = 'athlete_voice'
        and metadata->>'channel' = 'shadow_chat'
        and (metadata->>'conversation_id' = $3
-         or ($3::text is null and metadata->>'conversation_id' is null and status <> 'resolved'))
+         or (metadata->>'conversation_id' is null and status <> 'resolved'))
      limit 1`,
     [params.organizationId, params.athleteId, params.conversationId],
   );
@@ -418,6 +419,8 @@ async function fileStoppedDisclosure(
   params: FileShadowDisclosureParams & { athleteId: string },
 ): Promise<SafetyEscalationRow | null> {
   return withTransaction(async (client) => {
+    // The athlete waits for this. A lock that stays taken is a failure like any other: it files without the bound.
+    await client.query(`set local lock_timeout = '2s'`);
     await client.query(
       `select pg_advisory_xact_lock(hashtextextended('pilot.shadow_disclosure|' || $1 || '|' || $2, 0))`,
       [params.organizationId, params.athleteId],

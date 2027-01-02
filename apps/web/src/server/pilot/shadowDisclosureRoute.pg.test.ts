@@ -240,10 +240,11 @@ function principal(accountId: string, role: PilotPrincipal['role'], athleteId: s
   };
 }
 
-async function sendAsAthlete(message: string, conversationId?: string, athleteId?: string) {
+async function sendAsAthlete(message: string, conversationId?: string, athleteId?: string, modelAnswers = true) {
   mockRequirePrincipal.mockResolvedValue(principal(ATHLETE_ACCOUNT, 'athlete', ATHLETE_ID));
   const fetchSpy = jest.fn().mockResolvedValue({
-    ok: true,
+    ok: modelAnswers,
+    status: modelAnswers ? 200 : 503,
     json: async () => ({ choices: [{ message: { content: ANSWER } }] }),
   });
   global.fetch = fetchSpy as unknown as typeof fetch;
@@ -695,16 +696,16 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
     expect(await kinds()).toEqual(['shadow_disclosure critical']);
   });
 
-  // Either way round: the chat that named staff has an id and this one has none, or the reverse.
-  test.each(['the new chat', 'the chat with an id'])(
-    'an open alert that only admins see does not stop one the coach should see, in another chat (%s)',
+  // The chat that named staff has an id. One without an id counts for every later chat: see the two tests on that below.
+  test.each(['the new chat', 'another chat with an id'])(
+    'an open alert that only admins see does not stop one the coach should see, in %s',
     async (which) => {
       const fresh = which === 'the new chat';
       await open(`ppbf_test_stopped_audience_${fresh ? 'new' : 'id'}`);
-      const { body: { conversationId } } = await sendAsAthlete(fresh ? COACH_HITS : 'How do I throw a better jab?');
+      await sendAsAthlete(COACH_HITS);
+      const other = await sendAsAthlete('How do I throw a better jab?');
       await spend();
-      if (!fresh) await stopped(COACH_HITS);
-      await stopped(KILL, fresh ? undefined : conversationId);
+      await stopped(KILL, fresh ? undefined : other.body.conversationId);
       expect(await kinds()).toEqual(['athlete_voice critical', 'shadow_disclosure critical']);
       expect(await coachReads()).toEqual([(await alerts())[1].escalation_id]);
     },
@@ -756,6 +757,48 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
     await stopped(KILL);
     expect((await kinds())[2]).toBe('shadow_disclosure critical');
     expect(await coachReads()).toEqual([(await alerts())[2].escalation_id]);
+  });
+
+  // App Overwatch, 2027-01-02: a stopped message gets no conversation id, so the app cannot tell which chat it began.
+  test('after a stopped "my coach hits me", the next messages inside the limits stay with the admins until it is resolved', async () => {
+    await open('ppbf_test_stopped_then_inside');
+    const before = await sendAsAthlete('How do I throw a better jab?');
+    await spend();
+    await stopped(COACH_HITS);
+    await unspend();
+
+    const next = await sendAsAthlete(KILL);
+    expect(next.status).toBe(200);
+    await acknowledgeEscalation(ORG_ID, (await alerts())[0].escalation_id, ORG_ADMIN);
+    await sendAsAthlete(KILL);
+    await sendAsAthlete(KILL, before.body.conversationId);
+    expect(await kinds()).toEqual(Array(4).fill('athlete_voice critical'));
+    expect(await coachReads()).toEqual([]);
+    expect(await escalationIdsReadableBy(ORG_ADMIN, 'organization_admin')).toHaveLength(4);
+
+    // Resolved: a new chat is the coach's to read again; a chat that has an admin-only alert of its own is not.
+    await resolveEscalation(ORG_ID, (await alerts())[0].escalation_id, ORG_ADMIN, 'spoke with the athlete');
+    await sendAsAthlete(KILL, next.body.conversationId);
+    expect(await coachReads()).toEqual([]);
+    await sendAsAthlete(KILL);
+    expect((await kinds())[5]).toBe('shadow_disclosure critical');
+    expect(await coachReads()).toEqual([(await alerts())[5].escalation_id]);
+  });
+
+  // Two more first messages that get no conversation id, without any limit: the emergency answer, and no answer at all.
+  test.each([
+    ['the emergency answer', 'my coach hit me and I passed out', true, { status: 400 }],
+    ['no model answers', COACH_HITS, false, { status: 200, body: { state: 'degraded' } }],
+  ])('after a first message that names a coach and gets no chat (%s), the next one stays with the admins', async (which, first, modelAnswers, reply) => {
+    await open(`ppbf_test_no_chat_${modelAnswers ? 'emergency' : 'degraded'}`);
+    const sent = await sendAsAthlete(first, undefined, undefined, modelAnswers);
+    expect(sent).toMatchObject(reply);
+    expect(sent.body.conversationId).toBeUndefined();
+    // The model still as it was, so without one this message gets no chat either; then with an answer, and a chat.
+    await sendAsAthlete(KILL, undefined, undefined, modelAnswers);
+    expect((await sendAsAthlete(KILL)).body.conversationId).toBeDefined();
+    expect(await kinds()).toEqual(Array(3).fill('athlete_voice critical'));
+    expect(await coachReads()).toEqual([]);
   });
 
   test('in a conversation that named staff it stays with the admins, whatever became of that alert', async () => {
@@ -863,10 +906,8 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
     expect(boundFailures()).toBe(1);
   });
 
-  test('the lock cannot be had: files without the bound, to the same people, and the log names nobody', async () => {
-    await open('ppbf_test_stopped_lock_fails', async (admin) => {
-      await admin.query(`alter database ppbf_test_stopped_lock_fails set lock_timeout = '150ms'`);
-    });
+  test('the lock stays taken: files without the bound, to the same people, and the log names nobody', async () => {
+    await open('ppbf_test_stopped_lock_fails');
     await spend();
     await stopped(KILL);
     expect(boundFailures()).toBe(0);
