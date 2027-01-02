@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
 import { RabbitHole, type RabbitHoleAnchor } from './RabbitHole';
 import ShadowChatButton from './ShadowChatButton';
 
@@ -260,6 +261,20 @@ export function AthleteSummaryPanel({
   );
 }
 
+/* The app does keep injuries, on Athlete Safety; the coach home counts none of them, and says where
+   they are instead of calling the feed missing. Used by this strip and the Dashboard's injury tile. */
+export function InjuriesElsewhere({ className }: Readonly<{ className: string }>) {
+  return (
+    <p className={className}>
+      Injuries: on{' '}
+      <Link href="/coach/athlete-safety" className="inline-flex min-h-[var(--tap)] items-center underline">
+        Athlete Safety
+      </Link>
+      . This page does not count them.
+    </p>
+  );
+}
+
 // COACH SUMMARY PANEL
 export function CoachSummaryPanel({
   sessionStatus,
@@ -307,9 +322,10 @@ export function CoachSummaryPanel({
       <div data-kept="" className="mb-[var(--s6)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] mat-leather p-[var(--s5)]">
         <p className="t-label">Your floor</p>
         <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
-          Nobody is assigned to you yet. Injuries, reviews and assignments start counting here the
+          Nobody is assigned to you yet. Reviews and assignments start counting here the
           moment an athlete lands on your roster.
         </p>
+        <InjuriesElsewhere className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]" />
         {sessionStatus ? <p className="t-muted mt-[var(--s3)]">{sessionStatus}</p> : null}
       </div>
     );
@@ -330,10 +346,14 @@ export function CoachSummaryPanel({
         : KPI_TILE}
       >
         <p className="t-label">Injuries</p>
-        <p className={KPI_VALUE}>
-          {injuriesFlagged ? <span aria-hidden="true">▲ </span> : null}
-          <span>{count(injuryFlags)}</span>
-        </p>
+        {injuryFlags === null ? (
+          <InjuriesElsewhere className="t-muted mt-[var(--s3)]" />
+        ) : (
+          <p className={KPI_VALUE}>
+            {injuriesFlagged ? <span aria-hidden="true">▲ </span> : null}
+            <span>{injuryFlags}</span>
+          </p>
+        )}
       </div>
 
       {/* Reviews */}

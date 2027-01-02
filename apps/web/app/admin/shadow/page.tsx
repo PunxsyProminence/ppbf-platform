@@ -18,6 +18,7 @@ import {
 
 import { useAnswerInSight } from '../answerInSight';
 import { type Held, inPlace, useKeyboardOnRow } from '../heldRows';
+import { INTAKE_IMPORT_OFFERED } from './importOffered';
 import o from './HouseOrders.module.css';
 
 // 'Classified' and 'Staged' were client-side theater with no backend state
@@ -2285,7 +2286,7 @@ export default function AdminShadowConsolePage() {
         status: 'Summary',
         message:
           intakeQueueNotRead
-            ?? `Queue status: ${pendingQueue.length} of ${queueTotal ?? pendingQueue.length} case(s) shown. Review documents, then APPROVE and IMPORT.`,
+            ?? `Queue status: ${pendingQueue.length} of ${queueTotal ?? pendingQueue.length} case(s) shown. Review documents, then ${INTAKE_IMPORT_OFFERED ? 'APPROVE and IMPORT' : 'APPROVE or REJECT'}.`,
         destination: 'Admin Hub',
       });
     } else if (submitted === 'approve' || submitted === 'reject') {
@@ -2554,7 +2555,7 @@ export default function AdminShadowConsolePage() {
       } else if (key === 'r') {
         event.preventDefault();
         runAction('REJECT');
-      } else if (key === 'i') {
+      } else if (key === 'i' && INTAKE_IMPORT_OFFERED) {
         event.preventDefault();
         runAction('IMPORT');
       } else if (key === 'v' && selectedItemId) {
@@ -2762,7 +2763,7 @@ export default function AdminShadowConsolePage() {
               ))}
             </div>
             <p className="t-muted mb-[var(--s4)] font-mono">
-              Shortcuts: V view, A approve, R reject, I import on selected item.
+              Shortcuts: V view, A approve, R reject{INTAKE_IMPORT_OFFERED ? ', I import' : ''} on selected item.
             </p>
             <form onSubmit={handleCommandSubmit} className="flex flex-wrap gap-3">
               <input
@@ -2880,7 +2881,7 @@ export default function AdminShadowConsolePage() {
 
                     {gone || intakeQueueNotRead ? null : (
                     <div className="mt-3 flex flex-wrap gap-2">
-                      {(['VIEW', 'APPROVE', 'REJECT', 'IMPORT'] as const).map((action) => (
+                      {(['VIEW', 'APPROVE', 'REJECT', 'IMPORT'] as const).filter((action) => action !== 'IMPORT' || INTAKE_IMPORT_OFFERED).map((action) => (
                         <button
                           key={action}
                           type="button"

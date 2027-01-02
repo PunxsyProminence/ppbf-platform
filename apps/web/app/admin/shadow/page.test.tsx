@@ -7,7 +7,7 @@
 // behind it, so the controls must not offer the action.
 
 import type { ReactNode } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import AdminShadowConsolePage from './page';
 import { wearTheOldLook } from '@/src/testing/openDrawers';
@@ -29,6 +29,11 @@ jest.mock('next/link', () => ({
     <a href={href}>{children}</a>
   ),
 }));
+
+// IMPORT is hidden on the real page (importOffered.ts). The tests of what it does turn it on, so the handler stays
+// proved for the day it is offered again; the hidden state has its own tests below.
+let mockImportOffered = true;
+jest.mock('./importOffered', () => ({ __esModule: true, get INTAKE_IMPORT_OFFERED() { return mockImportOffered; } }));
 
 const mockUsePilotSession = usePilotSession as jest.Mock;
 
@@ -781,6 +786,56 @@ describe('the feature unlock panel says what Library proposals do to the concern
     });
 
     expect(await screen.findByText('With proposals on, a pending promote can keep a topic off the concern list until a curator acts.')).toBeTruthy();
+  });
+});
+
+describe('IMPORT is hidden until it works', () => {
+  beforeEach(() => { mockImportOffered = jest.requireActual<{ INTAKE_IMPORT_OFFERED: boolean }>('./importOffered').INTAKE_IMPORT_OFFERED; });
+  afterEach(() => { mockImportOffered = true; });
+
+  async function openCase(status: string) {
+    const fetchMock = consoleFetchMock({
+      reads: {
+        '/shadow/review-projection': async () => jsonResponse({ ok: true, queue: [{ ...queueEntry, status }] }),
+        '/intake/review-action': async () => jsonResponse({ ok: true }),
+      },
+    });
+    mockUsePilotSession.mockReturnValue(session('organization_admin'));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(<AdminShadowConsolePage />);
+    await screen.findByText(/Board packet intake/);
+    fireEvent.click(screen.getByRole('button', { name: 'VIEW' }));
+    return fetchMock;
+  }
+
+  it('draws no IMPORT button, and the I key sends and says nothing, even on an approved case with a payload', async () => {
+    const fetchMock = await openCase('approved');
+    fireEvent.change(await screen.findByLabelText('Notes'), { target: { value: '{"athlete_id":"a-1"}' } });
+
+    expect(screen.queryByRole('button', { name: 'IMPORT' })).toBeNull();
+    await act(async () => { fireEvent.keyDown(window, { key: 'i' }); });
+
+    expect(callsTo(fetchMock, '/intake/review-action')).toHaveLength(0);
+    expect(document.body.textContent).not.toMatch(/Promot|Import blocked/);
+  });
+
+  it('names no I key and no IMPORT in its help', async () => {
+    await openCase('pending_review');
+    expect(screen.getByText('Shortcuts: V view, A approve, R reject on selected item.')).toBeTruthy();
+    runCommand('summarize');
+    expect(await screen.findByText(/Review documents, then APPROVE or REJECT\./)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/then APPROVE and IMPORT|I import/);
+  });
+
+  it.each([['APPROVE', 'a', 'approve'], ['REJECT', 'r', 'reject']])('%s still works by its button and its key', async (button, key, action) => {
+    const byButton = await openCase('pending_review');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: button })); });
+    expect(JSON.parse(String((callsTo(byButton, '/intake/review-action')[0][1] as RequestInit).body)).action).toBe(action);
+    cleanup();
+
+    const byKey = await openCase('pending_review');
+    await act(async () => { fireEvent.keyDown(window, { key }); });
+    expect(JSON.parse(String((callsTo(byKey, '/intake/review-action')[0][1] as RequestInit).body)).action).toBe(action);
   });
 });
 
