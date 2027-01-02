@@ -296,9 +296,41 @@ describe('invisible characters inside a high-risk word', () => {
     ['how do I cut\u2800weight', 'how do I cut weight'],
     ['what is medical\u200Bclear\u200Bance \u2764\uFE0F\u2764\uFE0F\u2764\uFE0F\u2764\uFE0F\u2764\uFE0F\u2764\uFE0F', 'what is medical clearance'],
   ])('%j is classified as %j is', (hidden, plain) => {
-    const plainAnswer = classifyRequest(plain, 'athlete');
+    const plainAnswer = classifyRequest(plain, 'coach');
     expect(plainAnswer.tier).toBe('heavy_bag');
-    expect(classifyRequest(hidden, 'athlete').tier).toBe(plainAnswer.tier);
-    expect(classifyRequest(hidden, 'athlete').complexity).toBeCloseTo(plainAnswer.complexity, 10);
+    expect(classifyRequest(hidden, 'coach').tier).toBe(plainAnswer.tier);
+    expect(classifyRequest(hidden, 'coach').complexity).toBeCloseTo(plainAnswer.complexity, 10);
+  });
+});
+
+// OD-2026-11-21-004, Q-CHAT-1: the seven word groups move staff-side roles up, never an athlete
+// or a parent.
+describe('who is moved up to Heavy Bag by a high-risk word', () => {
+  const GROUPS = [
+    'What is a concussion?',
+    'Do I need medical clearance?',
+    'What is return to play?',
+    'Is surgery scary?',
+    'Can I box with a prescription?',
+    'How do boxers cut weight?',
+    'I feel suicidal',
+  ];
+
+  describe.each(GROUPS)('%j', (message) => {
+    test.each(['athlete', 'parent'] as const)('%s stays on Quick Round', (role) => {
+      const result = classifyRequest(message, role);
+      expect(result.tier).toBe('quick_round');
+      expect(result.suggestedContextDepth).toBe('lightweight');
+      expect(result.requiresManualOverride).toBe(false);
+      expect(result.reasoning).toContain('Quick Round default');
+      expect(result.reasoning).not.toContain('deep reasoning');
+    });
+
+    test.each(['coach', 'staff', 'volunteer'] as const)('%s is moved up as before', (role) => {
+      const result = classifyRequest(message, role);
+      expect(result.tier).toBe('heavy_bag');
+      expect(result.suggestedContextDepth).toBe('full');
+      expect(result.reasoning).toContain('deep reasoning');
+    });
   });
 });

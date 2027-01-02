@@ -2052,6 +2052,30 @@ describe('POST /api/pilot/shadow/chat trust boundary', () => {
     );
   });
 
+  // OD-2026-11-21-004, Q-CHAT-1: an athlete is not moved up by a word, so does not spend the cap.
+  test.each([
+    ['athlete', 0],
+    ['coach', 1],
+  ] as const)('eleven "I feel suicidal" in an hour from a %s: %i refused for Heavy Bag', async (role, refusals) => {
+    const stub = mockClassifyRequest.getMockImplementation()!;
+    mockClassifyRequest.mockImplementation(jest.requireActual('@/src/server/pilot/shadowClassifier').classifyRequest);
+    mockRequirePrincipal.mockResolvedValue(principal({ role, athleteId: role === 'athlete' ? 'ATH-SELF' : null }));
+    let heavy = 0;
+    mockEnforceRateLimit.mockImplementation(async (input: { endpointKey: string }) => {
+      if (input.endpointKey === 'heavy_bag' && ++heavy > 10) throw new ShadowRateLimitExceeded(3_600, 'heavy_bag');
+    });
+
+    const answers: string[] = [];
+    for (let i = 0; i < 11; i += 1) {
+      const body = await (await POST(postRequest({ message: 'I feel suicidal' }))).json();
+      answers.push(String(body.response));
+    }
+    mockClassifyRequest.mockImplementation(stub);
+    mockEnforceRateLimit.mockReset();
+
+    expect(answers.filter((answer) => answer.includes('Too many Heavy Bag requests'))).toHaveLength(refusals);
+  });
+
   // The Heavy Bag cap is the only SHADOW limit that is partial: it closes one
   // tier and leaves Quick Round answering. Described with the generic wording
   // the other two buckets use, a coach reads a ten-round cap as SHADOW being
