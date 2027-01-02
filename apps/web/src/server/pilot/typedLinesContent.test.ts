@@ -187,8 +187,8 @@ const CAMP_REUSE_COUNT = 48;
 /**
  * The 7 First 90 Days pages rewritten in place by lane WORKOUTS-1 and the 7 Phase 1 Scenario A pages by WORKOUTS-2,
  * and the 7 Phase 3 camp-week pages by WORKOUTS-3,
- * and the 7 Phase 4 mid-camp pages by WORKOUTS-4 (2026-12-29). As with BT-1, the exception for reuse of
- * lane W4-8 drills on steps they do not name is pinned below: exactly 56 steps, each at the drill's own contact level.
+ * the 7 Phase 4 mid-camp pages by WORKOUTS-4, and the 14 new First 90 Days pages for weeks 5 to 12 by WORKOUTS-5 (2026-12-29). As with BT-1, the exception for reuse of
+ * lane W4-8 drills on steps they do not name is pinned below: exactly 73 steps, each at the drill's own contact level.
  */
 const WORKOUT_PAGES = new Set([
   'wtp_010bb6fbf7c731', 'wtp_08e72f7394aefe', 'wtp_1745f8a78ac098', 'wtp_5df3589b9085d2',
@@ -199,8 +199,12 @@ const WORKOUT_PAGES = new Set([
   'wtp_7e4b1fcacf2a9b', 'wtp_cfa42f86002f98', 'wtp_f448464103ec0a',
   'wtp_060d401d23d474', 'wtp_06679961df65bb', 'wtp_15fd46693aae7e', 'wtp_23849b29f8592f',
   'wtp_588adc80b308df', 'wtp_6bd117a9ae1263', 'wtp_b52e6a56afea4b',
+  'wtp_8d73089cbffe40', 'wtp_7b5ca4387d2337', 'wtp_780bd8e26a8410', 'wtp_de140e471eb5a4',
+  'wtp_dc039c192304f8', 'wtp_dc5dd23d5a0049', 'wtp_df6bc214c71bf4', 'wtp_74c5efd8087f6d',
+  'wtp_05c50a65c2eb91', 'wtp_7a25b80deaf1ad', 'wtp_e87b916182739e', 'wtp_7010aae52d458a',
+  'wtp_266f4dd4cdb8fa', 'wtp_703311c81d5b11',
 ]);
-const WORKOUT_REUSE_COUNT = 56;
+const WORKOUT_REUSE_COUNT = 73;
 const isPilotReuse = (item: Row) => PILOT_REWRITE_REUSE[`${item.template_id} ${item.ordinal}`] === item.drill_id
   || PHASE1_PAGES_D.has(item.template_id) || Y48_PAGES.has(item.template_id) || BT_PAGES.has(item.template_id) || CAMP_PAGES.has(item.template_id)
   || WORKOUT_PAGES.has(item.template_id);
@@ -313,7 +317,9 @@ describe('lane W4-8 drills for the typed steps of the mixed templates (committed
         'AI draft, lane ALGO-IMPROVE-S5E-DEFENSE, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
         'AI draft, lane ALGO-IMPROVE-S5F-REST, 2026-12-31 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
       ].includes(labels[field]?.draft);
-      expect({ drill: drill.drill_id, fields: Object.keys(labels).filter((field) => !isR7(field) && !isS5(field)).sort() }).toEqual({ drill: drill.drill_id, fields: LABELLED });
+      // And lane CONTENT-FIX-7's (2027-01-02), on the "What to avoid" and "Corrections" it filled where a drill had none.
+      const isCF7 = (field: string) => (field === 'what_bad_looks_like' || field === 'corrections') && String(labels[field]?.draft ?? '').startsWith('AI draft, lane CONTENT-FIX-7, 2027-01-02 ');
+      expect({ drill: drill.drill_id, fields: Object.keys(labels).filter((field) => !isR7(field) && !isS5(field) && !isCF7(field)).sort() }).toEqual({ drill: drill.drill_id, fields: LABELLED });
       for (const field of LABELLED) {
         expect(labels[field].status).toBe('INFERRED');
         expect(labels[field].draft).toMatch(MARKER);

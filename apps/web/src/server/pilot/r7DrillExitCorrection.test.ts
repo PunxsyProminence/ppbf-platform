@@ -215,7 +215,9 @@ describe('R7 drafted exit conditions and correction paths', () => {
         if (!drafted(row, column)) continue;
         const label = labels[column];
         expect({ id: row.drill_id, column, has: label !== undefined }).toEqual({ id: row.drill_id, column, has: true });
-        expect(label.draft).toBe(campIds.has(row.drill_id) ? CAMP_DRILL_MARK : btIds.has(row.drill_id) ? BT_DRILL_MARK : n72Ids.has(row.drill_id) ? N72_DRILL_MARK : DRAFT_MARK);
+        // Lane CONTENT-FIX-7 rewrote the correction path of one lane N72 drill, so its mark is its own (App Overwatch on #3263, item 12).
+        if (row.drill_id === 'drl_5f0863db9b8293' && column === 'correction_path') expect(label.draft).toMatch(/^AI draft, lane CONTENT-FIX-7, 2027-01-02 /);
+        else expect(label.draft).toBe(campIds.has(row.drill_id) ? CAMP_DRILL_MARK : btIds.has(row.drill_id) ? BT_DRILL_MARK : n72Ids.has(row.drill_id) ? N72_DRILL_MARK : DRAFT_MARK);
         expect(['INFERRED', 'UNVERIFIED']).toContain(label.status);
         const sources = label.sources as string[];
         if (label.status === 'INFERRED') expect(sources.length).toBeGreaterThan(0);
