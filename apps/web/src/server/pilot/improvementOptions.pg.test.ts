@@ -429,6 +429,21 @@ describe('the answer', () => {
     for (const [name, drill, level] of [['w-slip', 'slip', 'A'], ['w-round', 'round', 'A'], ['w-at-c', 'round-at-c', 'C'], ['w-at-a', 'round-at-c', 'A']]) await addWorkout(name, name, [[null, 'Skip rope', null], [drill, null, level]]);
     const body = await listed('coach', ask(ATHLETE, { target: { kind: 'behaviour', behaviourKey: 'bk_op_words' } }));
     expect(['w-slip', 'w-round', 'w-at-c', 'w-at-a'].map((name) => optionOf(body, name, null)?.spars)).toEqual([null, true, true, null]);
+    // Also by the contact written on a step, which the list keeps only where the option is past a cap.
+    await sql(`update pilot.workout_template_items set contact_level = 'open_sparring' where item_id = 'w-slip-2'`);
+    const capped = await addAthlete('ath-op-capped');
+    await setCap(capped, 'conditioned', null);
+    expect(optionOf(await listed('coach', ask(capped, { target: { kind: 'behaviour', behaviourKey: 'bk_op_words' } })), 'w-slip', null)?.spars).toBe(true);
+  });
+
+  test("a minor's 7-day number is asked for too where nobody can tell whether something spars", async () => {
+    await sql(`insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id) values ($1, 'bk_op_maybe', 'Fixture key', 'SK-OP-05', $2)`, [GYM, COACH]);
+    await addDrill('maybe', { skill: 'SK-OP-05' });
+    await addWorkout('w-maybe', 'Maybe', [[null, 'Something in words', null], ['maybe', null, 'A']]);
+    const { athlete } = await addMinor('ath-op-maybe');
+    await setCap(athlete, 'conditioned', null);
+    const body = await listed('coach', ask(athlete, { target: { kind: 'behaviour', behaviourKey: 'bk_op_maybe' } }));
+    expect([optionsOf(body).map((option) => option.spars).sort(), body.askFor]).toEqual([[false, false, null], [DAYS]]);
   });
 
   test('a hold and a restriction are given, and take nothing off the list; one that could not be read is said as that', async () => {
