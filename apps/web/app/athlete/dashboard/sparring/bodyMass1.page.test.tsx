@@ -107,6 +107,7 @@ test('a weight the server refuses is said as refused, the rest is on record, and
   expect(first.textContent).toContain('Everything else is on your record.');
   expect(first.textContent).toContain('Fix the weight, or clear it, and press Log This Session again');
   expect(first.textContent).not.toMatch(/check your connection|Nothing saved/);
+  expect(screen.getByText('Last saved')).toBeTruthy();
   expect(weightBox().value).toBe('0.04');
 
   const firstTry = [...sent];

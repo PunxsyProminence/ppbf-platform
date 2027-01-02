@@ -137,15 +137,16 @@ interface DeepTrackResult {
 /** The warnings, or 'unreadable': it saved and no check came back. */
 type CapAnswer = CapWarning[] | 'unreadable';
 const readCapAnswer = (warnings: unknown): CapAnswer => (isCapWarningList(warnings) ? warnings : 'unreadable');
-/** One entry's contact level and punches taken can each bring one: "over" speaks first, then any that came back. */
+/** Each contact number of one entry can bring one: "over" speaks first, then any that came back. */
 const strongest = (checks: ReadonlyArray<CapAnswer | null | undefined>): CapAnswer | null => {
   const came = checks.filter((check): check is CapWarning[] => Array.isArray(check));
   return came.find((check) => check.some((warning) => warning.kind === 'stage_above_cap')) ?? came[0]
     ?? (checks.includes('unreadable') ? 'unreadable' : null);
 };
-/** What the route checks against the cap: a contact level, and punches taken, which are contact whatever the level says. */
-const bringsCapCheck = (observation: { kind: string; value: number | null }) => observation.kind === 'contact_level'
-  || (observation.kind === 'punch_absorbed' && observation.value !== null && observation.value > 0);
+/** What the route checks against the cap: every contact number above 0, and a contact level that was not answered. */
+const bringsCapCheck = (observation: { kind: string; value: number | null }) => (observation.value === null
+  ? observation.kind === 'contact_level'
+  : observation.value > 0 && CONTACT_KINDS.has(observation.kind));
 
 function CapCheck({ check }: { check: CapAnswer | null }) {
   if (check === null) return null;
@@ -748,7 +749,11 @@ function FixSparringEntry({ athleteId, words, savedTick }: { athleteId: string |
             supersedesObservationId: observation.observationId,
           }),
         }).catch(() => null);
+        // Staff only: the route checks no cap on an athlete's own fix.
+        const capAsked = words === WORDS.staff && bringsCapCheck({ kind: observation.kind, value });
         if (!response) {
+          // It may have stored: then nothing else would say that no check was seen.
+          if (capAsked) setCapCheck('unreadable');
           noAnswer = true;
           break;
         }
@@ -771,8 +776,7 @@ function FixSparringEntry({ athleteId, words, savedTick }: { athleteId: string |
           calculation?: { failed?: boolean; steps?: unknown };
           cap_check?: { warnings?: unknown };
         };
-        // Staff only: the route checks no cap on an athlete's own fix.
-        if (words === WORDS.staff && bringsCapCheck({ kind: observation.kind, value })) setCapCheck(readCapAnswer(payload.cap_check?.warnings));
+        if (capAsked) setCapCheck(readCapAnswer(payload.cap_check?.warnings));
         if (payload.safetyReview?.raised) safetyLesson = payload.safetyReview.lesson ?? null;
         if (payload.holdReview?.raised) holdReviewRaised = true;
         if (payload.calculation?.failed) {

@@ -631,15 +631,15 @@ export async function POST(request: NextRequest) {
     }
 
     // The coach-set sparring cap (OD-2026-10-04-004: warn, never block), read
-    // after the save and only described: neither call throws. On the entry's
-    // contact level (a 0 is no contact: nothing to check) and on punches taken,
-    // which are contact whatever the level says or if it was left out. STAFF ONLY:
+    // after the save and only described: neither call throws. On every number
+    // that is contact, whatever the contact level says, and on a level that was
+    // not answered (a 0 is no contact: nothing to check). STAFF ONLY:
     // the cap is a staff-only field (privacyTiers.ts, athlete_contact_caps), so
     // an athlete's own save reads no cap. The answer carries the warnings alone
     // -- never the cap row, its note or who set it. The log has no ladder stage
     // and no sparring type, and its 0-3 level is not turned into either.
     const contactRecorded = isContactObservation(observation.kind, observation.value);
-    const askCap = (body.kind === 'contact_level' && body.value !== 0) || (body.kind === 'punch_absorbed' && contactRecorded);
+    const askCap = contactRecorded || (body.kind === 'contact_level' && body.value !== 0);
     const capWarnings = askCap && principal.role !== 'athlete'
       ? entryCapWarnings(
           await readCapForEntry(principal, body.athleteId),

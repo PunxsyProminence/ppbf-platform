@@ -879,12 +879,14 @@ describe('the coach-set sparring cap on a staff save (OD-2026-10-04-004: warn, n
     }
   });
 
-  test('punches taken are contact, whatever the contact level says: over a cap of no contact, on the log and as a fix', async () => {
+  test('punches taken and rounds with contact are contact, whatever the level says: over a cap of no contact, on the log and as a fix', async () => {
     await setCap(ORG, MINOR, 'none', null);
     const over = { warnings: [expect.objectContaining({ kind: 'stage_above_cap' })] };
     const none = await logContact(AS.coach(), MINOR, 0, 'punch_absorbed');
     expect([none.stored, none.body]).toEqual([1, expect.not.objectContaining({ cap_check: expect.anything() })]);
     expect((await logContact(AS.coach(), MINOR, 4, 'punch_absorbed')).body.cap_check).toEqual(over);
+    expect((await logContact(AS.coach(), MINOR, 3, 'contact_rounds')).body.cap_check).toEqual(over);
+    expect((await logContact(AS.coach(), MINOR, null, 'contact_rounds')).body).not.toHaveProperty('cap_check');
     const fix = await post(AS.coach(), {
       ...none.sent, value: 6, idempotencyKey: `${none.sent.idempotencyKey}-fix`, supersedesObservationId: none.body.observation.observationId,
     });

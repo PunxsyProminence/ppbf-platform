@@ -1438,7 +1438,7 @@ describe('the coach-set sparring cap', () => {
 
   test('an athlete\'s own save reads no cap and its answer names none; nor do the entry\'s other numbers', async () => {
     mockQueryOne.mockImplementation(async (sql: string) => (sql.includes('organization_memberships') ? { role: 'coach' } : null));
-    expect(await (await postObservation(jsonRequest({ ...contactObservationBody, kind: 'contact_rounds', unit: 'count' }))).json())
+    expect(await (await postObservation(jsonRequest({ ...contactObservationBody, kind: 'punch_landed', unit: 'count' }))).json())
       .not.toHaveProperty('cap_check');
     mockRequirePrincipal.mockResolvedValue(principal({ role: 'athlete', athleteId: 'athlete-1' }));
     const own = await postObservation(jsonRequest(contactObservationBody));
