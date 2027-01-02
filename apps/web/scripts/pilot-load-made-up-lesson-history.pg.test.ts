@@ -148,7 +148,11 @@ describe('nothing is kept', () => {
   afterEach(async () => { expect(await everything()).toEqual(before); });
 
   test('a dry run writes the rows, says the engine\'s answer for each athlete, and rolls back', async () => {
+    const points = [lastClosedReviewPoint(new Date())!.asOf];
     expect(await load(GYM, 2, false)).toEqual({ refused: null, lines: [answer(1, 'would_load'), answer(2, 'would_load')] });
+    // Asked as of the review point the nightly save would use now (two, should midnight fall in between).
+    points.push(lastClosedReviewPoint(new Date())!.asOf);
+    expect(points).toContain(evaluate.mock.lastCall![0].asOf);
   });
 
   test('APPLY, when the engine does not answer "established"', async () => {
