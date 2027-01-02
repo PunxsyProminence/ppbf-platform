@@ -15,7 +15,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
 import { COPIED_WORDS, type DrawnAnswer, type DrawnOption, type Line, optionsInWords } from '@/components/gapOptionsWords';
 import { ask } from '@/components/GapStartDay';
-import { ACCOUNT_CHANGED, type CardSide, ChooseForm, CloseForm, endOf, LABEL, type Listed, newKey, type Phase, SMALL } from '@/components/GapOptionChoice';
+import { ACCOUNT_CHANGED, type CardSide, ChooseForm, endOf, LABEL, type Listed, newKey, type Phase, SMALL } from '@/components/GapOptionChoice';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
 
 const ROUTE = '/api/pilot/shadow/options';
@@ -225,7 +225,6 @@ function OptionsList({ list, about, held, ...card }: ListProps) {
       ) : null}
       {list.notes.length > 0 ? <h4 className={HEAD}>About this list</h4> : null}
       {list.notes.map(asLine)}
-      {turn('close', 'Close this list', 'Close this list without choosing from it', <CloseForm list={list} side={side} />)}
     </div>
   );
 }

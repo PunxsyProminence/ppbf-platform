@@ -1,7 +1,6 @@
 'use client';
 
-// A coach chooses one option of a list, or ends the list without one (docs/current/SHADOW_IMPROVE_DESIGN.md 7.2, "Accept"
-// and "Close without accepting"; slice 15c-2a). Drawn by GapOptions.tsx, and like it on no page yet.
+// A coach chooses one option of a list (docs/current/SHADOW_IMPROVE_DESIGN.md 7.2, "Accept"; slice 15c-2a). Drawn by GapOptions.tsx, and like it on no page yet.
 //
 // NOTHING IS ANSWERED FOR THE COACH. Each limit this option touches is beside its question, with no answer picked. Being
 // past a limit stops no choice (OD-2026-10-10-004, ruling 2). When a limit changed, nothing was saved: the card reads the
@@ -17,7 +16,7 @@ import { type Choosing, type DrawnAnswer, type LookFirst, lookFirstInWords, type
 import { ask } from '@/components/GapStartDay';
 import { formatGymDay } from '@/src/lib/gymTime';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
-import { ACCEPT_REASONS, CLOSE_REASONS } from '@/src/server/pilot/improvementReasons';
+import { ACCEPT_REASONS } from '@/src/server/pilot/improvementReasons';
 
 export type Listed = Extract<DrawnAnswer, { kind: 'listed' }>;
 type Row = Record<string, unknown>;
@@ -243,25 +242,6 @@ export function ChooseForm({ list, title, about, choosing, side }: Readonly<{ li
       ) : null}
       <Reasons words={ACCEPT_REASONS} picked={reason} onPick={setReason} />
       <p className={SMALL}>Choosing ends this list. For another option you ask for a new list.</p>
-    </Form>
-  );
-}
-
-const CLOSED = { none: 'None of these', something_else: 'Something else' } as const;
-export function CloseForm({ list, side }: Readonly<{ list: Listed; side: CardSide }>) {
-  const save = useOneSave('/api/pilot/shadow/options/close', list, side);
-  const [reason, setReason] = useState<string | null>(null);
-  async function close(fields: Row) {
-    const answer = await save.send(fields);
-    if (answer?.status !== 200) return;
-    const day = formatGymDay(String(answer.body.closedOn));
-    const as = answer.body.closedAs === 'none' ? CLOSED.none : CLOSED.something_else;
-    side.onAnswered(`${answer.body.created === false ? 'This was saved already. ' : ''}This list was closed${day ? ` on ${day}` : ''}: ${as.toLowerCase()}. Nothing was given out.`);
-  }
-  return (
-    <Form save={{ ...save, send: close }} presses={(Object.keys(CLOSED) as Array<keyof typeof CLOSED>).map((closedAs) => ({ words: CLOSED[closedAs], label: `Close this list: ${CLOSED[closedAs].toLowerCase()}`, onPress: () => void close({ closedAs, reason }) }))}>
-      <Reasons words={CLOSE_REASONS} picked={reason} onPick={setReason} />
-      <p className={SMALL}>“Something else” is for work that is not on this list.</p>
     </Form>
   );
 }

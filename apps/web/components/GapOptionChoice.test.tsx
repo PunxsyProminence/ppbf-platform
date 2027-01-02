@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { Activity, type ComponentProps } from 'react';
 
 import { LIMIT_NAMES, type LimitName, WHERE_LIMIT_IS_SET } from '@/src/server/pilot/improvementLimits';
-import { ACCEPT_REASONS, CLOSE_REASONS } from '@/src/server/pilot/improvementReasons';
+import { ACCEPT_REASONS } from '@/src/server/pilot/improvementReasons';
 
 import { GapOptions } from './GapOptions';
 
@@ -69,7 +69,6 @@ const SHOW = 'Show options: Made-up gap';
 const CHOOSE = 'Choose this: Able, Standard (B)';
 const SAVE = 'Save this choice: Able, Standard (B)';
 const AGAIN = 'Send it again';
-const CLOSE = 'Close this list without choosing from it';
 const pick = (value: string) => act(async () => { fireEvent.change(screen.getByLabelText('What to work on: Made-up gap'), { target: { value } }); });
 /** The card, with a list on it. */
 async function withList(over: Row = {}, target = 'behaviour:bk_slip') {
@@ -93,8 +92,8 @@ const LOOK_FIRST = 'Nothing was saved yet. This athlete’s limits were read aga
 
 test('one option: the words filled in, no reason picked, and everything the list showed goes with it', async () => {
   await withList();
-  expect(buttons()).toEqual([SHOW, CHOOSE, 'Choose this: Zig, Standard (B)', CLOSE]);
-  expect(screen.getAllByRole('button').map((each) => each.textContent)).toEqual(['Show options', 'Choose this', 'Choose this', 'Close this list']);
+  expect(buttons()).toEqual([SHOW, CHOOSE, 'Choose this: Zig, Standard (B)']);
+  expect(screen.getAllByRole('button').map((each) => each.textContent)).toEqual(['Show options', 'Choose this', 'Choose this']);
   expect(screen.queryByLabelText(WORK)).toBeNull();
   await tap(CHOOSE);
   expect([screen.getByLabelText(WORK), screen.getByLabelText(EXPECT)].map((each) => (each as HTMLTextAreaElement).value)).toEqual(['Work on Slips the jab with Able, Standard (B).', 'Better readings on Slips the jab.']);
@@ -158,7 +157,7 @@ test('what accepting refuses has no button, and says why', async () => {
   const noLevel = option('Able', { identity: { kind: 'drill', lineage: 'l-Able', version: 1, demandLevel: null } });
   const notKnown = option('Words', { identity: { kind: 'workout', lineage: 'w', version: 1, demandLevel: null }, drill: null, ...limited({ contactLevel: 'not_known', status: 'not_ordered' }), workout: { requiresCoachAuthorization: false, steps: [{ ordinal: 1, typed: true, drill: null }] } });
   await withList({ options: [noLevel, notKnown], drills: [{ lineage: 'l-Able', version: 1, level: null, held: { name: 'Able', contactLevel: 'none', atLevel: null, stopRules: [], gymStopRules: [] } }] });
-  expect(buttons()).toEqual([SHOW, CLOSE]);
+  expect(buttons()).toEqual([SHOW]);
   expect(screen.getByText('It has no level, so it cannot be chosen from this list.')).toBeVisible();
   expect(screen.getByText('The contact level of some of it is not known, so it cannot be chosen from this list.')).toBeVisible();
 });
@@ -415,11 +414,11 @@ describe('one save', () => {
       await lost(last());
       // The button that was pressed is the one that sends it again, so the keyboard is still on it.
       expect(document.activeElement).toBe(screen.getByRole('button', { name: AGAIN }));
-      expect([said(), buttons()]).toEqual([NOT_KNOWN, [SHOW, CHOOSE, ...Object.values(ACCEPT_REASONS), AGAIN, 'Choose this: Zig, Standard (B)', CLOSE]]);
+      expect([said(), buttons()]).toEqual([NOT_KNOWN, [SHOW, CHOOSE, ...Object.values(ACCEPT_REASONS), AGAIN, 'Choose this: Zig, Standard (B)']]);
       expect([WORK, EXPECT].map((label) => screen.getByLabelText(label).matches(':disabled'))).toEqual([true, true]);
       // Nor is it put away, or another opened or asked for, while nobody knows: its request would be gone, and a second choice could be saved beside it.
       const before = asked.length;
-      for (const name of [CHOOSE, 'Choose this: Zig, Standard (B)', CLOSE, SHOW]) await tap(name);
+      for (const name of [CHOOSE, 'Choose this: Zig, Standard (B)', SHOW]) await tap(name);
       expect([asked.length, screen.getByLabelText('What to work on: Made-up gap').matches(':disabled')]).toEqual([before, true]);
       expect(screen.getByLabelText(WORK)).toHaveValue(String(sent.recommendationText));
       // The first one may be at work still: a refusal for that, or for too many requests, is no answer about it.
@@ -469,7 +468,7 @@ describe('one save', () => {
     await act(async () => { screen.getByRole('button', { name: SAVE }).click(); screen.getByRole('button', { name: SAVE }).click(); });
     expect([new Set(asked.map(({ body }) => body.requestKey)).size, asked.filter(({ signal }) => !signal.aborted).length]).toEqual([1, 1]);
     const sent = asked.length;
-    for (const name of [SAVE, SHOW, CLOSE]) await tap(name);
+    for (const name of [SAVE, SHOW, CHOOSE]) await tap(name);
     expect([WORK, EXPECT].map((label) => screen.getByLabelText(label).matches(':disabled'))).toEqual([true, true]);
     expect(screen.getByLabelText('Look for something harder than a drill the athlete does now: Made-up gap')).toBeDisabled();
     expect([asked.length, screen.getByLabelText('What to work on: Made-up gap').matches(':disabled'), document.activeElement === screen.getByRole('button', { name: SAVE }), said()]).toEqual([sent, true, true, 'Saving...']);
@@ -528,7 +527,7 @@ describe('one save', () => {
     // A new list is a new one to answer.
     await tap(SHOW);
     await last().reply(200, list({ draftId: 'draft-2' }));
-    expect(buttons()).toEqual([SHOW, CHOOSE, 'Choose this: Zig, Standard (B)', CLOSE]);
+    expect(buttons()).toEqual([SHOW, CHOOSE, 'Choose this: Zig, Standard (B)']);
   });
 
   test('any other refusal is said in the server\'s words, and the form stays', async () => {
@@ -598,46 +597,6 @@ describe('who is signed in', () => {
     await last().reply(409, toConfirm());
     await last().reply(status, body);
     expect([said(), screen.queryAllByRole('article'), screen.queryByLabelText(WORK)]).toEqual([`Nothing was saved. ${words}`, [], null]);
-  });
-});
-
-describe('closing the list', () => {
-  test('a refused close is not a closed list: what was refused is said, and both ways to close stay', async () => {
-    await withList();
-    await tap(CLOSE);
-    await tap('Close this list: something else');
-    await last().reply(400, { error: 'Made-up refusal.', code: 'IMPROVEMENT_DRAFT_REASON_INVALID' });
-    expect([said(), screen.queryByText(/This list was closed/)]).toEqual([expect.any(String), null]);
-    expect(buttons()).toEqual(expect.arrayContaining(['Close this list: none of these', 'Close this list: something else']));
-    await tap('Close this list: something else');
-    await last().lose();
-    expect(buttons().filter((name) => /^Close this list: /.test(name!) || name === AGAIN)).toEqual([AGAIN]);
-    await tap(AGAIN);
-    expect(last().body).toEqual(expect.objectContaining({ closedAs: 'something_else' }));
-  });
-  test.each<[string, string, string]>([['none', 'none of these', 'None of these'], ['something_else', 'something else', 'Something else']])('%s: one press, a key of its own, and a reason only if one is tapped', async (closedAs, words, button) => {
-    await withList();
-    await tap(CLOSE);
-    expect(Object.values(CLOSE_REASONS).map((name) => screen.getByRole('button', { name }).getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false']);
-    await tap(CLOSE_REASONS.not_right_now);
-    await tap(`Close this list: ${words}`);
-    expect(screen.getByText(button)).toBeVisible();
-    expect(asked.map(({ path, body }) => [path, body])).toEqual([['/close', { made_by_account_id: 'acct-1', draftId: 'draft-1', requestKey: expect.stringMatching(/^answer-[0-9a-f]{32}$/), closedAs, reason: 'not_right_now' }]]);
-    await last().reply(200, { ok: true, created: true, outcomeId: 'o', draftId: 'draft-1', closedAs, reason: 'not_right_now', closedOn: '2026-11-03' });
-    expect([document.activeElement!.textContent, buttons()]).toEqual([`This list was closed on November 3, 2026: ${words}. Nothing was given out.`, [SHOW]]);
-  });
-  test('no reason, and a lost answer: the same request again', async () => {
-    await withList();
-    await tap(CLOSE);
-    await tap('Close this list: none of these');
-    const sent = last().body;
-    expect(sent.reason).toBeNull();
-    await last().lose();
-    expect([said(), screen.queryByRole('button', { name: 'Close this list: something else' })]).toEqual([NOT_KNOWN, null]);
-    await tap(AGAIN);
-    expect(last().body).toEqual(sent);
-    await last().reply(200, { ok: true, created: false, outcomeId: 'o', draftId: 'draft-1', closedAs: 'none', reason: null, closedOn: '2026-11-03' });
-    expect(screen.getByText('This was saved already. This list was closed on November 3, 2026: none of these. Nothing was given out.')).toBeVisible();
   });
 });
 

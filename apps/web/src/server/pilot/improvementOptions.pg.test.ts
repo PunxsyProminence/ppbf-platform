@@ -688,9 +688,9 @@ describe('a choice made from the answer', () => {
       confirmations: [], withoutSevenDayNumber: false, recommendationText: 'Made-up words.', expectedOutcome: 'Made-up words.', reason: null, ...over,
     };
   };
-  const send = async (to: 'accept' | 'close', person: Person, body: Body) => {
-    const { POST } = await (to === 'accept' ? import('@/app/api/pilot/shadow/options/accept/route') : import('@/app/api/pilot/shadow/options/close/route'));
-    return answerOf(await POST(new NextRequest(`${URL_OF}/${to}`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...signedIn(person) } })));
+  const accept = async (person: Person, body: Body) => {
+    const { POST } = await import('@/app/api/pilot/shadow/options/accept/route');
+    return answerOf(await POST(new NextRequest(`${URL_OF}/accept`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...signedIn(person) } })));
   };
 
   test('each read names who read it, and a choice is saved only as theirs', async () => {
@@ -698,8 +698,8 @@ describe('a choice made from the answer', () => {
     const list = await listed('coach', ask(athlete));
     const theirs = (await open('admin', list.draftId as string)).body;
     expect([list.read_by_account_id, theirs.read_by_account_id]).toEqual([COACH, accountOf('admin')]);
-    expect(await nothingWritten(() => send('accept', 'admin', choice(wordsOf(list), 'Jab on the line, Easier (A)')))).toEqual(refused(409, 'SAVE_MADE_BY_ANOTHER_ACCOUNT'));
-    expect((await send('accept', 'admin', choice(wordsOf(theirs), 'Jab on the line, Easier (A)'))).body).toEqual(expect.objectContaining({ ok: true, created: true }));
+    expect(await nothingWritten(() => accept('admin', choice(wordsOf(list), 'Jab on the line, Easier (A)')))).toEqual(refused(409, 'SAVE_MADE_BY_ANOTHER_ACCOUNT'));
+    expect((await accept('admin', choice(wordsOf(theirs), 'Jab on the line, Easier (A)'))).body).toEqual(expect.objectContaining({ ok: true, created: true }));
   });
 
   test('a limit set after the list was made: the refusal in words, the list read again, and the same choice with the coach\'s answer', async () => {
@@ -708,7 +708,7 @@ describe('a choice made from the answer', () => {
     const title = 'Body sparring, Harder (C)';
     const first = choice(wordsOf(list), title);
     await setCap(athlete, 'conditioned', null);
-    const refusal = await nothingWritten(() => send('accept', 'coach', first));
+    const refusal = await nothingWritten(() => accept('coach', first));
     const look = lookFirstInWords(refusal.body);
     expect([refusal.status, refusal.body.code, look]).toEqual([409, 'IMPROVEMENT_OPTION_TO_CONFIRM', {
       limitRows: refusal.body.limitRows, changed: ['highest_allowed_stage'], noSevenDayNumber: false,
@@ -716,7 +716,7 @@ describe('a choice made from the answer', () => {
     }]);
     const again = wordsOf((await open('coach', list.draftId as string)).body);
     expect([again.changed, again.limitsNow.highest_allowed_stage.row]).toEqual([['highest_allowed_stage'], look!.limitRows.highest_allowed_stage]);
-    const saved = await send('accept', 'coach', choice(again, title, { confirmations: [{ limit: 'highest_allowed_stage', answer: 'confirmed' }] }));
+    const saved = await accept('coach', choice(again, title, { confirmations: [{ limit: 'highest_allowed_stage', answer: 'confirmed' }] }));
     expect(saved).toEqual({ status: 200, cache: NO_STORE, body: expect.objectContaining({ ok: true, created: true, acceptedOn: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) }) });
   });
 
@@ -729,16 +729,10 @@ describe('a choice made from the answer', () => {
       const option = list.options[at];
       if (!option) break;
       const { identity } = optionsOf(body).find((each) => (each as unknown as Body).key === option.key)! as { identity: Body };
-      const answer = await send('accept', 'coach', { ...choice(list, list.options.find((each) => typeof each.choosing !== 'string')!.title), option: identity });
+      const answer = await accept('coach', { ...choice(list, list.options.find((each) => typeof each.choosing !== 'string')!.title), option: identity });
       expect([option.title, answer.status]).toEqual([option.title, typeof option.choosing === 'string' ? 409 : 200]);
       seen.push(typeof option.choosing);
     }
     expect([new Set(seen).size, seen.length]).toEqual([2, 5]);
-  });
-
-  test('a list closed from its answer', async () => {
-    const list = wordsOf(await listed('coach', ask(await addAthlete('ath-op-close'))));
-    const answer = await send('close', 'coach', { draftId: list.draftId, requestKey: `answer-${randomUUID()}`, made_by_account_id: list.readBy, closedAs: 'something_else', reason: 'nothing_here_fits' });
-    expect(answer).toEqual({ status: 200, cache: NO_STORE, body: expect.objectContaining({ ok: true, created: true, closedAs: 'something_else', closedOn: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) }) });
   });
 });
