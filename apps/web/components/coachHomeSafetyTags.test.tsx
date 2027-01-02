@@ -29,7 +29,7 @@ const person = (athlete_id: string, full_name: string) => ({ athlete_id, full_na
 const ROSTER = [person('a1', 'Ada Sample'), person('a2', 'Ben Sample'), person('a3', 'Cy Sample')];
 const EVERYONE = ['a1', 'a2', 'a3', 'new'];
 
-type Tags = { held: unknown; restricted: unknown; covered: unknown } | 'refused' | 'hangs';
+type Tags = { held: unknown; restricted: unknown; covered: unknown } | 'refused' | 'hangs' | Promise<unknown>;
 const tags = (held: unknown = [], restricted: unknown = [], covered: unknown = EVERYONE) => ({ held, restricted, covered });
 const server = { tags: tags() as Tags, floor: [] as typeof ROSTER, sent: [] as string[] };
 const answer = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body }) as unknown as Response;
@@ -45,6 +45,7 @@ beforeEach(() => {
     server.sent.push(url);
     if (url.endsWith('/coach/safety-tags')) {
       if (server.tags === 'hangs') return new Promise<Response>(() => {});
+      if (server.tags instanceof Promise) return answer(await server.tags);
       return server.tags === 'refused' ? answer({ error: 'x' }, 500) : answer(server.tags);
     }
     if (url.endsWith('/auth/session')) return answer({ authenticated: true, account_id: 'me' });
@@ -172,6 +173,18 @@ describe.each(['old', 'new'] as const)('the coach home in the %s look', (look) =
     says(CHECKING + SEE);
     await settle(TAGS_WAIT_MS);
     expect(strip()).toHaveTextContent('Holds and medical restrictions could not be checked just now.');
+    for (const label of names()) expect(label).toContain('Holds and restrictions not read');
+  });
+
+  it("an answer asked for before the tablet slept and landing after it is not today's", async () => {
+    await open();
+    let lands: (body: unknown) => void = () => {};
+    server.tags = new Promise((resolve) => { lands = resolve; });
+    await settle(30_000);
+    jest.setSystemTime(NOW + 12 * 3_600_000);
+    await act(async () => { lands(tags()); await jest.advanceTimersByTimeAsync(0); });
+    expect(strip()).toHaveTextContent('Holds and medical restrictions could not be checked just now.');
+    expect(strip()).toHaveTextContent(`The tags here are from ${at()}.`);
     for (const label of names()) expect(label).toContain('Holds and restrictions not read');
   });
 

@@ -30,7 +30,7 @@ import { prepareSaveQueue, saveQueueGeneration, subscribeSaveQueue } from '@/src
 const TAGS_REREAD_MS = 30_000;
 /** An answer later than this is not waited for: the screen says it could not check. */
 export const TAGS_WAIT_MS = 10_000;
-/** Older than this when a read starts (a tablet waking up), the last answer no longer speaks for now. */
+/** Older than this (a tablet waking up), an answer no longer speaks for now. */
 const TAGS_OLD_MS = 60_000;
 
 interface ListRead {
@@ -49,9 +49,9 @@ interface TagsRead {
 }
 const NOTHING_READ: TagsRead = { held: NEVER, restricted: NEVER, covered: null };
 
-function listFrom(value: unknown, last: ListRead): ListRead {
+function listFrom(value: unknown, last: ListRead, askedAt: number): ListRead {
   return Array.isArray(value) && value.every((id) => typeof id === 'string')
-    ? { ids: new Set(value as string[]), readAt: Date.now(), failed: false }
+    ? { ids: new Set(value as string[]), readAt: askedAt, failed: false }
     : { ...last, failed: true };
 }
 
@@ -138,7 +138,8 @@ function useTagsRead(path: string, classId: string | null, everyone: string, lis
 
   const read = useCallback(async (signal: AbortSignal) => {
     // "Checked at 5:18 PM" has no date: after a night asleep it must not stand while the new read is out.
-    const age = lastAnswer.current === null ? 0 : Date.now() - lastAnswer.current;
+    const askedAt = Date.now();
+    const age = lastAnswer.current === null ? 0 : askedAt - lastAnswer.current;
     if (!(age >= 0 && age <= TAGS_OLD_MS)) setWaiting(true);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let answer: { held?: unknown; restricted?: unknown; covered?: unknown } | null = null;
@@ -155,12 +156,14 @@ function useTagsRead(path: string, classId: string | null, everyone: string, lis
       clearTimeout(timer);
     }
     if (signal.aborted) return;
+    // Asked before the tablet slept and landing after it: last night's answer, so not read.
+    if (Date.now() - askedAt > TAGS_OLD_MS) answer = null;
     lastAnswer.current = Date.now();
     setWaiting(false);
     setState((current) => {
       const last = current?.path === path && current.classId === classId ? current : NOTHING_READ;
       return {
-        path, classId, held: listFrom(answer?.held, last.held), restricted: listFrom(answer?.restricted, last.restricted),
+        path, classId, held: listFrom(answer?.held, last.held, askedAt), restricted: listFrom(answer?.restricted, last.restricted, askedAt),
         covered: Array.isArray(answer?.covered) ? new Set(answer.covered as string[]) : last.covered,
       };
     });
