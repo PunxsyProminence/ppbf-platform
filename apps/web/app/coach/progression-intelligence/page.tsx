@@ -1963,7 +1963,7 @@ export default function CoachProgressionIntelligencePage() {
                                   {assignmentOpen ? 'Hide instructions' : 'View instructions'}
                                 </button>
                                 {assignmentOpen && (
-                                  <CoachInstructionPanel loading={instruction.loading} failed={instruction.failed} opened={instruction.opened} chosenScale={(step ? step.scale_level : assignment.demand_level) ?? null} />
+                                  <CoachInstructionPanel loading={instruction.loading} failed={instruction.failed} opened={instruction.opened} chosenScale={step?.scale_level ?? null} />
                                 )}
                               </div>
                             )}

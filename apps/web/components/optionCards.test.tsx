@@ -134,7 +134,23 @@ describe('a choice made on one card', () => {
     await at(CHOICES).reply(200, open([choice({ acceptanceId: 'acc-2', name: 'Zig' })]));
     expect(screen.getByRole('button', { name: 'Give this out: Zig, Standard (B)' })).toBeVisible();
     expect(screen.getByText('Chosen on November 5, 2026: Zig, Standard (B). Nothing has been given out yet. It is under “Chosen, not given out yet”, above the gaps.')).toHaveFocus();
+    // Once: the list is not read for the same choice again when a form on it comes and goes.
+    await tap('Give this out: Zig, Standard (B)');
+    await at('shadow/options?draftId').reply(200, list());
+    await tap('Give this out: Zig, Standard (B)');
     expect(asked.filter((each) => each.path.startsWith(CHOICES))).toHaveLength(1);
+  });
+
+  test('the page hidden while the list reads for it: it reads again once the page is back', async () => {
+    const shown = (mode: 'visible' | 'hidden') => <Activity mode={mode}><Page athleteId="ath-1" /></Activity>;
+    const view = render(shown('visible'));
+    await at('coach/behaviour-keys').reply(200, NAMES);
+    await at(CHOICES).reply(200, open());
+    await choose('one');
+    asked = asked.slice(-1);
+    await act(async () => { view.rerender(shown('hidden')); });
+    await act(async () => { view.rerender(shown('visible')); });
+    expect(sent()).toEqual([`GET ${CHOICES}ath-1`, `GET ${CHOICES}ath-1`]);
   });
 
   test('a list that was closed is no choice: nothing is read', async () => {
@@ -200,6 +216,13 @@ describe('one end for all', () => {
     expect(all()).toEqual([ENDED_ELSEWHERE, ENDED_ELSEWHERE, CHANGED]);
   });
 
+  test('another athlete’s very first answer, to another account: the page was the first one’s', async () => {
+    const view = await page();
+    view.rerender(<Page athleteId="ath-2" />);
+    await at(CHOICES).reply(200, open([], [], { athleteId: 'ath-2', read_by_account_id: 'acct-2' }));
+    expect(all()).toEqual([CHANGED, ENDED_ELSEWHERE, ENDED_ELSEWHERE]);
+  });
+
   test('another athlete starts again, and is still read by the first account only', async () => {
     const view = await page();
     await listed('one');
@@ -239,8 +262,10 @@ describe('the plan', () => {
     await write('What you will do', 'Slow rounds first');
     await tap(SAVE);
     expect(sent()).toEqual([`GET ${CHOICES}ath-1`]);
+    // Neither button does anything now.
     await tap(SAVE);
-    expect([asked.length, screen.getByLabelText('Title')]).toEqual([1, expect.objectContaining({ disabled: false })]);
+    await tap(WRITE);
+    expect(asked).toHaveLength(1);
     expect(screen.getByLabelText('Title')).toBeDisabled();
     await at(CHOICES).reply(200, open());
     expect([posted().length, at(PLAN).body]).toEqual([1, {
@@ -259,6 +284,16 @@ describe('the plan', () => {
     await sending();
     expect(at(PLAN).body).toEqual(expect.objectContaining({ athlete_id: 'ath-1' }));
     expect(at(PLAN).body).not.toHaveProperty('behaviour_key');
+  });
+
+  test('an athlete whose id has signs in it: the same one is asked about and named', async () => {
+    render(<Page athleteId="a&b=c" />);
+    await at('coach/behaviour-keys').reply(200, NAMES);
+    await at(CHOICES).reply(200, open([], [choice()], { athleteId: 'a&b=c' }));
+    asked = [];
+    await tap(WRITE);
+    await sending();
+    expect([sent()[0], at(PLAN).body.athlete_id]).toEqual([`GET ${CHOICES}a%26b%3Dc`, 'a&b=c']);
   });
 
   test('a name that is retired: refused, said, and nothing typed is lost', async () => {
@@ -345,7 +380,8 @@ describe('the plan', () => {
     await write('Why you think this will help', 'Made-up reason');
     await tap(SAVE);
     await away();
-    expect([posted(), screen.getByText('Nothing was sent. Press again.')]).toEqual([[], expect.anything()]);
+    await at(CHOICES).reply(200, open());
+    expect([posted(), at(CHOICES).signal.aborted, screen.getByText('Nothing was sent. Press again.')]).toEqual([[], true, expect.anything()]);
     await tap(SAVE);
     await at(CHOICES).reply(200, open());
     await away();

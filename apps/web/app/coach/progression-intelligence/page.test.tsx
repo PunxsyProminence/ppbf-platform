@@ -4390,7 +4390,7 @@ describe('DRILLOPEN-1: the coach progression page', () => {
     issued_by_name: 'Coach J Rivera',
     steps: [step(1, 'a1', 'A'), step(2, 'a2', 'C'), step(3, 'a3', null)],
   };
-  const ITEMS = [asg('a1', 'Jab Ladder'), asg('a2', 'Body Sparring'), asg('a3', 'Skip Rope'), asg('a4', 'Heavy Bag')];
+  const ITEMS = [{ ...asg('a1', 'Jab Ladder'), demand_level: 'A' }, asg('a2', 'Body Sparring'), asg('a3', 'Skip Rope'), { ...asg('a4', 'Heavy Bag'), demand_level: 'C' }];
   const level = (scale: string, start: boolean) => ({
     scale_level: scale,
     is_starting_point: start,
@@ -4525,8 +4525,10 @@ describe('DRILLOPEN-1: the coach progression page', () => {
       expect(openLevels()[0]).toMatch(/where to start/);
     });
 
-    test('a drill that is not a step of a workout opens at the starting level', async () => {
+    test('a drill that is not a step of a workout says its level on the list, and opens at the starting level', async () => {
       await board();
+      // A step has its own line for it.
+      expect(screen.getAllByText(/^Level: /).map((each) => each.textContent)).toEqual(['Level: Harder (C)']);
       await openInstructions('Heavy Bag');
       expect(chosen()).toEqual([]);
       expect(openLevels()[0]).toMatch(/where to start/);
