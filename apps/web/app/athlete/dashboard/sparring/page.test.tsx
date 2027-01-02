@@ -11,9 +11,10 @@
 // loosely on purpose: what is pinned is that the three outcomes stay three
 // distinguishable messages, not the exact wording of any of them.
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
+import { formatGymDateTimeShort } from '@/src/lib/gymTime';
 import { FORMULA_UNITS, OBSERVATION_KINDS } from '@/src/server/pilot/formulas/types';
 import SparringTelemetryPage from './page';
 
@@ -120,21 +121,24 @@ describe('sparring log submission status', () => {
     expect(screen.queryByText(/Some of it saved/)).toBeNull();
     // The stamp is the athlete's only evidence a record exists, so it must not
     // move when no record was created.
-    expect(screen.getByText('Nothing logged yet')).toBeTruthy();
+    expect(screen.getByText('None yet')).toBeTruthy();
+    expect(screen.queryByText('Last saved')).toBeNull();
   });
 
   test('a submission the server partly accepted is reported as partial and stamped', async () => {
     await renderAndSubmit((index) => index > 0);
 
     await screen.findByText(/Some of it saved, some did not/);
-    expect(screen.queryByText('Nothing logged yet')).toBeNull();
+    expect(screen.queryByText('None yet')).toBeNull();
+    expect(screen.getByText('Last saved')).toBeTruthy();
   });
 
   test('a fully accepted submission is reported as saved and stamped', async () => {
     await renderAndSubmit(() => true);
 
     await screen.findByText('Saved to your training record.');
-    expect(screen.queryByText('Nothing logged yet')).toBeNull();
+    expect(screen.queryByText('None yet')).toBeNull();
+    expect(screen.getByText('Last saved')).toBeTruthy();
   });
 
   // Lane P22b (Overwatch Q2/Q8). A USA Boxing medical restriction refuses the
@@ -438,6 +442,9 @@ describe('sparring log submission status', () => {
  */
 const COACH_ROSTER_PATH = '/api/pilot/coach/athletes';
 
+/* What the route adds for staff when there is nothing to warn about. */
+const NO_CAP_WARNING = { cap_check: { warnings: [] } };
+
 interface StaffMocks {
   readonly role?: string;
   readonly rosterOk?: boolean;
@@ -470,7 +477,7 @@ function mockStaffFetch(options: StaffMocks = {}) {
     if (typeof init?.body === 'string') {
       submittedObservations.push(JSON.parse(init.body) as Record<string, unknown>);
     }
-    return { ok: true, json: async () => ({}) } as Response;
+    return { ok: true, json: async () => NO_CAP_WARNING } as Response;
   });
 }
 
@@ -622,7 +629,7 @@ describe('a coach logging a session for an athlete', () => {
       }
       return {
         ok: true,
-        json: async () => ({ safetyReview: { raised: true, lesson: 'A current clearance is filed at the front desk.' } }),
+        json: async () => ({ ...NO_CAP_WARNING, safetyReview: { raised: true, lesson: 'A current clearance is filed at the front desk.' } }),
       } as Response;
     }) as unknown as typeof fetch;
 
@@ -1156,7 +1163,7 @@ describe('SPAR-2', () => {
       return {
         ok: answer.ok ?? true,
         status: answer.status ?? (answer.ok === false ? 500 : 200),
-        json: async () => answer.payload ?? { ok: true },
+        json: async () => ({ ...NO_CAP_WARNING, ...(answer.payload ?? { ok: true }) }),
       } as Response;
     }) as unknown as typeof fetch;
     return render(<SparringTelemetryPage />);
@@ -1220,7 +1227,7 @@ describe('SPAR-2', () => {
       await pickAthlete('ath-marcus');
       // The line about the last athlete does not stand over the next one.
       expect(status().textContent).not.toMatch(/Rosa/);
-      expect(screen.getByText('Nothing logged yet')).toBeTruthy();
+      expect(await screen.findByText('None yet')).toBeTruthy();
 
       fireEvent.submit(container.querySelector('form') as HTMLFormElement);
       await waitFor(() => expect(status().textContent).toMatch(/Saved to Marcus Webb's training record/));
@@ -1561,7 +1568,7 @@ describe('SPAR-2b', () => {
       return {
         ok: answer.ok ?? true,
         status: answer.status ?? (answer.ok === false ? 500 : 200),
-        json: async () => answer.payload ?? { ok: true },
+        json: async () => ({ ...NO_CAP_WARNING, ...(answer.payload ?? { ok: true }) }),
       } as Response;
     }) as unknown as typeof fetch;
     return render(<SparringTelemetryPage />);
@@ -2053,5 +2060,159 @@ describe('SPAR-3 PR b: the adult names a sparring partner', () => {
     fireEvent.click(within(section).getByRole('button', { name: 'Fix' }));
     expect(within(section).queryByDisplayValue('Sam')).toBeNull();
     expect(within(section).getByLabelText('Punches taken')).toBeTruthy();
+  });
+});
+
+// Entries already on the record, and the coach-set cap on a staff save.
+describe('what the page says before and after a save', () => {
+  const AT = '2026-10-17T19:05:00.000Z';
+  const WHEN = formatGymDateTimeShort(AT) as string;
+  const ROSTER = [
+    { athlete_id: 'ath-rosa', full_name: 'Rosa Delgado' },
+    { athlete_id: 'ath-marcus', full_name: 'Marcus Webb' },
+  ];
+  const OVER = { kind: 'stage_above_cap', message: "Above this athlete's cap: contact was recorded; the coach-set highest stage is No contact. Saved. The coach decides." };
+  const UNCHECKED = { kind: 'stage_not_recorded', message: 'No contact stage was recorded, so this entry cannot be checked against the cap (highest stage: Light technical contact). Saved. The coach decides.' };
+
+  /* `onRecord`: the limit=1 read per athlete; an Error is a failed read. */
+  function install(options: {
+    role?: 'athlete' | 'coach';
+    onRecord?: (athleteId: string) => unknown;
+    answer?: (body: Record<string, unknown>) => { ok: boolean; payload?: unknown };
+  }) {
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith(SESSION_PATH)) {
+        return { ok: true, json: async () => ({ authenticated: true, role: options.role ?? 'athlete', athlete_id: options.role === 'coach' ? null : 'athlete-001' }) } as Response;
+      }
+      if (url.pathname.endsWith(COACH_ROSTER_PATH)) return { ok: true, json: async () => ({ ok: true, items: ROSTER }) } as Response;
+      if (init?.method === 'GET') {
+        const entries = options.onRecord ? await options.onRecord(url.searchParams.get('athlete_id') as string) : [];
+        return entries instanceof Error
+          ? { ok: false, status: 503, json: async () => ({ ok: false }) } as Response
+          : { ok: true, json: async () => ({ ok: true, partner_note_allowed: false, entries }) } as Response;
+      }
+      const answer = options.answer?.(JSON.parse(String(init?.body))) ?? { ok: true };
+      return { ok: answer.ok, status: answer.ok ? 200 : 500, json: async () => answer.payload ?? { ok: true } } as Response;
+    }) as unknown as typeof fetch;
+    return render(<SparringTelemetryPage />);
+  }
+
+  const entry = (observedAt: string) => ({ contextId: 'sparring_1', observedAt, observations: [] });
+  const withCheck = (warnings: unknown) => (body: Record<string, unknown>) => ({
+    ok: true, payload: body.kind === 'contact_level' ? { ok: true, cap_check: { warnings } } : { ok: true },
+  });
+  const pick = (id: string) => fireEvent.change(screen.getByLabelText('Which athlete is this for'), { target: { value: id } });
+
+  async function log(container: HTMLElement) {
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Log This Session' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+  }
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('after a reload the saved numbers are on screen with their time, and nothing says there are none', async () => {
+    install({ onRecord: () => [entry(AT)] });
+    expect(await screen.findByText(`The last numbers logged here: ${WHEN}. Fill this in after you spar.`)).toBeTruthy();
+    expect(screen.getByText(WHEN)).toBeTruthy();
+    expect(screen.queryByText(/No numbers logged|None yet/)).toBeNull();
+  });
+
+  test('"No numbers" is said once the read says there are none, not before, and never that nothing was logged', async () => {
+    let answer: (entries: unknown) => void = () => {};
+    install({ onRecord: () => new Promise((resolve) => { answer = resolve; }) });
+    await screen.findByText('Loading…');
+    expect(screen.queryByText(/No numbers logged|None yet/)).toBeNull();
+    answer([]);
+    expect(await screen.findByText('No numbers logged here yet. Fill this in after you spar.')).toBeTruthy();
+    expect(screen.getByText('None yet')).toBeTruthy();
+    // The read does not list an entry that holds only a contact level, so the page cannot know there is none.
+    expect(screen.queryByText(/Nothing logged/)).toBeNull();
+  });
+
+  test('a failed read says so, never "No numbers logged here yet"', async () => {
+    install({ onRecord: () => new Error('down') });
+    expect(await screen.findByText('Recent entries could not be loaded. Fill this in after you spar.')).toBeTruthy();
+    expect(screen.getByText('Could not be loaded')).toBeTruthy();
+    expect(screen.queryByText(/No numbers logged|None yet/)).toBeNull();
+  });
+
+  test('a coach reads it about the athlete picked; the last athlete\'s late answer never stands over the next one', async () => {
+    let rosa: (entries: unknown) => void = () => {};
+    install({ role: 'coach', onRecord: (id) => (id === 'ath-rosa' ? new Promise((resolve) => { rosa = resolve; }) : []) });
+    await screen.findByLabelText('Which athlete is this for');
+    expect(screen.queryByText(/No numbers logged|None yet/)).toBeNull();
+    pick('ath-rosa');
+    pick('ath-marcus');
+    await screen.findByText('No numbers logged here yet. Fill this in after they spar.');
+    await act(async () => { rosa([entry(AT)]); });
+    expect(screen.queryByText(/The last numbers logged here/)).toBeNull();
+    pick('ath-rosa');
+    await act(async () => { rosa([entry(AT)]); });
+    expect(await screen.findByText(`The last numbers logged here: ${WHEN}. Fill this in after they spar.`)).toBeTruthy();
+  });
+
+  test('a coach\'s save over the cap: saved, and the warning announced beside it until the next entry', async () => {
+    const { container } = install({ role: 'coach', answer: withCheck([OVER, UNCHECKED]) });
+    await screen.findByLabelText('Which athlete is this for');
+    pick('ath-rosa');
+    await log(container);
+    expect(await screen.findByText("Saved to Rosa Delgado's training record.")).toBeTruthy();
+    const over = screen.getByTestId('spar-cap-warnings');
+    expect(over.getAttribute('role')).toBe('alert');
+    expect(over.textContent).toContain(`Over the coach-set cap${OVER.message}`);
+    const unchecked = screen.getByTestId('spar-cap-unchecked');
+    expect(unchecked.getAttribute('role')).toBe('status');
+    expect(unchecked.textContent).toContain(`Not fully checked against the cap${UNCHECKED.message}`);
+
+    // The next entry has no contact, so it brings no check of its own.
+    fireEvent.click(screen.getByLabelText('None'));
+    await log(container);
+    await waitFor(() => expect(screen.queryByTestId('spar-cap-warnings')).toBeNull());
+    expect(screen.queryByTestId('spar-cap-unchecked')).toBeNull();
+    expect(screen.queryByText(/not checked against a cap/)).toBeNull();
+  });
+
+  test('picking another athlete takes the warning away', async () => {
+    const { container } = install({ role: 'coach', answer: withCheck([OVER]) });
+    await screen.findByLabelText('Which athlete is this for');
+    pick('ath-rosa');
+    await log(container);
+    await screen.findByTestId('spar-cap-warnings');
+    pick('ath-marcus');
+    expect(screen.queryByTestId('spar-cap-warnings')).toBeNull();
+  });
+
+  test('a retry that sends only the rest keeps the entry\'s warning', async () => {
+    let first = true;
+    const { container } = install({
+      role: 'coach',
+      answer: (body) => (body.kind === 'round_count' && first ? { ok: false } : withCheck([OVER])(body)),
+    });
+    await screen.findByLabelText('Which athlete is this for');
+    pick('ath-rosa');
+    await log(container);
+    await screen.findByText(/Some of it saved, some did not/);
+    expect(screen.getByTestId('spar-cap-warnings')).toBeTruthy();
+    first = false;
+    await log(container);
+    await screen.findByText("Saved to Rosa Delgado's training record.");
+    expect(screen.getByTestId('spar-cap-warnings')).toBeTruthy();
+  });
+
+  test('a staff save whose cap check did not come back says it was not checked; an athlete is told nothing of a cap', async () => {
+    const staff = install({ role: 'coach' });
+    await screen.findByLabelText('Which athlete is this for');
+    pick('ath-rosa');
+    await log(staff.container);
+    expect(await screen.findByText('The cap check did not come back, so this entry was not checked against a cap.')).toBeTruthy();
+    staff.unmount();
+
+    const own = install({});
+    await log(own.container);
+    await screen.findByText('Saved to your training record.');
+    expect(screen.queryByText(/\bcap\b/)).toBeNull();
   });
 });
