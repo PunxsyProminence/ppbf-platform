@@ -150,6 +150,7 @@ export async function issueCoachCard(params: {
 } & CardContent, client?: PoolClient): Promise<DrillAssignment> {
   const drillId = requireAssignableDrillId(params.drillId);
   const demandLevel = params.demandLevel ?? null;
+  if (demandLevel !== null && params.stepLevel) throw new Error('issueCoachCard: one level, not two');
   // Spread rather than passed as `client`: with no transaction the rule is
   // called with the two arguments it always has, not a trailing undefined.
   const onClient: [] | [PoolClient] = client ? [client] : [];

@@ -109,7 +109,7 @@ export interface DrillStopRuleRow {
  * coach reads it with a drill. Only the CURRENT version of each rule is ever
  * returned (active, superseded_at null), and only when it applies to the drill:
  * applies_to_contact_levels is null (every drill) or names the drill's
- * contact_level.
+ * contact_level, or that of the level the drill was given out at.
  */
 export interface UniversalStopRuleRow {
   organization_id: string;
@@ -253,8 +253,8 @@ const UNIVERSAL_STOP_RULE_FIELDS =
   'organization_id, universal_rule_id, lineage_id, version, ordinal, condition_text, rule_kind, applies_to_contact_levels';
 
 /**
- * The gym's CURRENT stored-once stop rules that apply to a drill at
- * `contactLevel`, in checklist order. One query shared by the coach and athlete
+ * The gym's CURRENT stored-once stop rules that apply to a drill, and to the
+ * level it was given out at when there is one, in checklist order. One query shared by the coach and athlete
  * detail reads, so the two audiences can never be told a different set.
  *
  *   active and superseded_at is null
@@ -430,7 +430,7 @@ export async function listDrillLibrary(
  * TWO STOP-RULE SETS, KEPT APART (R3). stop_rules is every pilot.drill_stop_rules
  * row of THIS version -- the drill's own rules, the legacy scope='universal'
  * lines included. universal_stop_rules is the gym's current stored-once set that
- * applies to this drill's contact level. They are separate arrays because
+ * applies to this drill's contact level, and to the level asked for. They are separate arrays because
  * adoption readiness counts the first for every drill, and counts the second
  * for a drill with contact_level 'none' and no rule of its own ONLY (Jason
  * 2026-12-03 "Yes", option A; drillAdoptionReadiness.ts). A contact drill still
