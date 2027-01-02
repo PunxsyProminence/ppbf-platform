@@ -956,6 +956,15 @@ describe('the locks of 7.2, in its order', () => {
     expect([await workOf(athlete), await linkOf(of), await sql('select status from pilot.progression_gaps where gap_id = $1', [gap])]).toEqual([[], [], [{ status: 'identified' }]]);
   });
 
+  test.each([['a deadlock', '40P01'], ['a change under it', '40001']])('ended by the database for %s: try again, and nothing is written', async (_why, code) => {
+    const of = await accepted(ATHLETE);
+    await sql(`create function pilot.test_ends_it() returns trigger language plpgsql as $f$ begin raise exception 'made up' using errcode = '${code}'; end $f$`);
+    await sql('create trigger test_ends_it before insert on pilot.improvement_issues for each row execute function pilot.test_ends_it()');
+    const answer = await nothingWritten(() => give(of)).finally(() => sql('drop function pilot.test_ends_it() cascade'));
+    expect(answer).toEqual(TRY_AGAIN);
+    expect((await give(of)).status).toBe(201);
+  });
+
   test('a wait of more than two seconds: try again, and nothing is written', async () => {
     const { athlete, of } = await fresh();
     const other = await connect();
