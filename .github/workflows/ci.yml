@@ -703,6 +703,10 @@ jobs:
       - name: Build production application
         run: npm run build
 
+      # The build can leave out a file the PDF reader loads by name; next dev and jest do not notice.
+      - name: The built app can read a PDF
+        run: node apps/web/scripts/check-standalone-pdf.mjs
+
   # Not sharded: the jest suite-attendance check reads one whole run, and
   # sharding it needs a change to the web app's jest setup. Workers do not
   # split the run: every worker's results come back to the one jest process,
