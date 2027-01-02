@@ -38,7 +38,7 @@ export const W = {
   minuteWord: 'minute',
   startsAt: 'Starts at',
   classTime: 'Class time',
-  notStartedYet: 'Not started yet',
+  noSessionOfYours: 'You have no session running',
   noClass: 'No class',
   today: 'today',
   classRan: 'Class ran',
