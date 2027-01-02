@@ -155,24 +155,27 @@ export type DrawnAnswer =
 const page = (value: unknown) => (text(value).startsWith('/coach/') ? value as string : unknown());
 
 type Restriction = 'in_force' | 'unreadable' | null;
-/** Said on each option that spars, or may: this, and not a limit, is why it will not be given out. */
-function restrictionLine(restriction: Restriction, spars: unknown): string {
+/** Said on each option that spars, or may: this, and not a limit, is why it will not be given out. A level nobody picked is no reason (design section 6). */
+function restrictionLine(restriction: Restriction, spars: unknown, levelNotSet = false): string {
   if (spars !== null && !yesOrNo(spars)) return '';
   if (restriction === null) return '';
+  if (spars === null && levelNotSet) return 'It may spar: a drill in it has a level that spars, and this workout sets no level for it.';
   const until = restriction === 'in_force' ? 'while the medical restriction is in force' : 'until the medical restrictions can be read';
   return spars ? `It spars, so it will not be given out ${until}.` : `Whether it spars is not known. If it does, it will not be given out ${until}.`;
 }
 
 /** What is true of one drill version: hidden, how the gym stands to it, its cue, its level's text, its authorization. */
-function factLines(facts: Row): string[] {
+function factLines(facts: Row, inWorkout = false): string[] {
   const marks = rows(facts.levelMarks).map((each) => {
     const mark = wordOf(MARKS, each.mark) || (each.authoringState === null || text(each.authoringState) === 'authored' ? '' : AI_DRAFT_MARK);
     return mark && `The text of ${wordOf(LEVELS, each.level)}: ${mark}.`;
   });
   return [
     facts.hidden === undefined ? 'This list does not say whether it is hidden in the Drill Library.' : yesOrNo(facts.hidden) ? 'It is hidden in the Drill Library.' : '',
-    say(GYM, facts.gym, facts, unknown),
-    yesOrNo(facts.needsCue) ? 'It has no coaching cue. It needs one before it can be used.' : '',
+    // A workout brings in a hidden drill too: today's writer does not ask about it.
+    inWorkout && facts.gym === 'cannot_be_picked' && facts.hidden !== false ? 'Your gym does not run it.' : say(GYM, facts.gym, facts, unknown),
+    // Of one the gym retired, the list knows the library's cues and not the gym's own, which are the ones that count.
+    yesOrNo(facts.needsCue) && facts.gym !== 'retired_by_gym' ? 'It has no coaching cue. It needs one before it can be used.' : '',
     ...marks,
     yesOrNo(facts.requiresCoachAuthorization) ? 'Coach authorization required.' : '',
   ];
@@ -234,7 +237,7 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
     const unset = drill.demandLevel === null && rows(drill.levelMarks).length > 0;
     return {
       title: `${title}${held ? text(held.name) : 'a drill your gym no longer has'}, version ${whole(drill.version)}, ${levelOf(drill.demandLevel) ?? (unset ? 'level not set in this workout' : 'no level')}`,
-      lines: [`Contact${unset ? ' of the drill itself' : ''}: ${contact ? [...new Set(contact)].join('; at this level, ') : 'not known'}.${unset ? ' A level can have more contact, and more stop rules.' : ''}`, asks(held), ...factLines(drill)].filter(Boolean),
+      lines: [`Contact${unset ? ' of the drill itself' : ''}: ${contact ? [...new Set(contact)].join('; at this level, ') : 'not known'}.${unset ? ' A level can have more contact, and more stop rules.' : ''}`, asks(held), ...factLines(drill, true)].filter(Boolean),
       stopRules: stopRules(held),
     };
   };
@@ -266,7 +269,8 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
         `Contact${workout ? ', the most in any step' : ''}: ${limits.contactLevel === 'not_known' ? 'not known' : wordOf(CONTACT, limits.contactLevel)}.`,
         // With a part whose contact is not known, the level is only the most among the others.
         ...passed.map((each) => say(PAST, each.limit, { ...each, atLeast: limits.contactLevel === 'not_known' }, unknown)),
-        restrictionLine(restriction, option.spars),
+        // Known for every part, and still not whether it spars: only a level the workout does not set can do that.
+        restrictionLine(restriction, option.spars, limits.contactLevel !== 'not_known'),
         ...rows(limits.notOrdered).map((each) => say(NOT_CHECKED, each.reason, each, unknown)),
         ...(drill ? [asks(held), ...factLines(drill)] : [yesOrNo(workout!.requiresCoachAuthorization) ? 'Coach authorization required.' : '']),
         `Why it is here: ${reasons.map((each) => say(REASONS, each.via, each, named)).join(' ')}`,
