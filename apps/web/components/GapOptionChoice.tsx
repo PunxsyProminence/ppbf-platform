@@ -45,8 +45,8 @@ const ASKED_OF_A_COACH = ['heat_exposure_minutes_per_session', 'supervision'] as
 export const ACCOUNT_CHANGED = 'The signed-in account changed. Reload.';
 const SIGN_IN_ENDED = 'Your sign-in has ended. Sign in again, then reload.';
 const NOT_FOUND = 'This athlete could not be found, or your access to their work has ended. Reload to check.';
-const NOT_KNOWN = 'No answer came back, so it is not known whether this was saved. Press “Send it again” to find out. It is saved once.';
-const ALREADY = 'This list was answered before, so this was not saved. For another choice, ask for a new list.';
+const NOT_KNOWN = 'No clear answer came back, so it is not known whether this was saved. Press “Send it again” to find out. It is saved once.';
+const ALREADY = 'This list has its answer already, so this press saved nothing. For another choice, ask for a new list.';
 const LOOK_FIRST = 'Nothing was saved yet. This athlete’s limits were read again. Look at what is asked here, then press again.';
 const NOT_READ_AGAIN = 'Nothing was saved yet. This athlete’s limits have to be looked at again, and they could not be read. Press again.';
 
@@ -83,8 +83,10 @@ function useOneSave(route: string, list: Listed, side: CardSide) {
     const answer = await ask(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pending.current) }, controller.signal);
     if (controller.signal.aborted) return null;
     const code = answer?.body.code;
-    // Sent again, it can meet the first one still at work. That refusal, or a busy server's, is not an answer about the first.
-    if (answer === null || answer.status >= 500 || (again && (answer.status === 429 || code === 'IMPROVEMENT_DRAFT_TRY_AGAIN'))) {
+    // Sent again, it can meet the first one still at work. That refusal, or a busy server's, is not an answer about the first;
+    // nor is a conflict that does not say which. And saved is only what says so.
+    const aboutTheFirst = again && (answer?.status === 429 || (answer?.status === 409 && (code === undefined || code === 'IMPROVEMENT_DRAFT_TRY_AGAIN')));
+    if (answer === null || answer.status >= 500 || (answer.status === 200 && answer.body.ok !== true) || aboutTheFirst) {
       setState({ phase: 'unanswered', line: NOT_KNOWN });
       return null;
     }
@@ -121,16 +123,23 @@ function Reasons({ words, picked, onPick }: Readonly<{ words: Readonly<Record<st
   );
 }
 
-/** The locked fields, the press, and what became of it. The press is not `disabled` while it sends: the keyboard would lose its place. */
+/**
+ * The locked fields, the press, and what became of it. The press is not `disabled` while it sends, and the one that was pressed
+ * stays and becomes "Send it again": the keyboard would lose its place.
+ */
 function Form({ save, children, presses }: Readonly<{ save: { phase: Phase; line: string; send: (fields: Row) => unknown }; children: ReactNode; presses: ReadonlyArray<{ words: string; label: string; onPress: () => void }> }>) {
   const sending = save.phase === 'sending';
+  const unanswered = save.phase === 'unanswered';
+  const [pressed, setPressed] = useState(0);
   return (
     <div className="space-y-[var(--s2)]">
       <fieldset disabled={save.phase !== 'open'} className="m-0 space-y-[var(--s2)] border-0 p-0">{children}</fieldset>
       <div className="flex flex-wrap gap-[var(--s2)]">
-        {save.phase === 'unanswered'
-          ? <button type="button" className="btn" onClick={() => void save.send({})}>Send it again</button>
-          : presses.map(({ words, label, onPress }) => <button key={words} type="button" className="btn" aria-disabled={sending} aria-label={label} onClick={() => { if (!sending) onPress(); }}>{words}</button>)}
+        {presses.map(({ words, label, onPress }, at) => (unanswered && at !== pressed ? null : (
+          <button key={words} type="button" className="btn" aria-disabled={sending} aria-label={unanswered ? undefined : label} onClick={() => { if (sending) return; setPressed(at); if (unanswered) void save.send({}); else onPress(); }}>
+            {unanswered ? 'Send it again' : words}
+          </button>
+        )))}
       </div>
       <p role="status" className={SMALL}>{save.line}</p>
     </div>
@@ -183,12 +192,19 @@ export function ChooseForm({ list, title, about, choosing, side }: Readonly<{ li
     if (answer?.status === 200) {
       const day = formatGymDay(String(answer.body.acceptedOn));
       side.onAnswered(`${answer.body.created === false ? 'This was saved already. ' : ''}Chosen${day ? ` on ${day}` : ''}: ${title}. Nothing has been given out yet.`);
-    } else if (answer?.lookedAgain) setLook(lookFirstInWords(answer.body));
+    } else if (answer?.lookedAgain) {
+      const now = lookFirstInWords(answer.body);
+      if (!now) return;
+      // The refusal leaves out a limit that was answered. It is still asked about, with its answer, while it is the same one.
+      setLook((before) => ({ ...now, past: [...(before?.past ?? []).filter(({ limit }) => before?.limitRows[limit] === now.limitRows[limit] && !now.past.some((each) => each.limit === limit)), ...now.past] }));
+      // A limit that was set and ended is "not set" again, and what was answered before that is not about now.
+      setAnswers((given) => Object.fromEntries(Object.entries(given).filter(([key]) => !now.changed.includes(JSON.parse(key)[0]))));
+    }
   }
 
-  const tick = (limit: LimitName, words: string) => (
+  const tick = (limit: LimitName, words: string, about: string) => (
     <label className={ROW}>
-      <input type="checkbox" checked={answers[at(limit)] === 'confirmed'} onChange={(event) => put(limit, event.target.checked ? 'confirmed' : undefined)} />
+      <input type="checkbox" aria-describedby={about} checked={answers[at(limit)] === 'confirmed'} onChange={(event) => put(limit, event.target.checked ? 'confirmed' : undefined)} />
       {words}
     </label>
   );
@@ -207,7 +223,7 @@ export function ChooseForm({ list, title, about, choosing, side }: Readonly<{ li
       {look && look.changed.length > 0 ? <p className={STRONG}>Changed since you looked</p> : null}
       {look?.changed.map((limit) => <p key={limit} className={SMALL}>{list.limitsNow[limit].text}</p>)}
       {shown.map((limit) => <p key={limit} className={SMALL}>{list.limitsNow[limit].text}. The app cannot check this option against it.</p>)}
-      {seen.map(({ limit, words }) => <div key={limit}><p className={STRONG}>It goes over a limit a coach set</p><p className={SMALL}>{words}</p>{tick(limit, 'I have seen this')}</div>)}
+      {seen.map(({ limit, words }) => <div key={limit}><p className={STRONG}>It goes over a limit a coach set</p><p id={`${id}-${limit}`} className={SMALL}>{words}</p>{tick(limit, 'I have seen this', `${id}-${limit}`)}</div>)}
       {fits.map((limit) => (
         <fieldset key={limit} className="m-0 border-0 p-0">
           <legend className={SMALL}>{list.limitsNow[limit].text}. Does this option fit it?</legend>
@@ -221,8 +237,8 @@ export function ChooseForm({ list, title, about, choosing, side }: Readonly<{ li
       ))}
       {withoutNumber ? (
         <div>
-          <p className={SMALL}>No number of hard or open sessions in any 7 days is set for this athlete, who is under 18. <Link className="underline" href={list.limitsNow[SEVEN_DAYS].href!}>Where it is set</Link></p>
-          {tick(SEVEN_DAYS, 'Go on without that number')}
+          <p id={`${id}-number`} className={SMALL}>No number of hard or open sessions in any 7 days is set for this athlete, who is under 18. <Link className="underline" href={list.limitsNow[SEVEN_DAYS].href!}>Where it is set</Link></p>
+          {tick(SEVEN_DAYS, 'Go on without that number', `${id}-number`)}
         </div>
       ) : null}
       <Reasons words={ACCEPT_REASONS} picked={reason} onPick={setReason} />

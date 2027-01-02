@@ -171,6 +171,8 @@ describe('each code in plain words', () => {
     const AUTHORIZE = 'Coach authorization required.';
     expect(first({ drill: facts({ needsCue: true, requiresCoachAuthorization: true }) }).lines).toEqual(expect.arrayContaining([CUE, AUTHORIZE]));
     expect(all(listed()).filter((line) => line === CUE || line === AUTHORIZE)).toEqual([]);
+    // The cues of one the gym retired are its own, and the list does not hold them.
+    expect(first({ drill: facts({ gym: 'retired_by_gym', needsCue: true }) }).lines).not.toContain(CUE);
     expect(listed({ options: [workout({ workout: { requiresCoachAuthorization: true, steps: [] } })] }).options[0].lines).toContain(AUTHORIZE);
   });
 });
@@ -249,9 +251,16 @@ describe('what stands above the list', () => {
     ['unreadable, not known', 'unreadable', null, 'Whether it spars is not known. If it does, it will not be given out until the medical restrictions can be read.'],
     ['unreadable, does not spar', 'unreadable', false, null], ['none, spars', null, true, null], ['none, not known', null, null, null],
   ])('a restriction on the option: %s', (_name, restriction, spars, words) => {
-    expect(first({ spars }, { restriction }).lines.filter((line) => line.includes('given out'))).toEqual(words === null ? [] : [words]);
+    const limits = option().limits as Row;
+    expect(first({ spars, limits: { ...limits, contactLevel: spars === null ? 'not_known' : limits.contactLevel } }, { restriction }).lines.filter((line) => line.includes('given out'))).toEqual(words === null ? [] : [words]);
     const above = restriction === null ? [] : [restriction === 'unreadable' ? 'Whether this athlete has a medical restriction could not be read. Do not read this as “none”.' : NOTE.message];
     expect(listed({ restriction }).warnings).toEqual(above);
+  });
+  test('a workout whose only sparring is at a level it does not set: that, and never that it will not be given out', () => {
+    const limits = { contactLevel: 'open_sparring', status: 'within_limits', pastLimits: [], notOrdered: [], toConfirm: [] };
+    const lines = (restriction: unknown) => listed({ restriction, options: [workout({ spars: null, limits })] }).options[0].lines.filter((line) => /spar\b|given out/.test(line));
+    const MAY = 'It may spar: a drill in it has a level that spars, and this workout sets no level for it.';
+    expect([lines(NOTE), lines('unreadable'), lines(null)]).toEqual([[MAY], [MAY], []]);
   });
   test('when the list was made, and when the limits were read', () => {
     expect(listed().made).toBe('This list was made on November 2, 2026 at 12:04 PM. Limits, holds and restrictions are as read on November 2, 2026 at 12:05 PM.');
@@ -296,6 +305,10 @@ describe('an option', () => {
   test('a step says it is hidden, has no cue, needs authorization, as a drill does', () => {
     expect(stepOf({ hidden: true, needsCue: true, requiresCoachAuthorization: true }).lines).toEqual(expect.arrayContaining([
       'It is hidden in the Drill Library.', 'It has no coaching cue. It needs one before it can be used.', 'Coach authorization required.']));
+  });
+  test('a hidden drill in a step is not said to be out of reach: giving the workout out brings it in; an old version is', () => {
+    const gym = (over: Row) => stepOf({ gym: 'cannot_be_picked', ...over }).lines.filter((line) => line.startsWith('Your gym'));
+    expect([gym({ hidden: true }), gym({ hidden: undefined }), gym({ hidden: false })]).toEqual([['Your gym does not run it.'], ['Your gym does not run it.'], ['Your gym does not run it, and it cannot be brought in, because it is not the current version.']]);
   });
   test('a step whose workout sets no level says that, and that a level can have more contact', () => {
     const marks = { levelMarks: ['A', 'B', 'C'].map((level) => ({ level, authoringState: 'authored', mark: 'not_draft' })) };
@@ -362,6 +375,8 @@ describe('a stop', () => {
     '%s: not drawn', (_name, over) => { expect(optionsInWords(stop(over), READ_AT)).toBeNull(); });
 });
 
+const INCOMPLETE = 'is refused if that drill is not complete, for example with no stop rules or without all three levels.';
+const TRIES = 'Your gym does not run Slip and return. Giving this out tries to bring it in. It is refused if this is not the current version, or has no stop rules, or not all three levels.';
 describe('before an option is chosen', () => {
   const choosing = (drawn: DrawnOption) => { if (typeof drawn.choosing === 'string') throw new Error(drawn.choosing); return drawn.choosing; };
   const stops = (over: Row, rest: Row = {}) => choosing(first(over, rest)).stops;
@@ -382,23 +397,34 @@ describe('before an option is chosen', () => {
     ['runs_this_version', {}, []],
     ['not_in_gym_drills_yet', {}, ['Your gym does not run it yet. Adopt it in the Drill Library before you give it out.']],
     ['runs_another_version', { gymVersion: 1 }, ['Your gym does not run this version of it, and only a version it runs can be given out.']],
-    ['retired_by_gym', {}, ['Your gym has retired it. Bring it back in the Drill Library before you give this out.']],
+    ['retired_by_gym', {}, ['Your gym has retired it. It has to be brought back in the Drill Library before you give this out.']],
     ['cannot_be_picked', { hidden: true }, ['Your gym does not run it and cannot bring it in, so this cannot be given out.']],
     ['cannot_be_picked', { hidden: false }, ['Your gym does not run it and cannot bring it in, so this cannot be given out.']],
   ])('a drill, %s %j: what stops it from being given out', (gym, over, said) => { expect(stops({ drill: facts({ gym, ...over }) })).toEqual(said); });
   test.each<[GymStanding, Row, string[]]>([
-    ['runs_this_version', {}, []], ['not_in_gym_drills_yet', {}, []], ['runs_another_version', { gymVersion: 1 }, []], ['cannot_be_picked', { hidden: true }, []], ['cannot_be_picked', { hidden: undefined }, []],
+    ['runs_this_version', {}, []],
+    ['not_in_gym_drills_yet', {}, [`Your gym does not run Slip and return yet. Giving this out brings it in, and ${INCOMPLETE}`]],
+    ['runs_another_version', { gymVersion: 1 }, [`Your gym runs an older version of Slip and return. Giving this out brings in the version in this workout, and ${INCOMPLETE}`]],
+    ['cannot_be_picked', { hidden: true }, [TRIES]], ['cannot_be_picked', { hidden: undefined }, [TRIES]],
     ['runs_another_version', { gymVersion: 3 }, ['Your gym runs a newer version of Slip and return than this workout has, so this cannot be given out from here.']],
-    ['retired_by_gym', {}, ['Your gym has retired Slip and return. Bring it back in the Drill Library before you give this out.']],
+    ['retired_by_gym', {}, ['Your gym has retired Slip and return. It has to be brought back in the Drill Library before you give this out.']],
     ['cannot_be_picked', { hidden: false }, ['Your gym does not run Slip and return and cannot bring it in, so this cannot be given out.']],
   ])('a step of a workout, %s %j: what stops the workout', (gym, over, said) => { expect(workoutStops({ gym, ...over })).toEqual(said); });
+  test('of every step, and one thing said once', () => {
+    const step = (ordinal: number, lineage: string, over: Row) => ({ ordinal, typed: false, drill: { lineage, version: 1, demandLevel: 'B', ...facts(over) } });
+    const on = (lineage: string) => ({ lineage, version: 1, level: 'B', held: held({ name: `Name ${lineage}` }) });
+    const steps = [step(1, 'one', {}), step(2, 'two', { needsCue: true }), step(3, 'two', { needsCue: true }), step(4, 'three', { gym: 'retired_by_gym', needsCue: true })];
+    const { choosing } = listed({ options: [workout({ workout: { requiresCoachAuthorization: false, steps } })], drills: ['one', 'two', 'three'].map(on) }).options[0];
+    expect((choosing as { stops: string[] }).stops).toEqual(['Name two has no coaching cue. It needs one before you give this out.', 'Your gym has retired Name three. It has to be brought back in the Drill Library before you give this out.']);
+  });
   test('a missing cue, an older workout, and a medical restriction on what spars, or may', () => {
     expect(stops({ drill: facts({ needsCue: true }) })).toEqual(['It has no coaching cue. It needs one before you give this out.']);
     expect(workoutStops({ needsCue: true })).toEqual(['Slip and return has no coaching cue. It needs one before you give this out.']);
     for (const currentVersion of [2, null]) expect(workoutStops({}, 2, { currentVersion })).toEqual(['This is not the version in use, and only that one can be given out.']);
     const restriction = { message: 'Made-up words.' };
     expect(stops({ spars: true }, { restriction })).toEqual(['It spars, so it will not be given out while the medical restriction is in force.']);
-    expect(stops({ spars: null }, { restriction: 'unreadable' })).toEqual(['Whether it spars is not known. If it does, it will not be given out until the medical restrictions can be read.']);
+    // Only a level the workout does not set can spar: giving it out does not ask about that one.
+    expect(stops({ spars: null }, { restriction: 'unreadable' })).toEqual([]);
     expect(stops({ spars: false }, { restriction })).toEqual([]);
   });
   test('the limits it goes over, in the words of its own lines, and a minor without a 7-day number', () => {

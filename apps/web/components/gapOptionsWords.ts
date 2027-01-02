@@ -102,21 +102,23 @@ const GYM: Words<GymStanding> = {
   cannot_be_picked: (from) => `Your gym does not run it, and it cannot be brought in${from.hidden === false ? ', because it is not the current version' : ''}.`,
 };
 /** What stops it from being given out as things stand, by the words of improvementIssue.ts and workoutTemplates.ts. */
+const INCOMPLETE = 'is refused if that drill is not complete, for example with no stop rules or without all three levels';
 function stopsGivingOut(facts: Row, name: string | null): string[] {
   const it = name ?? 'it';
   const inWorkout = name !== null;
   const gym: Record<GymStanding, string> = {
     runs_this_version: '',
-    // A workout brings in a drill that is new to the gym, and brings one up to a newer version. A single drill does neither.
-    not_in_gym_drills_yet: inWorkout ? '' : 'Your gym does not run it yet. Adopt it in the Drill Library before you give it out.',
-    runs_another_version: inWorkout && whole(facts.gymVersion ?? 0) < whole(facts.version) ? ''
+    // A workout brings in a drill that is new to the gym, and brings one up to a newer version, when it is ready to adopt
+    // (drillAdoptionReadiness.ts). A single drill does neither.
+    not_in_gym_drills_yet: inWorkout ? `Your gym does not run ${it} yet. Giving this out brings it in, and ${INCOMPLETE}.` : 'Your gym does not run it yet. Adopt it in the Drill Library before you give it out.',
+    runs_another_version: inWorkout && whole(facts.gymVersion ?? 0) < whole(facts.version) ? `Your gym runs an older version of ${it}. Giving this out brings in the version in this workout, and ${INCOMPLETE}.`
       : inWorkout ? `Your gym runs a newer version of ${it} than this workout has, so this cannot be given out from here.`
         : 'Your gym does not run this version of it, and only a version it runs can be given out.',
-    retired_by_gym: `Your gym has retired ${it}. Bring it back in the Drill Library before you give this out.`,
-    // A hidden one is not said of a workout: today's writer does not ask about it.
-    cannot_be_picked: inWorkout && facts.hidden !== false ? '' : `Your gym does not run ${it} and cannot bring it in, so this cannot be given out.`,
+    retired_by_gym: `Your gym has retired ${it}. It has to be brought back in the Drill Library before you give this out.`,
+    // A hidden one is brought in like any other: today's writer does not ask about it.
+    cannot_be_picked: inWorkout && facts.hidden !== false ? `Your gym does not run ${it}. Giving this out tries to bring it in. It is refused if this is not the current version, or has no stop rules, or not all three levels.` : `Your gym does not run ${it} and cannot bring it in, so this cannot be given out.`,
   };
-  return [wordOf(gym, facts.gym), yesOrNo(facts.needsCue) ? `${inWorkout ? name : 'It'} has no coaching cue. It needs one before you give this out.` : ''].filter(Boolean);
+  return [wordOf(gym, facts.gym), yesOrNo(facts.needsCue) && facts.gym !== 'retired_by_gym' ? `${inWorkout ? name : 'It'} has no coaching cue. It needs one before you give this out.` : ''].filter(Boolean);
 }
 const PAST: Words<PastLimit['limit']> = {
   highest_allowed_stage: (from) => `The highest stage set is “${wordOf(CONTACT, from.highestAllowedStage)}”. This is ${from.atLeast ? 'at least ' : ''}“${wordOf(CONTACT, from.optionLevel)}”.`,
@@ -192,24 +194,27 @@ export type DrawnAnswer =
 const page = (value: unknown) => (text(value).startsWith('/coach/') ? value as string : unknown());
 
 type Restriction = 'in_force' | 'unreadable' | null;
-/** Said on each option that spars, or may: this, and not a limit, is why it will not be given out. */
-function restrictionLine(restriction: Restriction, spars: unknown): string {
+/** Said on each option that spars, or may: this, and not a limit, is why it will not be given out. A level nobody picked is no reason (design section 6). */
+function restrictionLine(restriction: Restriction, spars: unknown, levelNotSet = false): string {
   if (spars !== null && !yesOrNo(spars)) return '';
   if (restriction === null) return '';
+  if (spars === null && levelNotSet) return 'It may spar: a drill in it has a level that spars, and this workout sets no level for it.';
   const until = restriction === 'in_force' ? 'while the medical restriction is in force' : 'until the medical restrictions can be read';
   return spars ? `It spars, so it will not be given out ${until}.` : `Whether it spars is not known. If it does, it will not be given out ${until}.`;
 }
 
 /** What is true of one drill version: hidden, how the gym stands to it, its cue, its level's text, its authorization. */
-function factLines(facts: Row): string[] {
+function factLines(facts: Row, inWorkout = false): string[] {
   const marks = rows(facts.levelMarks).map((each) => {
     const mark = wordOf(MARKS, each.mark) || (each.authoringState === null || text(each.authoringState) === 'authored' ? '' : AI_DRAFT_MARK);
     return mark && `The text of ${wordOf(LEVELS, each.level)}: ${mark}.`;
   });
   return [
     facts.hidden === undefined ? 'This list does not say whether it is hidden in the Drill Library.' : yesOrNo(facts.hidden) ? 'It is hidden in the Drill Library.' : '',
-    say(GYM, facts.gym, facts, unknown),
-    yesOrNo(facts.needsCue) ? 'It has no coaching cue. It needs one before it can be used.' : '',
+    // A workout brings in a hidden drill too: today's writer does not ask about it.
+    inWorkout && facts.gym === 'cannot_be_picked' && facts.hidden !== false ? 'Your gym does not run it.' : say(GYM, facts.gym, facts, unknown),
+    // Of one the gym retired, the list knows the library's cues and not the gym's own, which are the ones that count.
+    yesOrNo(facts.needsCue) && facts.gym !== 'retired_by_gym' ? 'It has no coaching cue. It needs one before it can be used.' : '',
     ...marks,
     yesOrNo(facts.requiresCoachAuthorization) ? 'Coach authorization required.' : '',
   ];
@@ -271,10 +276,13 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
     const unset = drill.demandLevel === null && rows(drill.levelMarks).length > 0;
     return {
       title: `${title}${held ? text(held.name) : 'a drill your gym no longer has'}, version ${whole(drill.version)}, ${levelOf(drill.demandLevel) ?? (unset ? 'level not set in this workout' : 'no level')}`,
-      lines: [`Contact${unset ? ' of the drill itself' : ''}: ${contact ? [...new Set(contact)].join('; at this level, ') : 'not known'}.${unset ? ' A level can have more contact, and more stop rules.' : ''}`, asks(held), ...factLines(drill)].filter(Boolean),
+      lines: [`Contact${unset ? ' of the drill itself' : ''}: ${contact ? [...new Set(contact)].join('; at this level, ') : 'not known'}.${unset ? ' A level can have more contact, and more stop rules.' : ''}`, asks(held), ...factLines(drill, true)].filter(Boolean),
       stopRules: stopRules(held),
     };
   };
+  const all = [...rows(body.options), ...rows(body.pastALimit)];
+  /** Two versions under one name, at one level: each then says which it is. */
+  const sameName = (option: Row) => all.some((each) => each.name === option.name && row(each.identity).demandLevel === row(option.identity).demandLevel && row(each.identity).version !== row(option.identity).version);
   const optionInWords = (option: Row, past: boolean): DrawnOption => {
     const identity = row(option.identity);
     const limits = row(option.limits);
@@ -294,7 +302,8 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
     };
     const current = option.currentVersion === null ? null : whole(option.currentVersion);
     const pastInWords = passed.map((each): PastInWords => ({ limit: limitOf(each.limit), words: say(PAST, each.limit, { ...each, atLeast: limits.contactLevel === 'not_known' }, unknown) }));
-    const notGivenOut = restrictionLine(restriction, option.spars);
+    // Known for every part, and still not whether it spars: only a level the workout does not set can do that.
+    const notGivenOut = restrictionLine(restriction, option.spars, limits.contactLevel !== 'not_known');
     // As acceptImprovementOption refuses them.
     const cannot = option.name === null ? 'Your gym no longer has it, so it cannot be chosen.'
       : drill && identity.demandLevel === null ? 'It has no level, so it cannot be chosen from this list.'
@@ -308,11 +317,12 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
         stops: [
           ...(workout && current !== identity.version ? ['This is not the version in use, and only that one can be given out.'] : []),
           ...(drill ? stopsGivingOut(drill, null) : rows(workout!.steps).flatMap((step) => (step.drill === null ? [] : stopsGivingOut(row(step.drill), text(heldAt(row(step.drill))?.name ?? 'one of its drills'))))),
-          notGivenOut,
-        ].filter(Boolean),
+          // A level nobody set does not stop it, so it is said on the option and not here.
+          option.spars === true ? notGivenOut : '',
+        ].filter((words, index, every) => words !== '' && every.indexOf(words) === index),
       },
       key: text(option.key),
-      title: `${option.name === null ? `A ${kind.toLowerCase()} your gym no longer has` : text(option.name)}${drill ? `, ${level ?? 'no level'}` : ''}`,
+      title: `${option.name === null ? `A ${kind.toLowerCase()} your gym no longer has` : text(option.name)}${drill ? `, ${level ?? 'no level'}` : ''}${sameName(option) ? `, version ${whole(identity.version)}` : ''}`,
       lines: [
         `${kind}, version ${whole(identity.version)}.`,
         // A hidden drill has no current version in the list either: hidden is what is said of it.
@@ -335,8 +345,6 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
     const [one, two] = [row(x.identity), row(y.identity)];
     return String(x.name).localeCompare(String(y.name)) || Number(one.version) - Number(two.version) || String(one.demandLevel).localeCompare(String(two.demandLevel));
   };
-  const all = [...rows(body.options), ...rows(body.pastALimit)];
-
   const limitsNow = row(body.limits);
   if (Object.keys(limitsNow).length !== Object.keys(LIMITS).length) unknown();
   const limitLines = Object.entries(LIMITS).map(([limit, { name, value }]): Line & { limit: string; row: string } => {
@@ -376,7 +384,7 @@ function listInWords(body: Row, readAt: Date): DrawnAnswer {
     })).values()],
     options: rows(body.options).sort(byName).map((option) => optionInWords(option, false)),
     pastALimit: rows(body.pastALimit).sort(byName).map((option) => optionInWords(option, true)),
-    drillsAtALevel: all.sort(byName).filter((option) => row(option.identity).kind === 'drill' && row(option.identity).demandLevel !== null && option.name !== null).map((option) => {
+    drillsAtALevel: [...all].sort(byName).filter((option) => row(option.identity).kind === 'drill' && row(option.identity).demandLevel !== null && option.name !== null).map((option) => {
       const { lineage, version, demandLevel } = row(option.identity);
       return { sent: JSON.stringify({ lineage, version, demandLevel }), words: `${option.name}, version ${version}, ${levelOf(demandLevel)}` };
     }),
