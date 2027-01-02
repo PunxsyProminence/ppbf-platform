@@ -37,8 +37,9 @@ const CONTENT_SECURITY_POLICY = [
 
 // What the PDF reader (libraryPdfText.ts) loads by name while it runs. The build
 // cannot see either load, so both are named here or every PDF answers 500 in the
-// built app: pdfjs's worker, and @napi-rs/canvas with its Linux binary (only one
-// of gnu and musl need be installed). scripts/check-standalone-pdf.mjs checks it.
+// built app: pdfjs's worker, and @napi-rs/canvas with its two Linux binaries: the
+// image is Alpine and loads musl, CI loads gnu. A name that matches no file is
+// not reported by the build; scripts/check-standalone-pdf.mjs checks it.
 const PDF_READER_FILES = [
 	"../../node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
 	"../../node_modules/@napi-rs/canvas/{package.json,*.js}",
