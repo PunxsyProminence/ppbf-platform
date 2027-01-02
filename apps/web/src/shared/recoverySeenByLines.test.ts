@@ -4,6 +4,7 @@ import {
   RECOVERY_SEEN_BY_CARD_LINE,
   RECOVERY_SEEN_BY_CHECKOUT_LINE,
   RECOVERY_SEEN_BY_FIELD_LINE,
+  RECOVERY_SEEN_BY_FOOD_LINE,
   RECOVERY_SEEN_BY_RULED_LINE,
   recoverySeenByLineShows,
 } from './recoverySeenByLines';
@@ -16,10 +17,11 @@ describe('the words', () => {
     expect(RECOVERY_SEEN_BY_FIELD_LINE).toBe('Your coaches and gym staff, and a parent linked to your account, can see this answer.');
     expect(RECOVERY_SEEN_BY_CHECKOUT_LINE).toBe('Your coaches and gym staff, and a parent linked to your account, can see your answers to the next three questions.');
     expect(RECOVERY_SEEN_BY_RULED_LINE).toBe('Your coach and your parent can see what you save here.');
+    expect(RECOVERY_SEEN_BY_FOOD_LINE).toBe('Your coaches and the gym office can read what you save here. A parent cannot see it in the app yet.');
   });
 
   it('are plain statements: no warning, score, band or instruction', () => {
-    for (const line of [RECOVERY_SEEN_BY_CARD_LINE, RECOVERY_SEEN_BY_FIELD_LINE, RECOVERY_SEEN_BY_CHECKOUT_LINE]) {
+    for (const line of [RECOVERY_SEEN_BY_CARD_LINE, RECOVERY_SEEN_BY_FIELD_LINE, RECOVERY_SEEN_BY_CHECKOUT_LINE, RECOVERY_SEEN_BY_FOOD_LINE]) {
       expect(line).not.toMatch(/warning|careful|must|should|score|target|risk|!/i);
     }
   });

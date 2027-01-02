@@ -18,7 +18,9 @@ import { GLYPH, W } from './words';
  * home's tags list the whole roster, so "Not here yet" is only for someone
  * registered for the class shown. `lastKnown` marks a side kept from the last
  * good read of the register. `toggles: false` is a press that opens the
- * athlete rather than marking them, so it carries no pressed state.
+ * athlete rather than marking them, so it carries no pressed state. `notes`
+ * are lines under the side, in words: the coach home says a hold and a
+ * restriction there, both when there are both, and the side stays as it is.
  */
 export type Pending = 'saving' | 'kept' | 'refused';
 export type Away = keyof typeof W.away;
@@ -33,6 +35,7 @@ export function NameTag({
   away = 'notHereYet',
   lastKnown = false,
   toggles = true,
+  notes = [],
   onPress,
 }: {
   name: string;
@@ -44,6 +47,7 @@ export function NameTag({
   away?: Away;
   lastKnown?: boolean;
   toggles?: boolean;
+  notes?: readonly { readonly glyph: string; readonly word: string }[];
   onPress?: () => void;
 }) {
   const awayWord = W.away[away] ?? W.notHereYet;
@@ -68,21 +72,25 @@ export function NameTag({
     name,
     saved ? W.here : awayWord,
     lastKnown ? W.lastKnownShort : null,
+    ...notes.map(({ word }) => word),
     flagWord ? (flagsRead ? flagWord : `${flagWord}, ${W.lastKnownShort.toLowerCase()}`) : flagsRead ? null : W.holdsNotRead,
     pendingWord,
   ]
     .filter(Boolean)
     .join(', ');
+  const under = notes.map(({ glyph: mark, word }) => <em key={word} className="cb-tag__wait">{`${mark}\u00a0${word}`}</em>);
   const cls = `cb-tag${flag ? ` cb-tag--${flag}` : ''}${saved ? ' cb-tag--here' : ''}${pending ? ' cb-tag--wait' : ''}${fresh ? ' cb-tag--fresh' : ''}`;
   const card = (
     <span className="cb-tag__card" aria-hidden="true">
       <span className="cb-tag__front">
         <b>{name}</b>
         {line(front)}
+        {under}
       </span>
       <span className="cb-tag__back">
         <b>{name}</b>
         {line(back)}
+        {under}
       </span>
     </span>
   );

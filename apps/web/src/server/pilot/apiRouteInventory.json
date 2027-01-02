@@ -6033,6 +6033,35 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/safety-tags/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/safety-tags",
+    "gate": "requirePrincipal + requireRole; active staff membership in the caller's gym (sessionStaffNotes.ts staffNoteRoleInOrganization, 403 otherwise); athlete set = organizationActionableRoster (the principal's own organization)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Which of the gym's live athletes carry a training-hold or USA Boxing medical-restriction tag on the coach's home: lists of athlete ids (held, restricted), each 'unreadable' on its own when it could not be read, both when the roster could not be, and covered, the ids asked about, so someone the open page still draws who is off the roster is shown as not read. Ids only: no name, reason, category, scope, note or date. The athletes asked about come from the server, never the request. The reads are the class screen's (session-scripts/runs/[runId]/safety-tags): readStaffHoldWarnings (its list read first marks holds past their end date expired, as every hold list does) and readCheckInRestrictions. Warn only: it blocks nothing. Athletes, parents and the board are refused.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/attendance-today/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/attendance-today",
