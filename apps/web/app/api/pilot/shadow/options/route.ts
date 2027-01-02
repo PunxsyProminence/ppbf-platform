@@ -38,12 +38,12 @@ function answerOf(answer: OptionsAnswer): NextResponse {
     const where = (limits: typeof answer.stop.missing) => limits.map((limit) => ({ limit, whereSet: WHERE_LIMIT_IS_SET[limit] }));
     return NextResponse.json({ ok: true, listed: false, reason: answer.stop.reason, missing: where(answer.stop.missing), unreadable: where(answer.stop.unreadable) });
   }
-  const { draft, created, athleteIsMinor, limits, changed, drills, gymStopRules, spars, hold, restriction } = answer;
+  const { draft, created, athleteIsMinor, limits, changed, askFor, drills, gymStopRules, spars, hold, restriction } = answer;
   const { draftId, athleteId, createdAt, askedOn, target, gapId, harderThan, ordering, list, names } = draft;
   const named = (options: unknown) => (options as Array<{ key: string }>).map((option) => ({ ...option, name: names[option.key], spars: spars[option.key] }));
   return NextResponse.json({
     ok: true, listed: true, created, draftId, athleteId, createdAt, askedOn, target, gapId, harderThan, ordering,
-    athleteIsMinor, askFor: list.askFor, notes: list.notes, options: named(list.options), pastALimit: named(list.pastALimit),
+    athleteIsMinor, askFor, notes: list.notes, options: named(list.options), pastALimit: named(list.pastALimit),
     limits, changed, drills, gymStopRules, hold, restriction,
   });
 }

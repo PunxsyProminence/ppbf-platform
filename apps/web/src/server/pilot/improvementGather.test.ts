@@ -180,8 +180,8 @@ describe('a parked drill', () => {
   });
 });
 
-// Slice 11 is unwired: nothing in the app may ask for a list until the slice that shows it. A text scan of every non-test
-// source under apps/web, as improvementLimits.test.ts does; a caller added later turns this red on purpose.
+// Only these may ask for a list, or for what becomes of one. A text scan of every non-test source under apps/web, as
+// improvementLimits.test.ts does; a caller added later turns this red on purpose.
 describe('what in the app calls these modules', () => {
   const WEB_ROOT = path.resolve(__dirname, '../../..');
   const SOURCE = /\.[cm]?[jt]sx?$/;

@@ -6,8 +6,9 @@
  * THE LIMITS COME FIRST, EVERY TIME. They are read again for a new list, for a repeat and for a list opened later. If
  * they would stop the list today, the answer is that stop and what is missing, and no option (point 1 of that GO): a
  * minor's limit may have been cleared since. Otherwise each limit is given as it is now, with the row an acceptance
- * sends back, and the ones that changed since the list was made are named. What an option passes, and everything else
- * in the list, is as it was when the list was made: an acceptance reads it all again.
+ * sends back, and the ones set again or ended since the list was made are named; one that could not be read then or now
+ * is not, because nobody can tell. Whether to ask for a minor's 7-day number is said as it is now too. What an option
+ * passes, and everything else about it, is as it was when the list was made: an acceptance reads it all again.
  *
  * NO OPTION IS PUT BEFORE ANOTHER. The list's own order means nothing, and the answer says so ("unordered").
  *
@@ -24,7 +25,7 @@ import { query } from './db';
 import { ForbiddenError, ValidationError } from './errors';
 import { type AskedDraft, askImprovementDraft, hidden, type ImprovementDraft, type ImprovementDraftRequest, limitRowsOf, readImprovementDraft } from './improvementDrafts';
 import { limitsGate } from './improvementGather';
-import { LIMIT_NAMES, type ImprovementLimitsResult, type LimitName, SCALE_LEVELS, type ScaleLevel, WHERE_LIMIT_IS_SET } from './improvementLimits';
+import { LIMIT_NAMES, type ImprovementLimitsResult, type LimitName, type PastLimit, SCALE_LEVELS, type ScaleLevel, WHERE_LIMIT_IS_SET } from './improvementLimits';
 import { type ImprovementLimitsReading, loadImprovementLimits } from './improvementLimitsLoader';
 import { onlyThese } from './improvementOutcomes';
 import { isGatedContactLevel, medicalRestrictionNote, type MedicalRestrictionNote } from './medicalRestrictions';
@@ -63,18 +64,20 @@ export type OptionsAnswer =
       draft: ImprovementDraft;
       athleteIsMinor: boolean;
       limits: Record<LimitName, LimitNow>;
-      /** Limits whose row is another one than when the list was made. */
+      /** Limits whose row is another one than when the list was made. The two sparring caps are one row, so they come together. */
       changed: LimitName[];
+      /** A minor's 7-day number, while none is set and an option spars or may. */
+      askFor: LimitName[];
       drills: DrillOnList[];
       gymStopRules: Array<{ id: string; text: string }>;
-      /** By option key: does any part spar. null when the contact level is not known. */
+      /** By option key: does any part spar. null when a part's contact level is not known, and no other part spars. */
       spars: Record<string, boolean | null>;
       hold: StaffHoldWarningRead;
       restriction: MedicalRestrictionNote | null | 'unreadable';
     };
 
 type Listed = { key: string; identity: { kind: 'drill' | 'workout'; lineage: string; version: number; demandLevel: ScaleLevel | null };
-  limits: { contactLevel: string | null }; workout: { steps: Array<{ drill: { lineage: string; version: number; demandLevel: ScaleLevel | null } | null }> } | null };
+  limits: { contactLevel: string | null; pastLimits: PastLimit[] }; workout: { steps: Array<{ drill: { lineage: string; version: number; demandLevel: ScaleLevel | null } | null }> } | null };
 
 function limitsNow(read: ImprovementLimitsReading): Record<LimitName, LimitNow> {
   const rows = limitRowsOf(read);
@@ -135,6 +138,16 @@ async function drillsOnList(org: string, listed: readonly Listed[]): Promise<Pic
   return { drills, gymStopRules: gym.map((rule) => ({ id: rule.universal_rule_id, text: rule.condition_text })) };
 }
 
+const SEVEN_DAYS = 'max_hard_open_sessions_per_7_days';
+/** The list keeps one contact level for an option: not known as soon as one part's is not. The parts that are known still count. */
+function sparsOf({ identity, limits, workout }: Listed, drills: readonly DrillOnList[]): boolean | null {
+  if (limits.contactLevel !== 'not_known') return isGatedContactLevel(limits.contactLevel);
+  const parts = workout ? workout.steps.flatMap((step) => step.drill ?? []) : [identity];
+  const held = parts.map((part) => drills.find((one) => one.lineage === part.lineage && one.version === part.version && one.level === part.demandLevel)?.held);
+  const past = limits.pastLimits.some((one) => one.limit === 'highest_allowed_stage' && isGatedContactLevel(one.optionLevel));
+  return past || held.some((drill) => isGatedContactLevel(drill?.contactLevel) || isGatedContactLevel(drill?.atLevel?.contactLevel)) ? true : null;
+}
+
 async function restrictionOf(organizationId: string, athleteId: string): Promise<MedicalRestrictionNote | null | 'unreadable'> {
   try {
     return await medicalRestrictionNote({ organizationId, athleteId });
@@ -152,12 +165,15 @@ async function answerFor(actor: ActorIdentity, draft: ImprovementDraft, created:
   const gate = limitsGate(read);
   if (gate.kind === 'stopped') return { kind: 'stopped', stop: gate };
   const now = limitRowsOf(read);
+  const then = draft.limitRows;
   const listed = [...(draft.list.options as Listed[]), ...(draft.list.pastALimit as Listed[])];
+  const { drills, gymStopRules } = await drillsOnList(org, listed);
+  const spars = Object.fromEntries(listed.map((option) => [option.key, sparsOf(option, drills)]));
   return {
     kind: 'listed', created, draft, athleteIsMinor: gate.athleteIsMinor, limits: limitsNow(read),
-    changed: LIMIT_NAMES.filter((name) => now[name] !== draft.limitRows[name]),
-    ...(await drillsOnList(org, listed)),
-    spars: Object.fromEntries(listed.map((option) => [option.key, option.limits.contactLevel === 'not_known' ? null : isGatedContactLevel(option.limits.contactLevel)])),
+    changed: LIMIT_NAMES.filter((name) => now[name] !== then[name] && now[name] !== 'not_read' && then[name] !== 'not_read'),
+    askFor: gate.athleteIsMinor && now[SEVEN_DAYS] === 'not_set' && Object.values(spars).some((answer) => answer !== false) ? [SEVEN_DAYS] : [],
+    drills, gymStopRules, spars,
     hold: await readStaffHoldWarning(actor.role, org, draft.athleteId),
     restriction: await restrictionOf(org, draft.athleteId),
   };

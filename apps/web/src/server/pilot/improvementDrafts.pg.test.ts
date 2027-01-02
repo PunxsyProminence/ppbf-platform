@@ -435,7 +435,7 @@ describe('the first row', () => {
     jest.spyOn(loader, 'loadImprovementGatherWithLimits').mockResolvedValue(real);
     const before = (await rowsOf(ADULT)).length;
     expect(await refusal(ask(coachA, { harderThan: { lineage: 'not-held', version: 1, demandLevel: 'A' } })))
-      .toEqual({ status: 404, code: 'DRILL_NOT_FOUND', message: 'That drill was not found.' });
+      .toEqual({ status: 404, code: 'DRILL_NOT_FOUND', message: 'That drill was not found at that level.' });
     expect((await rowsOf(ADULT)).length).toBe(before);
   });
 

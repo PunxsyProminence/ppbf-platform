@@ -17,7 +17,8 @@
  * writes nothing, the gate and then the key are looked at again before the answer (Overwatch 8260070274): a seat
  * that ended meanwhile is refused, and a draft another request saved with the key is returned in place of a stop.
  * A list that would be new is refused for a gap marked done or deferred, and for a retired behaviour name (Overwatch
- * 8299224777, 15, answer 2); one already stored comes back whatever became of either.
+ * 8299224777, 15, answer 2); one already stored comes back whatever became of either, also when another request stored
+ * it in between.
  *
  * WHAT IS STORED. The list is copied field by field from fixed key names (KEEP), so a key the gather adds later is
  * dropped, never stored, and a shape it does not know is refused. No name, stop rule or coach-set words; a limit is
@@ -253,7 +254,7 @@ const REFUSALS: Readonly<Record<string, () => Error>> = {
   pilot_improvement_drafts_live_athlete: notPermitted,
   pilot_improvement_drafts_maker_of_this_gym: notPermitted,
   pilot_improvement_drafts_gap_fk: () => new NotFoundError('That gap was not found.', 'GAP_NOT_FOUND'),
-  pilot_improvement_drafts_option_of_this_gym: () => new NotFoundError('That drill was not found.', 'DRILL_NOT_FOUND'),
+  pilot_improvement_drafts_option_of_this_gym: () => new NotFoundError('That drill was not found at that level.', 'DRILL_NOT_FOUND'),
 };
 
 /** What a new list may be asked for. A gap that is not this athlete's is the table's own refusal (REFUSALS). */
@@ -309,6 +310,9 @@ export async function askImprovementDraft(actor: ActorIdentity, request: Improve
       return inserted;
     });
   } catch (error) {
+    // Refused in words (assertAskable): another request with this key may have stored its list before that.
+    const first = error instanceof ConflictError ? await lookAgain(actor, request) : null;
+    if (first) return first;
     const { constraint } = (error ?? {}) as { constraint?: unknown };
     const refusal = typeof constraint === 'string' ? REFUSALS[constraint] : undefined;
     throw refusal ? refusal() : error;

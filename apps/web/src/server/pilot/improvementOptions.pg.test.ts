@@ -100,6 +100,7 @@ const setHeat = (athlete: string, minutes: number) => setLimit(athlete, HEAT, mi
 const setCap = async (athlete: string, stage: string | null, days: number | null) => (await sql(
   `insert into pilot.athlete_contact_caps (organization_id, cap_id, athlete_id, highest_allowed_stage, max_hard_open_sessions_per_7_days, note, set_by_account_id, set_by_role)
    values ($1, gen_random_uuid(), $2, $3, $4, '', $5, 'organization_admin') returning cap_id::text as id`, [GYM, athlete, stage, days, accountOf('organization admin')]))[0].id as string;
+const DAYS = 'max_hard_open_sessions_per_7_days';
 const HEAT = 'heat_exposure_minutes_per_session';
 const LIMITS_PAGE = '/coach/sparring-exposure#athlete-limits';
 const CAPS_PAGE = '/coach/sparring-exposure#sparring-caps';
@@ -370,7 +371,7 @@ describe('the answer', () => {
 
   test("a minor's limits in the coach's own numbers and words, each with its row, its day, who set it and where", async () => {
     const minor = await addMinor('ath-op-words');
-    await sql(`update pilot.athlete_minor_limits set set_at = '2026-11-02T18:00:00Z' where limit_id = $1::uuid`, [minor.heat]);
+    await sql(`update pilot.athlete_minor_limits set set_at = '2026-11-03T03:30:00Z' where limit_id = $1::uuid`, [minor.heat]);
     const body = await listed('coach', ask(minor.athlete));
     expect(body.athleteIsMinor).toBe(true);
     const day = expect.stringMatching(/^\d{4}-\d\d-\d\d$/);
@@ -398,7 +399,36 @@ describe('the answer', () => {
     const list = await listed('coach', ask(ATHLETE));
     const { body } = await whileAway('athlete_contact_caps', () => open('coach', list.draftId));
     const notRead = { row: 'not_read', value: null, setOn: null, setByRole: null, whereSet: CAPS_PAGE };
-    expect([body.listed, body.limits, body.changed]).toEqual([true, expect.objectContaining({ highest_allowed_stage: notRead, max_hard_open_sessions_per_7_days: notRead }), ['highest_allowed_stage', 'max_hard_open_sessions_per_7_days']]);
+    expect([body.listed, body.limits, body.changed]).toEqual([true, expect.objectContaining({ highest_allowed_stage: notRead, max_hard_open_sessions_per_7_days: notRead }), []]);
+    // Nor the other way round: whether it changed since, nobody can tell.
+    const blind = await whileAway('athlete_contact_caps', () => listed('coach', ask(ATHLETE)));
+    const later = await open('coach', blind.draftId);
+    expect([later.body.limits, later.body.changed]).toEqual([expect.objectContaining({ highest_allowed_stage: expect.objectContaining({ row: 'not_set' }) }), []]);
+  });
+
+  test("a minor's 7-day number is asked for while there is none and something spars, as it is now and not as when the list was made", async () => {
+    const { athlete } = await addMinor('ath-op-days');
+    await setCap(athlete, 'open_sparring', null);
+    const list = await listed('coach', ask(athlete));
+    const asked = async () => { const { body } = await open('coach', list.draftId); return [body.athleteIsMinor, body.askFor]; };
+    expect([list.askFor, await asked()]).toEqual([[DAYS], [true, [DAYS]]]);
+    await setCap(athlete, 'open_sparring', 3);
+    expect(await asked()).toEqual([true, []]);
+    await setCap(athlete, 'open_sparring', null);
+    expect(await asked()).toEqual([true, [DAYS]]);
+    expect((await listed('coach', ask(athlete, { harderThan: { lineage: 'jab', version: 1, demandLevel: 'A' } }))).askFor).toEqual([]);
+    await sql(`update pilot.athletes set dob = '1990-01-01' where athlete_id = $1`, [athlete]);
+    expect(await asked()).toEqual([false, []]);
+  });
+
+  test('a workout with a step typed in words: it spars when another step does, and otherwise nobody can tell', async () => {
+    await sql(`insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id) values ($1, 'bk_op_words', 'Fixture key', 'SK-OP-04', $2)`, [GYM, COACH]);
+    await addDrill('slip', { skill: 'SK-OP-04' });
+    await addDrill('round', { skill: 'SK-OP-04', contact: 'controlled_sparring', levels: { A: 'none' } });
+    await addDrill('round-at-c', { skill: 'SK-OP-04', contact: 'none', levels: { A: 'none', C: 'controlled_sparring' } });
+    for (const [name, drill, level] of [['w-slip', 'slip', 'A'], ['w-round', 'round', 'A'], ['w-at-c', 'round-at-c', 'C'], ['w-at-a', 'round-at-c', 'A']]) await addWorkout(name, name, [[null, 'Skip rope', null], [drill, null, level]]);
+    const body = await listed('coach', ask(ATHLETE, { target: { kind: 'behaviour', behaviourKey: 'bk_op_words' } }));
+    expect(['w-slip', 'w-round', 'w-at-c', 'w-at-a'].map((name) => optionOf(body, name, null)?.spars)).toEqual([null, true, true, null]);
   });
 
   test('a hold and a restriction are given, and take nothing off the list; one that could not be read is said as that', async () => {
@@ -436,10 +466,14 @@ describe('the answer', () => {
     // The warm up is on the list only as a step.
     expect([optionOf(list, 'warm', 'B'), drillOf(list, 'warm', 'B')?.held]).toEqual([undefined,
       { name: 'Warm up', contactLevel: 'light_technical', atLevel: { asks: 'Warm up asks B.', contactLevel: 'conditioned' }, stopRules: ['Stop when dizzy.'], gymStopRules: ['ust_all', 'ust_light', 'ust_contact'] }]);
-    await addDrill('hook', { version: 2, name: 'Hook, newer', skill: 'SK-OP-02', contact: 'none', levels: { A: 'none' }, stops: ['The newer rule.'] });
+    await addDrill('hook', { version: 2, name: 'Hook, newer', skill: 'SK-OP-02', contact: 'none', stops: ['The newer rule.'] });
     const { body } = await open('coach', list.draftId);
     expect([optionOf(body, 'hook', 'A')?.name, body.drills]).toEqual(['Hook', list.drills]);
     expect(drillOf(body, 'hook', 'A')).toEqual({ lineage: 'hook', version: 1, level: 'A', held: expect.objectContaining({ name: 'Hook', stopRules: ['The first rule.'], gymStopRules: ['ust_all', 'ust_light'] }) });
+    // Both versions on one list: each with its own.
+    const both = await listed('coach', ask(ATHLETE, { target: { kind: 'behaviour', behaviourKey: 'bk_op_two' }, harderThan: { lineage: 'hook', version: 1, demandLevel: 'A' } }));
+    expect((both.drills as Array<{ version: number; held: Body }>).filter((one) => one.held.name !== 'Warm up').map((one) => [one.version, one.held.name, one.held.stopRules]).sort())
+      .toEqual([[1, 'Hook', ['The first rule.']], [2, 'Hook, newer', ['The newer rule.']]]);
   });
 
   test('a drill version the gym no longer holds: said as that, with no stop rules made up for it', async () => {
@@ -567,11 +601,28 @@ describe('what it may be asked for', () => {
 
   test('a retired behaviour name: no new list; one asked for before is given again', async () => {
     await sql(`insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id) values ($1, 'bk_op_old', 'Old key', 'SK-OP-01', $2)`, [GYM, COACH]);
+    // The other gym has retired its own of the same name.
+    await sql(`insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id, status) values ($1, 'bk_op_old', 'Old key', 'SK-OP-01', $2, 'retired')`, [OTHER_GYM, accountOf('coach of the other gym')]);
     const request = ask(ATHLETE, { target: { kind: 'behaviour', behaviourKey: 'bk_op_old' } });
     const first = await listed('coach', request);
     await sql(`update pilot.behaviour_keys set status = 'retired' where behaviour_key = 'bk_op_old'`);
     expect(await nothingWritten(() => post('coach', { ...request, requestKey: `new-${randomUUID()}` }))).toEqual(refused(409, 'IMPROVEMENT_DRAFT_BEHAVIOUR_RETIRED', 'That behaviour name is retired. Nothing was saved. Pick an active one.'));
     expect(await nothingWritten(() => post('coach', request))).toEqual({ status: 200, cache: NO_STORE, body: { ...first, created: false } });
+  });
+
+  test('the same request twice at once, and the gap is closed in between: the second is given the list the first one kept', async () => {
+    const gatherer = await import('./improvementGatherLoader');
+    const real = gatherer.loadImprovementGatherWithLimits;
+    const request = ask(ATHLETE, { gapId: await addGap(ATHLETE) });
+    let first: Body = {};
+    jest.spyOn(gatherer, 'loadImprovementGatherWithLimits').mockImplementationOnce(async (...args) => {
+      const gathered = await real(...args);
+      first = await listed('coach', request);
+      await sql(`update pilot.progression_gaps set status = 'completed' where gap_id = $1`, [request.gapId]);
+      return gathered;
+    });
+    expect(await post('coach', request)).toEqual({ status: 200, cache: NO_STORE, body: { ...first, created: false } });
+    expect(await nothingWritten(() => post('coach', { ...request, requestKey: `new-${randomUUID()}` }))).toEqual(refused(409, 'IMPROVEMENT_DRAFT_GAP_NOT_OPEN'));
   });
 
   test('one request key for another request is a conflict', async () => {
