@@ -701,6 +701,15 @@ describe('a workout', () => {
     expect([audited.length, audited.filter((row) => row.includes(of.id) || row.includes(of.draftId))]).toEqual([1, []]);
   });
 
+  test("today's own audit rows name the person and the role they hold here", async () => {
+    const { of } = await ofWorkout('roles', await toBringIn('wr'), { by: 'organization admin' });
+    const before = (await sql('select coalesce(max(audit_id), 0)::text as at from pilot.audit_events'))[0].at;
+    expect((await give(of, {}, 'organization admin')).status).toBe(201);
+    // The drill brought in, the one brought up, and the workout.
+    expect(await sql('select distinct entity_type, actor_account_id, actor_role from pilot.audit_events where audit_id > $1::bigint order by 1', [before]))
+      .toEqual(['drill', 'workout_template_issue'].map((entity_type) => ({ entity_type, actor_account_id: accountOf('organization admin'), actor_role: 'organization_admin' })));
+  });
+
   /** A drill today's button can adopt: with a cue and a stop rule. */
   async function addReady(lineage: string, version = 1): Promise<string> {
     const id = await addDrill(lineage, { version, cue: 'Hands home' });
@@ -783,8 +792,12 @@ describe('a workout', () => {
     await restrict(athlete);
     await setCap(athlete, 'none', null);
     expect(await nothingWritten(() => give(of))).toEqual(expect.objectContaining({ status: 403, body: expect.objectContaining({ code: 'MEDICAL_RESTRICTION' }) }));
-    const other = await accepted(await addAthlete(`ath-is-t-${name}-other`), { option: workoutAt(`t-${name}`) });
-    expect(await give(other)).toEqual(workoutIssued(other, 2, { app_notes: { notes: expect.arrayContaining([expect.objectContaining({ key: 'no_current_physical' })]), unchecked: expect.any(Array) } }));
+    const another = await addAthlete(`ath-is-t-${name}-other`);
+    const other = await accepted(another, { option: workoutAt(`t-${name}`) });
+    const answer = await give(other);
+    expect(answer).toEqual(workoutIssued(other, 2, { app_notes: { notes: expect.arrayContaining([expect.objectContaining({ key: 'no_current_physical' })]), unchecked: expect.any(Array) } }));
+    // Each note is kept as shown with this workout.
+    expect(await sql('select distinct source_kind, source_id from pilot.app_note_events where athlete_id = $1', [another])).toEqual([{ source_kind: 'workout_issue', source_id: answer.body.workoutIssueId }]);
   });
 
   test('below sparring a restricted athlete gets it, with the restriction said and no app notes; and a changed limit is asked for first', async () => {
@@ -793,7 +806,7 @@ describe('a workout', () => {
     const cap = await setCap(athlete, 'none', null);
     const asked = await nothingWritten(() => give(of));
     expect(asked).toEqual(toConfirm({ changed: ['highest_allowed_stage'], pastLimits: [expect.objectContaining({ limit: 'highest_allowed_stage' })] }));
-    const sure = { limitRows: asked.body.limitRows, confirmations: [{ limit: 'highest_allowed_stage', answer: 'confirmed' }] };
+    const sure = { limitRows: asked.body.limitRows, confirmations: [{ limit: 'highest_allowed_stage', answer: 'confirmed' }], shownAsPassed: ['highest_allowed_stage'] };
     expect(await give(of, sure)).toEqual(workoutIssued(of, 1, { medical_restriction_note: expect.any(Object) }));
     expect(await linkOf(of)).toEqual([expect.objectContaining({ limit_rows: expect.objectContaining({ highest_allowed_stage: cap }), confirmations: sure.confirmations })]);
   });
