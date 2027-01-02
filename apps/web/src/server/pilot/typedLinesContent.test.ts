@@ -315,10 +315,14 @@ describe('lane W4-8 drills for the typed steps of the mixed templates (committed
       ].includes(labels[field]?.draft);
       // And lane CONTENT-FIX-7's (2027-01-02), on the "What to avoid" and "Corrections" it filled where a drill had none.
       const isCF7 = (field: string) => (field === 'what_bad_looks_like' || field === 'corrections') && String(labels[field]?.draft ?? '').startsWith('AI draft, lane CONTENT-FIX-7, 2027-01-02 ');
-      expect({ drill: drill.drill_id, fields: Object.keys(labels).filter((field) => !isR7(field) && !isS5(field) && !isCF7(field)).sort() }).toEqual({ drill: drill.drill_id, fields: LABELLED });
+      // And lane CONTENT-FIX-9's, which rewrote these drills' cards (contentFix9.test.ts pins which); a field it rewrote names the W4-8 mark it replaced.
+      const isCF9 = (field: string) => String(labels[field]?.draft ?? '').startsWith('AI draft, lane CONTENT-FIX-9, 2027-01-02 ');
+      const filledByCF9 = (field: string) => !LABELLED.includes(field) && isCF9(field);
+      expect({ drill: drill.drill_id, fields: Object.keys(labels).filter((field) => !isR7(field) && !isS5(field) && !isCF7(field) && !filledByCF9(field)).sort() }).toEqual({ drill: drill.drill_id, fields: LABELLED });
       for (const field of LABELLED) {
         expect(labels[field].status).toBe('INFERRED');
-        expect(labels[field].draft).toMatch(MARKER);
+        if (isCF9(field)) expect(labels[field].basis).toContain('the text it replaces was marked: AI draft, lane W4-8');
+        else expect(labels[field].draft).toMatch(MARKER);
         expect(labels[field].basis).not.toBe('');
         expect(labels[field].sources[0]).toBe(drill.source_ref);
       }

@@ -427,7 +427,9 @@ describe('the committed FT1 rows', () => {
     ];
     // Lanes CONTENT-FIX-1 and on (from 2026-12-27) rewrote the setup, purpose and levels of existing drills in plain words, labelled as AI drafts.
     // contentFix1.test.ts pins which drills and checks what changed.
-    const CF1 = /^AI draft, lane CONTENT-FIX-(?:[1-6], 2026-12-2[789]|7, 2027-01-02) /;
+    const CF1 = /^AI draft, lane CONTENT-FIX-(?:[1-6], 2026-12-2[789]|[79], 2027-01-02) /;
+    // Lane CONTENT-FIX-9 rewrote "Move on when" and "If it breaks" too (contentFix9.test.ts pins its drills).
+    const CF9 = /^AI draft, lane CONTENT-FIX-9, 2027-01-02 /;
     const CF1_FIELDS = ['corrections', 'cues', 'equipment_needed', 'execution', 'purpose', 'scale_levels', 'standard_setup', 'what_bad_looks_like', 'what_good_looks_like'];
     const laneHw = (row: Record<string, string>) => (row.name ?? '').startsWith('PPBF Home Day ') || (row.content_class ?? '').startsWith('AI DRAFT - lane HW');
     const laneW48 = (row: Record<string, string>) => (row.content_class ?? '').startsWith('AI DRAFT - lane W4-8');
@@ -454,6 +456,7 @@ describe('the committed FT1 rows', () => {
         // Drill rows only: lanes CONTENT-FIX changed no template (review R3118-C07).
         const laneCf1 = Boolean(row.drill_id) && left.some(([, label]) => CF1.test(String(label?.draft ?? '')))
           && left.every(([field, label]) => (field === 'stop_rules' && laneDc5)
+            || ((field === 'exit_condition' || field === 'correction_path') && CF9.test(String(label?.draft ?? '')))
             || (CF1_FIELDS.includes(field) && (CF1.test(String(label?.draft ?? '')) || (field === 'cues' && (laneCue || laneDc5)))));
         const labels = left.length === 0 || laneCf1 || (laneCue && leftFields === 'cues') || (laneDc5 && leftFields === dc5Fields) || laneN72 ? '' : row.field_labels;
         expect([key, labels, row.evidence, row.stage_keys]).toEqual([key, '', '', '']);

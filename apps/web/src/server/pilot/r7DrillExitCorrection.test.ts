@@ -217,7 +217,11 @@ describe('R7 drafted exit conditions and correction paths', () => {
         expect({ id: row.drill_id, column, has: label !== undefined }).toEqual({ id: row.drill_id, column, has: true });
         // Lane CONTENT-FIX-7 rewrote the correction path of one lane N72 drill, so its mark is its own (App Overwatch on #3263, item 12).
         if (row.drill_id === 'drl_5f0863db9b8293' && column === 'correction_path') expect(label.draft).toMatch(/^AI draft, lane CONTENT-FIX-7, 2027-01-02 /);
-        else expect(label.draft).toBe(campIds.has(row.drill_id) ? CAMP_DRILL_MARK : btIds.has(row.drill_id) ? BT_DRILL_MARK : n72Ids.has(row.drill_id) ? N72_DRILL_MARK : DRAFT_MARK);
+        // Lane CONTENT-FIX-9 rewrote both cells of its drills (contentFix9.test.ts pins which) and its label names the mark of the text it replaced.
+        else if (/^AI draft, lane CONTENT-FIX-9, 2027-01-02 /.test(String(label.draft ?? ''))) {
+          const before = campIds.has(row.drill_id) ? CAMP_DRILL_MARK : btIds.has(row.drill_id) ? BT_DRILL_MARK : n72Ids.has(row.drill_id) ? N72_DRILL_MARK : DRAFT_MARK;
+          expect(String((label as { basis?: unknown }).basis)).toContain(`the text it replaces was marked: ${before}`);
+        } else expect(label.draft).toBe(campIds.has(row.drill_id) ? CAMP_DRILL_MARK : btIds.has(row.drill_id) ? BT_DRILL_MARK : n72Ids.has(row.drill_id) ? N72_DRILL_MARK : DRAFT_MARK);
         expect(['INFERRED', 'UNVERIFIED']).toContain(label.status);
         const sources = label.sources as string[];
         if (label.status === 'INFERRED') expect(sources.length).toBeGreaterThan(0);
