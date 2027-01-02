@@ -4,7 +4,7 @@
 
 import { act, render, screen } from '@testing-library/react';
 
-import WallDisplay, { SESSION_STRIP_MAX, WALL_POLL_MS, WALL_STALE_MS, pickLiveSession, stripWindow, type WallSessionBlock } from './WallDisplay';
+import WallDisplay, { SESSION_STRIP_MAX, WALL_POLL_MS, WALL_ROUND_POLL_MS, WALL_STALE_MS, pickLiveSession, stripWindow, type WallSessionBlock } from './WallDisplay';
 import type { WallBoard } from '@/src/server/pilot/wallDisplay';
 
 /**
@@ -216,7 +216,12 @@ describe('the session on a paired TV', () => {
       render(<WallDisplay />);
       await settle();
       expect(screen.getByText('Session is on')).toBeTruthy();
-      await act(async () => { jest.advanceTimersByTime(WALL_POLL_MS); });
+      // Nothing on it counts, so the TV asks at the slow pace, as with no session.
+      const reads = (global.fetch as unknown as jest.Mock).mock.calls.length;
+      await act(async () => { jest.advanceTimersByTime(WALL_ROUND_POLL_MS); });
+      await settle();
+      expect(global.fetch).toHaveBeenCalledTimes(reads);
+      await act(async () => { jest.advanceTimersByTime(WALL_POLL_MS - WALL_ROUND_POLL_MS); });
       await settle();
       expect(screen.queryByText('Session is on')).toBeNull();
       expect(screen.getByText('Waiting for coach')).toBeTruthy();
