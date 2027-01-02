@@ -80,12 +80,13 @@ const CHOICES = `
     left join pilot.improvement_issues i on i.organization_id = o.organization_id and i.acceptance_id = o.row_id
    where o.organization_id = $1 and o.athlete_id = $2 and o.row_kind = 'outcome' and o.outcome = 'accepted' and o.deidentified_at is null
      and (i.acceptance_id is null or (
-       exists (select 1 from pilot.drill_assignments w
-                where w.organization_id = i.organization_id and w.status in ('assigned', 'in_progress')
-                  and (w.assignment_id = i.assignment_id or w.assignment_id in (
-                    select s.assignment_id from pilot.workout_issue_steps s where s.organization_id = i.organization_id and s.issue_id = i.workout_issue_id)))
+       (exists (select 1 from pilot.drill_assignments w
+                 where w.organization_id = i.organization_id and w.assignment_id = i.assignment_id and w.status in ('assigned', 'in_progress'))
+        or exists (select 1 from pilot.workout_issue_steps s
+                     join pilot.drill_assignments w on w.organization_id = s.organization_id and w.assignment_id = s.assignment_id
+                    where s.organization_id = i.organization_id and s.issue_id = i.workout_issue_id and w.status in ('assigned', 'in_progress')))
        and not exists (select 1 from pilot.intervention_executions e
-                        where e.organization_id = o.organization_id and e.decision_id = o.decision_id and e.status <> 'superseded')))
+                        where e.organization_id = o.organization_id and e.athlete_id = o.athlete_id and e.decision_id = o.decision_id and e.status <> 'superseded')))
    order by coalesce(d.decided_at, o.created_at) desc, o.row_id`;
 
 /** What was chosen for this athlete and not given out, and what was given out and not started. */
@@ -94,6 +95,7 @@ export async function readOpenChoices(actor: ActorIdentity, athleteId: string): 
   if (athleteId.includes('\u0000') || !(await reaches(actor, athleteId))) throw hidden();
   const org = actor.organizationId;
   const open: OpenChoices = { athleteId, notGivenOut: [], givenOut: [] };
+  const reads = new Map<string, Promise<unknown>>();
   for (const row of await query<ChoiceRow>(CHOICES, [org, athleteId, actor.accountId])) {
     const chosen: Chosen = {
       acceptanceId: row.acceptance_id, draftId: row.draft_id, gapId: row.gap_id,
@@ -109,9 +111,10 @@ export async function readOpenChoices(actor: ActorIdentity, athleteId: string): 
     // One at a time: a list can be long, and none of it is needed after its own choice is checked.
     const draft = await queryOne<{ list: StoredList }>(
       'select list from pilot.improvement_drafts where organization_id = $1 and row_id = $2::uuid', [org, row.draft_id]);
-    // Purged since the first read, and the choice with it.
     if (!draft) throw hidden();
-    open.notGivenOut.push({ ...chosen, limitRows: row.limit_rows, ...await toGiveOutToday(org, draft.list, chosen.option) });
+    open.notGivenOut.push({ ...chosen, limitRows: row.limit_rows, ...await toGiveOutToday(org, draft.list, chosen.option, reads) });
   }
+  // The checks take a while with a long list, and the athlete can be deleted, or this person's access can end, in it.
+  if (!(await reaches(actor, athleteId))) throw hidden();
   return open;
 }

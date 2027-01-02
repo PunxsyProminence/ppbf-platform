@@ -73,7 +73,8 @@ export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
     requireRole(principal, [...DECISION_LOOP_ROLES]);
-    const [draftId, athleteId] = ['draftId', 'athleteId'].map((name) => request.nextUrl.searchParams.get(name));
+    const draftId = request.nextUrl.searchParams.get('draftId');
+    const athleteId = request.nextUrl.searchParams.get('athleteId');
     if (draftId && !athleteId) {
       await assertShadowRuntimeReadiness({ requiredTables: REQUIRED_TABLES });
       return uncached(answerOf(await readOptions(principal, draftId), principal.accountId));

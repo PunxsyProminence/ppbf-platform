@@ -34,6 +34,8 @@
  * acceptance, which the final purge keeps under a token, back to a child. A workout writes those of today's button, which
  * name no acceptance.
  */
+import type { PoolClient } from 'pg';
+
 import type { ActorIdentity } from './access';
 import type { PilotRole } from './contracts';
 import { issueCoachCard } from './coachCards';
@@ -111,7 +113,8 @@ const ALLOWED: LimitAnswers = {
 };
 const SEVEN_DAYS = 'max_hard_open_sessions_per_7_days';
 
-/** Why an option cannot be given out as it was accepted. `over`: not any more, so the coach asks for a new list; otherwise it can be once the gym's own drills are seen to. */
+/** Why an option cannot be given out as it was accepted. `over`: what was accepted is not there as it was, and the way on is a new list. Otherwise: not as
+ * things stand, for a reason it names. Seeing to that may make it possible, and may make a new version, which ends it. */
 class NotToGiveOut extends ConflictError {
   constructor(readonly why: string, code: string, readonly over: boolean) {
     super(`${why} Nothing was given out.${over ? ' Ask for a new list.' : ''}`, code);
@@ -164,23 +167,39 @@ function workoutToGiveOut(list: StoredList, option: OptionIdentity, today: Optio
   return { templateId: today.templateId, listedPast: listed.limits.pastLimits.map((past) => past.limit) };
 }
 
-/** Why an accepted option cannot be given out today, in the words of the refusal; and a workout's drills nobody here has floor-tested, null when that could not be read. */
-export interface ToGiveOut { not: { why: string; code: string; over: boolean } | null; untested: string[] | null }
+/** The gym's cue rule, as it stands at today's own button. */
+async function assertHasCue(org: string, drillId: string, client?: PoolClient): Promise<void> {
+  await assertNewAssignmentMeetsCueRule(org, drillId, client)
+    .catch((error: unknown) => { throw error instanceof ConflictError && error.code === 'DRILL_CUE_REQUIRED' ? refused(error.message, error.code) : error; });
+}
+
+export interface ToGiveOut {
+  /** Why an accepted option cannot be given out today, in the words of the refusal. Null: nothing was found, and with `untested` null too, not everything was looked at. */
+  not: { why: string; code: string; over: boolean } | null;
+  /** A workout's drills nobody here has floor-tested, which nobody looks up once `not` says why. Null: its steps could not be checked. */
+  untested: string[] | null;
+}
 /**
  * For the list of what was accepted and not given out (improvementOpenChoices.ts), before a coach presses anything: the same
  * checks as below, by the same functions, so that the list and the press cannot say two things. What depends on the athlete,
- * their limits and restrictions, is asked at the press.
+ * their limits and restrictions, is asked at the press. `reads` is one request's: an option that was chosen twice is read once.
  */
-export async function toGiveOutToday(org: string, list: StoredList, option: OptionIdentity): Promise<ToGiveOut> {
+export async function toGiveOutToday(org: string, list: StoredList, option: OptionIdentity, reads: Map<string, Promise<unknown>>): Promise<ToGiveOut> {
+  const once = <T>(what: string, read: () => Promise<T>): Promise<T> => {
+    const key = JSON.stringify([what, option.kind, option.lineage, option.version, option.demandLevel]);
+    if (!reads.has(key)) reads.set(key, read());
+    return reads.get(key) as Promise<T>;
+  };
   const notFor = (error: unknown): ToGiveOut => {
     if (!(error instanceof NotToGiveOut)) throw error;
     return { not: { why: error.why, code: error.code as string, over: error.over }, untested: [] };
   };
-  const today = await optionToday(org, option);
+  const today = await once('today', () => optionToday(org, option));
   let templateId: string;
   try {
     if (option.kind === 'drill') {
-      drillToGiveOut(list, option, today);
+      const { drillId } = drillToGiveOut(list, option, today);
+      await once('cue', () => assertHasCue(org, drillId));
       return { not: null, untested: [] };
     }
     templateId = workoutToGiveOut(list, option, today).templateId;
@@ -188,7 +207,7 @@ export async function toGiveOutToday(org: string, list: StoredList, option: Opti
     return notFor(error);
   }
   // As the workout page says it before today's own button: when the plan cannot be read, no drill is said to be untested or not.
-  const plan = await planOf(org, templateId);
+  const plan = await once('plan', () => planOf(org, templateId));
   if (!plan) return { not: null, untested: null };
   if (plan.refused.length > 0) return notFor(workoutRefused(plan.refused));
   if (plan.adoptions.filter((drill) => drill.update).length !== new Set(toLock(today).bringUp).size) return notFor(gymIsPastIt());
@@ -275,7 +294,7 @@ export async function issueImprovementOption(actor: ActorIdentity, request: Issu
     const atSparringLevel = isGatedContactLevel(optionContactLevel(asPicked((today as OptionToday).contact)));
     // Before anything is asked about a limit: no answer changes either. The writers below ask all of it again.
     if (toGive.kind === 'drill') {
-      await assertNewAssignmentMeetsCueRule(org, toGive.drillId, client);
+      await assertHasCue(org, toGive.drillId, client);
       await assertDrillClearOfMedicalRestriction({ organizationId: org, athleteId, drillId: toGive.drillId, demandLevel, client });
     } else if (atSparringLevel) await assertNoMedicalRestriction({ organizationId: org, athleteId, client });
 
