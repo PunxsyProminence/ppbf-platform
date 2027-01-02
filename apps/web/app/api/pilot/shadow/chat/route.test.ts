@@ -153,6 +153,7 @@ jest.mock('@/src/server/pilot/shadowConversations', () => ({
   assertConversationAccess: jest.fn(),
   loadConversationMessages: jest.fn(),
   queueHumanReview: jest.fn(),
+  storeExchangeInTime: jest.fn(async () => null),
 }));
 
 // Only the enforcer is mocked. resolveShadowRateLimit and shadowRateLimitMessage

@@ -374,8 +374,8 @@ export interface FileShadowDisclosureParams {
  * Overwatch, 2027-01-02, issue #3013), as for the notes on a pain report
  * (painReportNotes.ts). The next message after "my coach hits me" must not go to
  * that coach either, and the chat alone does not tell: the "Ask SHADOW" tab opens
- * a new one for every message, and a first message that is stopped, gets the
- * emergency answer or gets no answer has no conversation id.
+ * a new one for every message, and the reply to a first message that is stopped,
+ * gets the emergency answer or gets no answer carries no conversation id.
  */
 async function conversationAlreadyNamedStaff(params: FileShadowDisclosureParams): Promise<boolean> {
   const row = await queryOne<{ found: boolean }>(

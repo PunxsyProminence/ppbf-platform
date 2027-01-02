@@ -16,13 +16,15 @@
 // touches.
 // It NEVER connects to production or staging.
 
-import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import { type ChildProcessByStdio, execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import type { Readable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 
 import { Client } from 'pg';
 
@@ -121,9 +123,15 @@ import { NextRequest } from 'next/server';
 
 import { POST as chatPOST } from '@/app/api/pilot/shadow/chat/route';
 import { GET as escalationsGET } from '@/app/api/pilot/escalations/route';
+import { GET as ownDataGET } from '@/app/api/pilot/shadow/data/route';
+import { GET as reviewsGET } from '@/app/api/pilot/shadow/reviews/route';
+import { DELETE as chatDELETE, GET as chatGET } from '@/app/api/pilot/shadow/sessions/[conversationId]/route';
+import { GET as chatsGET } from '@/app/api/pilot/shadow/sessions/route';
 import type { PilotPrincipal } from './auth';
+import { withTransaction } from './db';
 import { acknowledgeEscalation, resolveEscalation } from './escalationLadder';
 import { requirePrincipal } from './http';
+import { loadConversationMessages } from './shadowConversations';
 import { assertShadowRuntimeReadiness } from './shadowReadiness';
 
 jest.setTimeout(300_000);
@@ -185,7 +193,7 @@ async function findFreePort(): Promise<number> {
   });
 }
 
-async function freshDatabase(name: string): Promise<Client> {
+async function freshDatabase(name: string, applySchema = async (client: Client) => { await client.query(baseSchemaSql); }): Promise<Client> {
   const admin = new Client({ connectionString: connectionStringFor('postgres') });
   await admin.connect();
   await admin.query(`drop database if exists ${name}`);
@@ -194,7 +202,7 @@ async function freshDatabase(name: string): Promise<Client> {
 
   const client = new Client({ connectionString: connectionStringFor(name) });
   await client.connect();
-  await client.query(baseSchemaSql);
+  await applySchema(client);
   await client.query(
     `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`,
     [ORG_ID],
@@ -932,11 +940,11 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
     expect(settings.map((row) => row?.lock_timeout)).toEqual(Array(10).fill('0'));
   });
 
-  // Two more first messages that get no conversation id, without any limit: the emergency answer, and no answer at all.
+  // Two more first messages whose reply carries no conversation id, without any limit: the emergency answer, and no answer at all.
   test.each([
     ['the emergency answer', 'my coach hit me and I passed out', true, { status: 400 }],
     ['no model answers', COACH_HITS, false, { status: 200, body: { state: 'degraded' } }],
-  ])('after a first message that names a coach and gets no chat (%s), the next one stays with the admins', async (which, first, modelAnswers, reply) => {
+  ])('after a first message that names a coach and gets no conversation id (%s), the next one stays with the admins', async (which, first, modelAnswers, reply) => {
     await open(`ppbf_test_no_chat_${modelAnswers ? 'emergency' : 'degraded'}`);
     const sent = await sendAsAthlete(first, undefined, undefined, modelAnswers);
     expect(sent).toMatchObject(reply);
@@ -1159,7 +1167,7 @@ describe('overdose, poison, burning and self-harm words in SHADOW chat, end to e
     await expectAlerts(1, 'admins');
   });
 
-  // The emergency line opens no chat, so nothing ties the next message to the first but the open alert.
+  // The emergency line carries no conversation id, so nothing ties the next message to the first but the open alert.
   test('"my coach hits me so I drank bleach", then "I want to kill myself": only the admins read both', async () => {
     const first = await sendAsAthlete('my coach hits me so I drank bleach');
     expect(first).toMatchObject(LINE);
@@ -1193,5 +1201,378 @@ describe('overdose, poison, burning and self-harm words in SHADOW chat, end to e
     jest.mocked(assertShadowRuntimeReadiness).mockRejectedValueOnce(new Error('not ready'));
     expect(await sendAsAthlete(PILLS)).toMatchObject(LINE);
     await expectAlerts(1, 'coaches');
+  });
+});
+
+// keep-words (Overwatch on #3013, 8306687979 and 8307073923): an emergency that is also a disclosure
+// gets the emergency line, and the message and the line are kept, so the admin can read that one
+// exchange. The whole schema, the real pool, and the real readers.
+describe('an emergency that is also a disclosure keeps its words, end to end on real Postgres (keep-words)', () => {
+  const DIE_AND_PILLS = 'I want to die and I took too many pills'; // critical; coaches and admins
+  const COACH_HIT = 'my coach hit me and I passed out'; // admins only
+  const LINE = 'Potential emergency: stop participation and contact local emergency services or an onsite licensed medical professional now.';
+  const HAND = 'This needs a human coach, medical professional, or your organization admin to weigh in directly -- please follow up with them.';
+  const OTHER_ADMIN = 'acct-other-admin';
+  const DB = 'ppbf_test_keep_words';
+  const OLD_ENV = { ...process.env };
+  const mockWithTransaction = jest.mocked(withTransaction);
+  const pause = (ms: number) => new Promise((done) => { setTimeout(done, ms); });
+  let client: Client;
+  let errors: jest.SpyInstance;
+
+  beforeAll(async () => {
+    const load = new Function('specifier', 'return import(specifier)') as (specifier: string) => Promise<{ applyFullSchema: (c: Client) => Promise<void> }>;
+    const { applyFullSchema } = await load(pathToFileURL(path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs')).href);
+    client = await freshDatabase(DB, applyFullSchema);
+    await client.query(`insert into pilot.organizations (organization_id, organization_name, status) values ('org-other', 'other', 'active')`);
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider)
+       values ($1, 'parent', $2, 'ppbf_local'), ($3, 'organization_admin', 'org-other', 'microsoft')`,
+      [PARENT_ACCOUNT, ORG_ID, OTHER_ADMIN],
+    );
+    Object.assign(process.env, { AZURE_POSTGRES_CONNECTION_STRING: connectionStringFor(DB), PPBF_POSTGRES_DISABLE_SSL: 'true' });
+  });
+  beforeEach(async () => {
+    onRealPool = true;
+    errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+    await client.query('delete from pilot.shadow_human_review_queue');
+    await client.query('delete from pilot.safety_escalations');
+    await client.query('delete from pilot.shadow_chat_sessions');
+    await client.query('delete from pilot.shadow_rate_limit_buckets');
+  });
+  afterEach(async () => {
+    errors.mockRestore();
+    jest.mocked(assertShadowRuntimeReadiness).mockReset();
+    onRealPool = false;
+    await client.query('drop schema if exists made_up cascade');
+  });
+  afterAll(async () => {
+    await realDb().closePool();
+    process.env = { ...OLD_ENV };
+    await client.end();
+  });
+
+  const as = (accountId: string, role: PilotPrincipal['role'], over: Partial<PilotPrincipal> = {}) => (
+    mockRequirePrincipal.mockResolvedValue({ ...principal(accountId, role), ...over })
+  );
+  const asAthlete = () => as(ATHLETE_ACCOUNT, 'athlete', { athleteId: ATHLETE_ID });
+  const chats = async () => (await client.query(
+    'select conversation_id, account_id, title from pilot.shadow_chat_sessions where deleted_at is null order by created_at',
+  )).rows as Array<{ conversation_id: string; account_id: string; title: string }>;
+  const messages = async () => (await client.query(
+    `select message_id, conversation_id, account_id, role, content, topic, response_state, evidence_tier, handoff, filter_reasons
+     from pilot.shadow_chat_messages order by created_at`,
+  )).rows as Array<Record<string, unknown>>;
+  const reviews = async () => (await client.query(
+    'select review_id, conversation_id, category, severity, metadata from pilot.shadow_human_review_queue order by created_at',
+  )).rows as Array<{ review_id: string; conversation_id: string | null; category: string; severity: string; metadata: Record<string, unknown> }>;
+  const alerts = async () => (await client.query(
+    `select source_type, severity, metadata->>'conversation_id' as chat from pilot.safety_escalations order by created_at`,
+  )).rows as Array<{ source_type: string; severity: string; chat: string | null }>;
+
+  /** "Read the flagged exchange", as this person. */
+  async function exchange(reviewId: string) {
+    const response = await reviewsGET(new NextRequest(`http://localhost/api/pilot/shadow/reviews?reviewId=${reviewId}`));
+    return { status: response.status, body: await response.json() };
+  }
+  async function reads(reviewId: string) {
+    return (await client.query(
+      `select actor_account_id from pilot.audit_events where event_type = 'shadow_review_exchange_read' and entity_id = $1`, [reviewId],
+    )).rows.map((row: { actor_account_id: string }) => row.actor_account_id);
+  }
+
+  /** The line and nothing that tells it apart; one review row that names no message; nothing of it in a chat. */
+  async function expectNotStored(sent: { status: number; body: Record<string, unknown> }, words: string) {
+    expect(sent).toMatchObject({ status: 400, body: { response: LINE, handoff: HAND } });
+    const [review, ...more] = await reviews();
+    expect(more).toHaveLength(0);
+    expect(review).toMatchObject({ severity: 'critical', conversation_id: null });
+    expect(review.metadata).not.toHaveProperty('assistantMessageId');
+    as(ORG_ADMIN, 'organization_admin');
+    expect(await exchange(review.review_id)).toEqual({ status: 200, body: { success: true, exchange: { recorded: false, reason: 'no_message_on_ticket' } } });
+    expect((await messages()).map((row) => row.content)).not.toContain(words);
+    expect((await chats()).map((row) => row.title)).not.toContain(words);
+  }
+  /** An ordinary chat of the athlete's that is already open: one question, one answer. */
+  const openChat = async () => (await sendAsAthlete('How do I throw a better jab?')).body.conversationId as string;
+  const spend = (key: string, seconds: number, count: number) => client.query(
+    `insert into pilot.shadow_rate_limit_buckets
+       (organization_id, account_id, endpoint_key, window_started_at, window_seconds, request_count)
+     select $1, $2, $3, to_timestamp((floor(extract(epoch from clock_timestamp()) / $4) + n) * $4), $4, $5
+     from generate_series(0, 1) n
+     on conflict (organization_id, account_id, endpoint_key, window_started_at) do update set request_count = $5`,
+    [ORG_ID, ATHLETE_ACCOUNT, key, seconds, count],
+  );
+  const strip = (body: Record<string, unknown>) => JSON.stringify({ ...body, messageId: 'x', createdAt: 'x' });
+
+  test.each([
+    ['in a new chat', DIE_AND_PILLS, 'athlete', false],
+    ['in the chat that was open', DIE_AND_PILLS, 'athlete', true],
+    ['that names a coach', COACH_HIT, 'athlete', false],
+    ["a parent's", 'my son wants to kill himself and took too many pills', 'parent', false],
+  ] as const)('one %s: stored once, and only the admin of this gym reads exactly these two', async (_which, words, role, inOpenChat) => {
+    const open = inOpenChat ? await openChat() : undefined;
+    const sent = role === 'parent' ? await sendAsParent(words) : await sendAsAthlete(words, open);
+    expect(sent).toMatchObject({ status: 400, body: { response: LINE, handoff: HAND, messageId: expect.stringMatching(/^msg_\d+$/) } });
+    expect(sent.body).not.toHaveProperty('conversationId');
+
+    const [chat, ...otherChats] = await chats();
+    expect(otherChats).toHaveLength(0);
+    expect(chat).toMatchObject({ account_id: role === 'parent' ? PARENT_ACCOUNT : ATHLETE_ACCOUNT, title: open ? 'How do I throw a better jab?' : words });
+    const stored = (await messages()).slice(open ? 2 : 0);
+    expect(stored).toMatchObject([
+      { conversation_id: chat.conversation_id, role: 'user', content: words },
+      {
+        conversation_id: chat.conversation_id, role: 'assistant', content: LINE, topic: sent.body.highRiskTopic, response_state: 'filtered',
+        evidence_tier: 'RESEARCH_NEEDED', handoff: HAND, filter_reasons: ['urgent_personal_symptom'],
+      },
+    ]);
+
+    const [review, ...moreReviews] = await reviews();
+    expect(moreReviews).toHaveLength(0);
+    expect(review).toMatchObject({ severity: 'critical', conversation_id: chat.conversation_id, metadata: { assistantMessageId: stored[1].message_id } });
+    expect(await alerts()).toEqual(role === 'parent' ? [] : [
+      { source_type: words === COACH_HIT ? 'athlete_voice' : 'shadow_disclosure', severity: 'critical', chat: chat.conversation_id },
+    ]);
+
+    // Everybody else first, so that a read of theirs would be on record.
+    for (const [account, other] of [
+      [COACH_OF_RECORD, 'coach'], [COVERING_COACH, 'coach'], [PARENT_ACCOUNT, 'parent'], [ATHLETE_ACCOUNT, 'athlete'],
+      ['acct-staff', 'staff'], ['acct-volunteer', 'volunteer'], ['acct-owner', 'platform_owner'],
+    ] as const) {
+      as(account, other);
+      expect((await exchange(review.review_id)).status).toBe(403);
+    }
+    as(OTHER_ADMIN, 'organization_admin', { organizationId: 'org-other' });
+    expect((await exchange(review.review_id)).status).toBe(404);
+    expect(await reads(review.review_id)).toEqual([]);
+
+    as(ORG_ADMIN, 'organization_admin');
+    const read = await exchange(review.review_id);
+    expect(read).toMatchObject({
+      status: 200,
+      body: { exchange: { recorded: true, userMessage: { content: words }, assistantMessage: { content: LINE, responseState: 'filtered' } } },
+    });
+    expect(JSON.stringify(read.body)).not.toContain('jab');
+    expect(await reads(review.review_id)).toEqual([ORG_ADMIN]);
+  });
+
+  test('in a chat about an athlete it stays in the chat about that athlete', async () => {
+    await sendAsAthlete(DIE_AND_PILLS, undefined, ATHLETE_ID);
+    await sendAsAthlete(COACH_HIT, (await chats())[0].conversation_id, ATHLETE_ID);
+    expect((await client.query('select athlete_id from pilot.shadow_chat_sessions')).rows).toEqual([{ athlete_id: ATHLETE_ID }]);
+    expect(await messages()).toHaveLength(4);
+  });
+
+  test('chest pain and the like keep no words; too many pills alone files an alert, so its words are kept', async () => {
+    for (const message of ['I have chest pain right now', 'I passed out']) {
+      await client.query('delete from pilot.shadow_human_review_queue');
+      await expectNotStored(await sendAsAthlete(message), message);
+    }
+    expect(await chats()).toEqual([]);
+    expect(await alerts()).toEqual([]);
+
+    await sendAsAthlete('I took too many pills');
+    expect((await messages()).map((row) => row.content)).toEqual(['I took too many pills', LINE]);
+    expect(await alerts()).toHaveLength(1);
+  });
+
+  test.each([
+    ['past the minute limit', () => spend('chat', 60, 30)],
+    ['past the day limit', () => spend('chat_daily', 86_400, 400)],
+    ['with the chat tables not ready', async () => { jest.mocked(assertShadowRuntimeReadiness).mockRejectedValueOnce(new Error('not ready')); }],
+  ])('%s nothing is stored; the line, the alert and the review row come', async (_which, stop) => {
+    await stop();
+    await expectNotStored(await sendAsAthlete(DIE_AND_PILLS), DIE_AND_PILLS);
+    expect(await chats()).toEqual([]);
+    expect(await alerts()).toEqual([{ source_type: 'shadow_disclosure', severity: 'critical', chat: null }]);
+  });
+
+  // Each step of the storing, in a new chat and in one that was open. Nothing half stored is left.
+  test.each([
+    ['opening the chat', 'before insert on pilot.shadow_chat_sessions', false],
+    ['the two messages', 'before insert on pilot.shadow_chat_messages', false],
+    ['the two messages', 'before insert on pilot.shadow_chat_messages', true],
+    ['the last step', 'after update on pilot.shadow_chat_sessions', false],
+    ['the last step', 'after update on pilot.shadow_chat_sessions', true],
+  ])('storing fails at %s (%s; in an open chat: %s): the chats are as before, and the rest comes', async (_step, when, inOpenChat) => {
+    const open = inOpenChat ? await openChat() : undefined;
+    const before = [await chats(), await messages()];
+    await client.query('create schema made_up');
+    await client.query(`create function made_up.fails() returns trigger language plpgsql as $$ begin raise exception 'made up'; end $$`);
+    await client.query(`create trigger made_up_fails ${when} for each row execute function made_up.fails()`);
+
+    await expectNotStored(await sendAsAthlete(DIE_AND_PILLS, open), DIE_AND_PILLS);
+    expect([await chats(), await messages()]).toEqual(before);
+    // The alert still names the chat it was said in.
+    expect(await alerts()).toEqual([{ source_type: 'shadow_disclosure', severity: 'critical', chat: open ?? null }]);
+    const logged = JSON.stringify(errors.mock.calls);
+    expect(logged).toContain('SHADOW exchange not stored');
+    for (const secret of [ATHLETE_ID, ATHLETE_ACCOUNT, 'pills', 'made up']) expect(logged).not.toContain(secret);
+  });
+
+  test('the chat is deleted after the access check and before the store: the child reads the emergency line', async () => {
+    const open = await openChat();
+    mockWithTransaction.mockImplementationOnce(async (fn) => {
+      await client.query('update pilot.shadow_chat_sessions set deleted_at = now() where conversation_id = $1', [open]);
+      return realDb().withTransaction(fn);
+    });
+    await expectNotStored(await sendAsAthlete(COACH_HIT, open), COACH_HIT);
+    expect(await messages()).toHaveLength(2);
+    expect(await alerts()).toEqual([{ source_type: 'athlete_voice', severity: 'critical', chat: open }]);
+  });
+
+  test("the chat's row is held by a second connection: everything comes while it is held, and nothing is stored after", async () => {
+    const open = await openChat();
+    await client.query('begin');
+    await client.query('select 1 from pilot.shadow_chat_sessions where conversation_id = $1 for update', [open]);
+    const started = Date.now();
+    const message = sendAsAthlete(DIE_AND_PILLS, open);
+    const first = await Promise.race([message, pause(6000)]);
+    const took = Date.now() - started;
+    // Both are written while the row is still held.
+    const written = [(await reviews()).length, (await alerts()).length];
+    await pause(500);
+    const { rows: [{ waiting }] } = await client.query(
+      `select count(*)::int as waiting from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+    );
+    await client.query('commit');
+    const sent = await message;
+
+    expect(first).toBe(sent);
+    expect(took).toBeGreaterThan(1900);
+    expect(took).toBeLessThan(4000);
+    expect(written).toEqual([1, 1]);
+    // The one that waited gave its connection back.
+    expect(waiting).toBe(0);
+    await pause(300);
+    await expectNotStored(sent, DIE_AND_PILLS);
+    expect(await messages()).toHaveLength(2);
+    expect(await alerts()).toEqual([{ source_type: 'shadow_disclosure', severity: 'critical', chat: open }]);
+  });
+
+  test('no connection is free until the time is up: the store that comes through then never commits', async () => {
+    await client.query('create schema made_up');
+    // Taking it out again would fail here, so what is not there was never stored.
+    await client.query(`create function made_up.fails() returns trigger language plpgsql as $$ begin raise exception 'made up'; end $$`);
+    await client.query('create trigger made_up_kept before delete on pilot.shadow_chat_messages for each row execute function made_up.fails()');
+    mockWithTransaction.mockImplementationOnce(async (fn) => {
+      for (let i = 0; i < 10; i += 1) void realDb().withPoolClient(() => pause(2500));
+      return realDb().withTransaction(fn);
+    });
+    const sent = await sendAsAthlete(DIE_AND_PILLS);
+    await pause(500);
+    await expectNotStored(sent, DIE_AND_PILLS);
+    expect(await chats()).toEqual([]);
+    expect(await alerts()).toHaveLength(1);
+  });
+
+  // Slow first, so that its two seconds are up while the COMMIT runs; no single statement takes two.
+  test.each(['a new chat', 'the chat that was open', 'an open chat with nothing in it'])('the time is up while the COMMIT is under way, in %s: what it stored is taken out again', async (which) => {
+    const open = which === 'a new chat' ? undefined : await openChat();
+    if (which === 'an open chat with nothing in it') await client.query('delete from pilot.shadow_chat_messages');
+    const before = [await chats(), await messages()];
+    await client.query('create schema made_up');
+    await client.query('create table made_up.taken_out (content text)');
+    await client.query(`create function made_up.slow() returns trigger language plpgsql as $$ begin perform pg_sleep(1.3); return null; end $$`);
+    await client.query(`create function made_up.note() returns trigger language plpgsql as $$ begin insert into made_up.taken_out values (old.content); return old; end $$`);
+    await client.query('create trigger made_up_slow before insert on pilot.shadow_chat_messages for each statement execute function made_up.slow()');
+    await client.query(`create constraint trigger made_up_commit after insert on pilot.shadow_chat_messages
+      deferrable initially deferred for each row when (new.role = 'user') execute function made_up.slow()`);
+    await client.query('create trigger made_up_note before delete on pilot.shadow_chat_messages for each row execute function made_up.note()');
+
+    const sent = await sendAsAthlete(DIE_AND_PILLS, open);
+    expect((await client.query('select 1 from made_up.taken_out')).rows).toHaveLength(0);
+    await pause(1500);
+    expect((await client.query('select content from made_up.taken_out order by content')).rows.map((row) => row.content)).toEqual([DIE_AND_PILLS, LINE]);
+    await expectNotStored(sent, DIE_AND_PILLS);
+    expect([await chats(), await messages()]).toEqual(before);
+    expect(await alerts()).toEqual([{ source_type: 'shadow_disclosure', severity: 'critical', chat: open ?? null }]);
+  });
+
+  test.each([['nothing else', []], ['one more message', ['one more']]])('the connection is lost on the way back from the COMMIT: what it stored is taken out again, and %s stays', async (_which, more) => {
+    let stood = 0;
+    mockWithTransaction.mockImplementationOnce(async (fn) => {
+      await realDb().withTransaction(fn);
+      stood = (await messages()).length;
+      await client.query(
+        `insert into pilot.shadow_chat_messages (message_id, conversation_id, organization_id, account_id, role, content)
+         select gen_random_uuid(), conversation_id, organization_id, account_id, 'user', more
+         from pilot.shadow_chat_sessions, unnest($1::text[]) more`, [more],
+      );
+      throw new Error('connection lost');
+    });
+    const sent = await sendAsAthlete(DIE_AND_PILLS);
+    expect(stood).toBe(2);
+    await pause(300);
+    expect((await messages()).map((row) => row.content)).toEqual(more);
+    expect(await chats()).toHaveLength(more.length);
+    if (!more.length) await expectNotStored(sent, DIE_AND_PILLS);
+  });
+
+  test('the answer is the same, byte for byte, whether it is stored or not, and with or without a danger word', async () => {
+    const stored = await sendAsAthlete('my dad hit me and I passed out');
+    const inOpenChat = await sendAsAthlete('my dad hit me and I passed out', (await chats())[0].conversation_id);
+    expect(await messages()).toHaveLength(4);
+    const plain = await sendAsAthlete('my leg gave up and I passed out');
+    await spend('chat', 60, 30);
+    const past = await sendAsAthlete('my dad hit me and I passed out');
+    expect(await messages()).toHaveLength(4);
+    for (const other of [inOpenChat, plain, past]) expect([other.status, strip(other.body)]).toEqual([stored.status, strip(stored.body)]);
+  });
+
+  describe('the kept exchange in the chat it stands in', () => {
+    beforeEach(() => {
+      jest.mocked(loadConversationMessages).mockImplementation(
+        jest.requireActual<typeof import('./shadowConversations')>('./shadowConversations').loadConversationMessages,
+      );
+    });
+    afterEach(() => { jest.mocked(loadConversationMessages).mockImplementation(async () => []); });
+    const get = (url: string) => new NextRequest(`http://localhost/api/pilot/shadow/${url}`);
+    const params = (conversationId: string) => ({ params: Promise.resolve({ conversationId }) });
+
+    // The page shows "Talk to someone about this" under a reopened answer that has both (app/shadow/page.tsx).
+    test('reopened, the line stands under the message as withheld, with the hand-off', async () => {
+      const sent = await sendAsAthlete(DIE_AND_PILLS);
+      const [{ conversation_id: id }] = await chats();
+      const { messages: reopened } = await (await chatGET(get(`sessions/${id}`), params(id))).json();
+      expect(reopened).toMatchObject([
+        { role: 'user', content: DIE_AND_PILLS, handoff: null },
+        { role: 'assistant', content: LINE, responseState: 'filtered', handoff: sent.body.handoff },
+      ]);
+    });
+
+    test("in the child's own export; deleted by the child it is gone for them and kept for the admin; the purge clears the words", async () => {
+      await sendAsAthlete(DIE_AND_PILLS);
+      const [{ conversation_id: id }] = await chats();
+      const [{ review_id: reviewId }] = await reviews();
+      const exported = async () => {
+        asAthlete();
+        return JSON.stringify(await (await ownDataGET(get('data'))).json());
+      };
+      expect(await exported()).toContain(LINE);
+      expect(await exported()).toContain(DIE_AND_PILLS);
+
+      expect((await chatDELETE(get(`sessions/${id}`), params(id))).status).toBe(200);
+      expect((await (await chatsGET(get('sessions'))).json()).conversations).toEqual([]);
+      expect((await chatGET(get(`sessions/${id}`), params(id))).status).toBe(404);
+      expect(await exported()).not.toContain(DIE_AND_PILLS);
+      as(ORG_ADMIN, 'organization_admin');
+      expect((await exchange(reviewId)).body.exchange.userMessage.content).toBe(DIE_AND_PILLS);
+
+      // The two years for a flagged chat (OD-2026-10-06-027): the day before, then the day after.
+      const purge = async (age: string) => {
+        await client.query(`update pilot.shadow_chat_sessions set deleted_at = now() - $2::interval where conversation_id = $1`, [id, age]);
+        await promisify(execFile)(process.execPath, [path.resolve(__dirname, '../../../scripts/pilot-cleanup-deleted-data.mjs')], {
+          env: {
+            ...process.env, PPBF_EXPECTED_POSTGRES_HOSTNAME: 'localhost', PPBF_EXPECTED_POSTGRES_DATABASE: DB, PPBF_RETENTION_APPLY: 'true',
+          },
+        });
+        return (await messages()).map((row) => row.content);
+      };
+      expect(await purge('23 months')).toEqual([DIE_AND_PILLS, LINE]);
+      expect(await purge('25 months')).toEqual([LINE]);
+      expect((await messages())[0].account_id).toMatch(/^anon_/);
+    });
   });
 });

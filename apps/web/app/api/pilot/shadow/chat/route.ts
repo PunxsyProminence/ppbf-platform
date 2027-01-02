@@ -58,6 +58,7 @@ import {
   loadConversationMessages,
   queueHumanReview,
   resolveConversation,
+  storeExchangeInTime,
 } from '@/src/server/pilot/shadowConversations';
 import {
   consumeShadowReviewSlot,
@@ -1112,7 +1113,7 @@ async function handleShadowChat(
       atExit.fileDisclosureEscalation = () => fileShadowDisclosureEscalation({
         organizationId,
         athleteId: principal.athleteId,
-        conversationId: requestRiskState.conversationId ?? null,
+        conversationId: requestRiskState.conversationId ?? requestedConversationId ?? null,
         disclosure: shadowDisclosure,
       });
     }
@@ -1150,6 +1151,36 @@ async function handleShadowChat(
     // contract has been reintroduced as a per-branch reminder, which is the
     // thing that decayed three times.
     const respondWithSafetyBoundary = async (): Promise<NextResponse<ShadowChatResponse>> => {
+      const response = requestValidation.error || 'Request validation failed';
+      const handoff = resolveHandoff({ requiresHumanReview: true, topic: requestValidation.topic });
+      // THE WORDS ARE KEPT WHEN THE MESSAGE IS ALSO A DISCLOSURE (Overwatch on
+      // #3013, 2027-01-02), so that the admin can read the one exchange the
+      // review row names. Refused and a disclosure means an emergency: every
+      // other refusal of one is answered (markShadowDisclosure). Chest pain and
+      // the like alone store nothing, nor does a message a chat limit or the
+      // readiness check stopped. The answer is the same whether it is stored or
+      // not, and carries no conversation id: a difference that only these
+      // messages make would tell whoever is beside the child.
+      if (shadowDisclosure && insideChatLimits) {
+        const stored = await storeExchangeInTime({
+          actor: principal,
+          conversationId: requestedConversationId,
+          athleteId,
+          sessionType,
+          userMessage: message,
+          assistantMessage: response,
+          topic: requestValidation.topic ?? 'general',
+          responseState: 'filtered',
+          evidenceTier: 'RESEARCH_NEEDED',
+          handoff,
+          filterReasons: requestValidation.classification ? [requestValidation.classification] : [],
+        });
+        // Not stored: the review row names no message, and no chat either. With
+        // the chat's id its insert waits for the same row the storing may have
+        // waited for, and so would the person and the alert.
+        requestRiskState.conversationId = stored?.conversationId;
+        requestRiskState.metadata = { ...requestRiskState.metadata, assistantMessageId: stored?.assistantMessageId };
+      }
       const messageId = `msg_${Date.now()}`;
       // The review row for this request is its request-risk row, written when
       // the request finishes (see POST). Main wrote it here; the ticket is the
@@ -1159,14 +1190,14 @@ async function handleShadowChat(
         {
           success: false,
           state: 'filtered',
-          response: requestValidation.error || 'Request validation failed',
+          response,
           messageId,
           createdAt: new Date().toISOString(),
           filtered: true,
           requiresHumanReview: true,
           highRiskTopic: requestValidation.topic,
           evidenceTier: 'RESEARCH_NEEDED',
-          handoff: resolveHandoff({ requiresHumanReview: true, topic: requestValidation.topic }),
+          handoff,
           tier: effectiveTier,
           complexity: classification.complexity,
           error: requestValidation.error,
