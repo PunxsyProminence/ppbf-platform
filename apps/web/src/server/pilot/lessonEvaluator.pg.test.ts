@@ -1201,7 +1201,8 @@ describe('with both holds out of the way: what is saved, and the next night from
         expect(await saveAt(of, 53, { dryRun: true })).toMatchObject({ answers: { looked: 1, NO_LOOK_YET: 1 } });
         await db.query("update pilot.intervention_outcome_reviews set status = 'superseded' where execution_id = $1", [lessonOf(of)]);
         expect(await saveAt(of, 53, { dryRun: true })).toMatchObject({ answers: { review_missing: 1, NO_LOOK_YET: 1 } });
-        // Where nothing can be judged, both are counted, the one with a row and the one without, and none that begins later.
+        // Where nothing can be judged, both are counted, the one with a row and the one without, and none that begins later or is on another behaviour.
+        await execution(of, `elsewhere-${of.athleteId}`, { protocol_id: await protocol(of, 'another_behaviour') });
         await execution(of, `later-${of.athleteId}`, { actual_start: at(54), actual_end: null, status: 'in_progress', adherence: 'unknown' });
         await db.query("update pilot.behaviour_keys set improvement_direction = 'increase' where organization_id = $1 and behaviour_key = $2", [org, of.behaviourKey]);
         expect((await saveAt(of, 53, { dryRun: true })).answers).toEqual({ BETTER_IS_NOT_LESS_OFTEN: 2 });
