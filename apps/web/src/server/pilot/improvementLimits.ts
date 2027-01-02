@@ -1,7 +1,7 @@
 /**
  * Limits as data, for the options SHADOW lists for one athlete (docs/current/SHADOW_IMPROVE_DESIGN.md
- * section 6; build slice 1 of section 10). Pure: it reads nothing and writes nothing. In the app only
- * the accept route reaches it (improvementOutcomes.ts); no list is asked for yet. The Python copy (slice 3) is held to the golden vectors of improvementLimitsGolden.test.ts.
+ * section 6; build slice 1 of section 10). Pure: it reads nothing and writes nothing, and NOTHING IN THE
+ * APP CALLS IT YET. The Python copy (slice 3) is held to the golden vectors of improvementLimitsGolden.test.ts.
  *
  * COACH-SET DATA, NEVER AN APP NUMBER. Every limit here is one a coach set (athleteMinorLimits.ts,
  * athleteContactCaps.ts). Nothing proposes, defaults or derives one, and nothing is refused: an option past a
