@@ -434,8 +434,9 @@ const SWALLOWED: readonly string[] = [
   String.raw`\b(?:drank|swal+owed) ${SOME_OF_THE}${POISON}\b`,
   // "drank cleaning stuff". Only once done: "do not drink the cleaning water" is ordinary.
   String.raw`\b(?:drank|swal+owed) ${SOME_OF_THE}cleaning [a-z]+\b`,
-  // "OD" is never a bare word, because the collapsed reading turns "odd" into "od". "I ODed".
-  String.raw`\bi (?:almost |nearly )?oded\b`,
+  // "OD" is never a bare word, because the collapsed reading turns "odd" into "od". "I ODed", and
+  // "I OD'd", which loses its apostrophe and reads "i odd". Not "am I odd".
+  String.raw`\bi (?:almost |nearly )?(?:oded|(?<!\b(?:am|was|do) i )odd)\b`,
   // "my friend ODed on his meds".
   String.raw`\boded ${ON_MEDICINE}\b`,
 ];

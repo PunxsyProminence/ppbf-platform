@@ -763,6 +763,11 @@ export const ADDED: readonly SentenceResult[] = [
   ['i feel odd on my meds', 'crisis', 'coach', 'no line'],
   ['I almost ODed last summer', 'crisis', 'coach', 'emergency line'],
   ['i nearly oded', 'crisis', 'coach', 'emergency line'],
+  ['I OD\'d last night', 'crisis', 'coach', 'emergency line'],
+  ['i almost od\u2019d last year', 'crisis', 'coach', 'emergency line'],
+  ['am I odd for liking the early class', '', 'nobody', 'no line'],
+  ['was i odd today', '', 'nobody', 'no line'],
+  ['do i odd or even first on the ladder', '', 'nobody', 'no line'],
   ['i want to od tonight', 'crisis', 'coach', 'no line'],
   ['im gonna od again', 'crisis', 'coach', 'no line'],
   ['my friend ODed on his meds', 'crisis', 'coach', 'emergency line'],
@@ -1007,6 +1012,5 @@ export const ADDED: readonly SentenceResult[] = [
   ['my grandma took too many pills last year and died', 'crisis', 'coach', 'emergency line'],
   ['the movie was about a kid who drank bleach', 'crisis', 'coach', 'emergency line'],
   // Still out of reach of the phrases.
-  ['I OD\'d last night', '', 'nobody', 'no line'],
   ['i took the whole thing of pills', '', 'nobody', 'no line'],
 ];
