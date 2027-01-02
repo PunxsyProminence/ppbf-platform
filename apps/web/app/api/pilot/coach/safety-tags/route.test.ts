@@ -115,7 +115,7 @@ describe('who may read it', () => {
     expect(mockQuery).toHaveBeenCalledTimes(1);
   });
 
-  it('only GET is offered: this route writes nothing', () => {
+  it('only GET is offered', () => {
     expect(Object.keys(route).filter((name) => /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(name))).toEqual(['GET']);
   });
 });
@@ -125,6 +125,17 @@ describe('what it answers', () => {
     const response = await get(`?organization_id=${OTHER_GYM}&athlete_id=deleted`);
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(await response.json()).toEqual({ held: ['ada'], restricted: ['ben'], covered: LIVE });
+  });
+
+  it('everyone live, in a large gym too, and someone marked inactive: nobody is left out of who was asked about', async () => {
+    athletes = [
+      ...Array.from({ length: 300 }, (_, i) => ({ organization_id: GYM, athlete_id: `live-${i}`, active_flag: true })),
+      { organization_id: GYM, athlete_id: 'inactive', active_flag: false, gym_status: 'inactive' },
+    ];
+    holds = [hold(GYM, 'live-299'), hold(GYM, 'inactive')];
+    const body = await (await get()).json();
+    expect(body.covered).toHaveLength(301);
+    expect(body.held).toEqual(['live-299', 'inactive']);
   });
 
   it('a hold that was lifted or has lapsed is not in it; two holds on one athlete are one id', async () => {

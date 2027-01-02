@@ -30,6 +30,8 @@ import { prepareSaveQueue, saveQueueGeneration, subscribeSaveQueue } from '@/src
 const TAGS_REREAD_MS = 30_000;
 /** An answer later than this is not waited for: the screen says it could not check. */
 export const TAGS_WAIT_MS = 10_000;
+/** Older than this when a read starts (a tablet waking up), the last answer no longer speaks for now. */
+const TAGS_OLD_MS = 60_000;
 
 interface ListRead {
   /** Who the last good read named; null before one. */
@@ -125,8 +127,9 @@ export function useGymSafetyTags(listed: readonly string[]): SafetyTags {
 /** `everyone`: whom the answer speaks for, as the line over the names says it. */
 function useTagsRead(path: string, classId: string | null, everyone: string, listed: readonly string[]): SafetyTags {
   const [state, setState] = useState<(TagsRead & { path: string; classId: string | null }) | null>(null);
-  // Someone joined, or the run or class changed, and no answer has landed or failed since.
+  // Someone joined, the run or class changed, or the last answer grew old, and none has landed or failed since.
   const [waiting, setWaiting] = useState(false);
+  const lastAnswer = useRef<number | null>(null);
   const [asked, setAsked] = useState({ path, classId });
   if (asked.path !== path || asked.classId !== classId) {
     setAsked({ path, classId });
@@ -134,6 +137,9 @@ function useTagsRead(path: string, classId: string | null, everyone: string, lis
   }
 
   const read = useCallback(async (signal: AbortSignal) => {
+    // "Checked at 5:18 PM" has no date: after a night asleep it must not stand while the new read is out.
+    const age = lastAnswer.current === null ? 0 : Date.now() - lastAnswer.current;
+    if (!(age >= 0 && age <= TAGS_OLD_MS)) setWaiting(true);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let answer: { held?: unknown; restricted?: unknown; covered?: unknown } | null = null;
     try {
@@ -149,6 +155,7 @@ function useTagsRead(path: string, classId: string | null, everyone: string, lis
       clearTimeout(timer);
     }
     if (signal.aborted) return;
+    lastAnswer.current = Date.now();
     setWaiting(false);
     setState((current) => {
       const last = current?.path === path && current.classId === classId ? current : NOTHING_READ;

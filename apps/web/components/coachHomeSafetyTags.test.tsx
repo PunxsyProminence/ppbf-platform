@@ -63,6 +63,11 @@ afterEach(() => { cleanup(); jest.useRealTimers(); });
 const settle = (ms = 0) => act(async () => { await jest.advanceTimersByTimeAsync(ms); });
 const strip = () => screen.getByRole('group', { name: 'Who must not spar or have contact' });
 const names = () => [...document.querySelectorAll('.cb-tag, .tag')].map((one) => one.getAttribute('aria-label'));
+/** What the eye gets: every face of a tag, as the old look's card has one for Here and one for not here. */
+const faces = (name: string) => [...document.querySelectorAll('.cb-tag, .tag')].filter((one) => one.getAttribute('aria-label')?.startsWith(name)).flatMap((one) => {
+  const sides = [...one.querySelectorAll('.cb-tag__front, .cb-tag__back')];
+  return (sides.length ? sides : [one]).map((side) => side.textContent);
+});
 const tagReads = () => server.sent.filter((one) => one.endsWith('/coach/safety-tags')).length;
 
 const CHECKING = 'Checking training holds and medical restrictions…';
@@ -94,6 +99,12 @@ describe.each(['old', 'new'] as const)('the coach home in the %s look', (look) =
       'Ada Sample, Here, No sparring, Training hold, your call', 'Nia New, Here, No sparring',
       'Ben Sample, No mark yet, Training hold, your call', 'Cy Sample, No mark yet',
     ]);
+    // The same words on the tag itself, on whichever face is showing.
+    expect(faces('Ada Sample')).toHaveLength(look === 'old' ? 2 : 1);
+    for (const face of faces('Ada Sample')) expect(face).toMatch(/▲\u00a0No sparring.*‖\u00a0Training hold, your call/);
+    for (const face of faces('Nia New')) expect(face).toContain('▲\u00a0No sparring');
+    for (const face of faces('Ben Sample')) expect(face).toContain('‖\u00a0Training hold, your call');
+    for (const face of faces('Cy Sample')) expect(face).not.toMatch(/sparring|hold/i);
     says(checked());
   });
 
@@ -146,6 +157,29 @@ describe.each(['old', 'new'] as const)('the coach home in the %s look', (look) =
     act(() => { window.dispatchEvent(new Event('focus')); });
     await settle();
     expect(tagReads()).toBe(before + 1);
+  });
+
+  it('after a night asleep, last night\'s time never stands while the new read is out', async () => {
+    await open();
+    const shown = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await settle(30_000);
+    says(checked());
+    jest.setSystemTime(NOW + 12 * 3_600_000);
+    server.tags = 'hangs';
+    shown.mockRestore();
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await settle();
+    says(CHECKING + SEE);
+    await settle(TAGS_WAIT_MS);
+    expect(strip()).toHaveTextContent('Holds and medical restrictions could not be checked just now.');
+    for (const label of names()) expect(label).toContain('Holds and restrictions not read');
+  });
+
+  it('a read on time keeps the line as it is: no "Checking" every thirty seconds', async () => {
+    await open();
+    server.tags = 'hangs';
+    await settle(30_500);
+    says(checked());
   });
 
   it('someone new on the floor: "Checking" until they are read, and they are never drawn as clear', async () => {

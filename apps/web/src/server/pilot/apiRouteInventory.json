@@ -6043,7 +6043,7 @@
       "admin"
     ],
     "athleteData": true,
-    "writes": false,
+    "writes": true,
     "coachReachRule": "applied",
     "missingGate": false,
     "looksWrong": "",
