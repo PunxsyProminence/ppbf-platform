@@ -868,13 +868,17 @@ describe('a lesson that was ever given a label is watched on while no review of 
     expect(judged({ ...night, executions: [lesson({ review: null })], everLabelled: new Map([['lesson-2', null]]) })[0].takeBacks).toEqual([]);
   });
 
-  test('one that was reopened has no end, and is judged with the last one it had', () => {
+  test('one that was reopened, and closed again on another end, is judged with the end its label was given on', () => {
     // Given over five days, and the fault was seen once in them, in the setting it was given in.
     const gymReadings = [...PAIR, ...FAULTS, ...session(35, 1), ...CLEAR.filter((row) => row.session_key !== 'athlete-1/35'), ...session(53, 6), ...session(56, 6)];
     const [reviewed] = judged({ ...night, gymReadings, executions: [lesson({ endedAt: at(36) })] });
     expect(reviewed).toMatchObject({ watch: { standing: 'taken_back' }, takeBacks: [{ sessionId: 'athlete-1/53' }, { sessionId: 'athlete-1/56' }] });
-    const reopened = (lastEnd: string | null) => judged({ ...night, gymReadings, executions: [lesson({ endedAt: null, review: null })], everLabelled: new Map([['lesson-1', lastEnd]]) })[0];
+    const reopened = (labelledEnd: string | null, endedAt: string | null = null, startedAt = at(32)) => (
+      judged({ ...night, gymReadings, executions: [lesson({ startedAt, endedAt, review: null })], everLabelled: new Map([['lesson-1', labelledEnd]]) })[0]);
     expect(reopened(at(36))).toEqual({ ...reopened(null), takeBacks: reviewed.takeBacks });
+    // Closed on the screen its end is that moment, after the look. An end from before its corrected start is not its end: it keeps its own.
+    expect([reopened(at(36), at(51)).takeBacks, reopened(null, at(51)).takeBacks]).toEqual([reviewed.takeBacks, []]);
+    expect(reopened(at(31), at(36)).takeBacks).toEqual(reviewed.takeBacks);
     // The label step has that end too: its follow-ups are counted from it, and one of them can take a label back as well.
     watches.mockClear();
     reopened(at(36));

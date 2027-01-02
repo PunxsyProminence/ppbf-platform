@@ -46,7 +46,6 @@ interface ExecutionRow {
   behaviour_key: string | null;
   actual_start: Date | string | null;
   actual_end: Date | string | null;
-  last_end: Date | string | null;
   adherence: InterventionAdherence;
   pattern_snapshot_id: string | null;
   established: boolean;
@@ -54,9 +53,8 @@ interface ExecutionRow {
   established_calibration_bar: string | null;
 }
 
-/** An execution, with the bars its pattern snapshot was saved under when that one says `established`, and the last end any version of it had. */
+/** An execution, with the bars its pattern snapshot was saved under when that one says `established`. */
 interface ReadExecution extends LessonExecution {
-  readonly lastEndedAt: string | null;
   readonly establishedUnder: Pick<LessonBarIds, 'pattern' | 'calibration'> | null;
 }
 
@@ -66,6 +64,8 @@ interface SavedLesson {
   readonly executionId: string;
   readonly onThisBehaviour: boolean;
   readonly labelled: boolean;
+  /** The end the lesson had when it was last given a label. */
+  readonly labelledEnd: string | null;
   readonly judgedUnder: LessonBarIds;
   readonly patternEstablishedWhenBegun: boolean;
   readonly takeBacks: readonly LessonTakeBack[];
@@ -94,9 +94,7 @@ async function readExecutions({ organizationId, athleteId, behaviourKey, reviewP
     `select e.execution_id, e.protocol_id, p.behaviour_key, e.actual_start, e.actual_end, e.adherence,
             pilot.knowledge_ladder_snapshot_when_begun(e.organization_id, e.execution_id)::text as pattern_snapshot_id,
             pilot.knowledge_ladder_established_when_begun(e.organization_id, e.execution_id) as established,
-            s.policy_id::text as established_pattern_bar, s.calibration_policy_id::text as established_calibration_bar,
-            (select v.actual_end from pilot.intervention_executions v
-              where v.organization_id = e.organization_id and v.lineage_id = e.lineage_id and v.actual_end is not null order by v.version desc limit 1) as last_end
+            s.policy_id::text as established_pattern_bar, s.calibration_policy_id::text as established_calibration_bar
        from pilot.intervention_executions e
        join pilot.intervention_protocols p on p.organization_id = e.organization_id and p.protocol_id = e.protocol_id
        left join pilot.knowledge_ladder_snapshots s on s.organization_id = e.organization_id and s.tier = 'established'
@@ -114,7 +112,7 @@ async function readExecutions({ organizationId, athleteId, behaviourKey, reviewP
     if (!inputs) throw new Error('LESSON_EXECUTION_NOT_IN_ITS_OWN_SNAPSHOT');
     executions.push({
       executionId: row.execution_id, protocolId: row.protocol_id, behaviourKey: row.behaviour_key,
-      startedAt: ledgerTime(row.actual_start), endedAt: ledgerTime(row.actual_end), lastEndedAt: ledgerTime(row.last_end), adherence: row.adherence,
+      startedAt: ledgerTime(row.actual_start), endedAt: ledgerTime(row.actual_end), adherence: row.adherence,
       inputs, patternSnapshotId: row.pattern_snapshot_id, patternEstablishedWhenBegun: row.established,
       establishedUnder: row.established_pattern_bar === null ? null : { pattern: row.established_pattern_bar, calibration: row.established_calibration_bar },
     });
@@ -128,8 +126,14 @@ async function readExecutions({ organizationId, athleteId, behaviourKey, reviewP
  * lesson (a fork) are read as the later one, or as the one that was given a label, with the take-backs of both.
  */
 async function readSaved({ organizationId, athleteId, behaviourKey, reviewPoint }: LessonSubject): Promise<SavedLesson[]> {
-  const rows = await query<{ execution_id: string; on_this_behaviour: boolean; stored: Omit<CurrentRow, 'evaluation'> & { evaluation: unknown } }>(
-    `select coalesce(c.execution_id, s.intervention_id) as execution_id, c.execution_id is not null as on_this_behaviour, jsonb_build_object(
+  const rows = await query<{ execution_id: string; on_this_behaviour: boolean; labelled_end: Date | string | null; stored: Omit<CurrentRow, 'evaluation'> & { evaluation: unknown } }>(
+    `select coalesce(c.execution_id, s.intervention_id) as execution_id, c.execution_id is not null as on_this_behaviour,
+            (select v.actual_end from pilot.knowledge_ladder_snapshots l
+               join pilot.intervention_executions v on v.organization_id = l.organization_id and v.execution_id = l.intervention_id
+              where l.organization_id = $1 and l.athlete_id = $2 and l.behaviour_key = $3 and l.policy_kind = 'athlete_lesson' and l.lesson_label is not null
+                and v.lineage_id = e.lineage_id
+              order by l.ladder_sequence desc limit 1) as labelled_end,
+            jsonb_build_object(
               'snapshotId', s.snapshot_id, 'later', s.evidence_cutoff > $4::timestamptz, 'policyId', s.policy_id, 'policyVersion', s.policy_version,
               'calibrationPolicyId', s.calibration_policy_id, 'calibrationPolicyVersion', s.calibration_policy_version, 'algorithmVersion', s.algorithm_version,
               'admittedObservationIds', s.admitted_observation_ids, 'tier', s.tier, 'evaluation', s.evaluation,
@@ -148,12 +152,12 @@ async function readSaved({ organizationId, athleteId, behaviourKey, reviewPoint 
     [organizationId, athleteId, behaviourKey, ladderCutoff(reviewPoint)],
   );
   const saved = new Map<string, SavedLesson>();
-  for (const { execution_id: executionId, on_this_behaviour: onThisBehaviour, stored: { evaluation, ...stored } } of rows) {
+  for (const { execution_id: executionId, on_this_behaviour: onThisBehaviour, labelled_end: labelledEnd, stored: { evaluation, ...stored } } of rows) {
     assertLessonEvaluation(evaluation);
     const earlier = saved.get(executionId);
     const { labelled, judgedUnder, patternEstablishedWhenBegun } = earlier?.labelled && !evaluation.labelled ? earlier : evaluation;
     saved.set(executionId, {
-      executionId, onThisBehaviour, labelled, judgedUnder, patternEstablishedWhenBegun,
+      executionId, onThisBehaviour, labelled, labelledEnd: ledgerTime(labelledEnd), judgedUnder, patternEstablishedWhenBegun,
       takeBacks: earlier ? takeBacksTogether([...earlier.takeBacks, ...evaluation.takeBacks], [], []) : evaluation.takeBacks,
       current: [...(earlier?.current ?? []), { ...stored, evaluation }],
     });
@@ -200,6 +204,7 @@ export async function readLessonRecord(client: PoolClient, subject: LessonSubjec
     const labelled = saved.some((each) => each.labelled);
     const empty: ReadRecord = {
       ...bare, saved, savedTakeBacks: new Map(saved.map((each) => [each.executionId, each.takeBacks])),
+      everLabelled: new Map(saved.filter((each) => each.labelled).map((each) => [each.executionId, each.labelledEnd])),
       everyPolicy: labelled ? await listLearningPolicies(organizationId) : [],
     };
     // A bar that is refused stops no lesson that keeps an earlier one.
@@ -214,9 +219,7 @@ export async function readLessonRecord(client: PoolClient, subject: LessonSubjec
       [organizationId, athleteId, behaviourKey],
     );
     return {
-      ...empty, executions, everLabelled: new Map(executions.filter(({ executionId }) => saved.some((each) => each.executionId === executionId && each.labelled))
-        .map(({ executionId, lastEndedAt }) => [executionId, lastEndedAt])),
-      firstEstablishedCutoff: isoOrNull(first?.evidence_cutoff),
+      ...empty, executions, firstEstablishedCutoff: isoOrNull(first?.evidence_cutoff),
       visitDays: await readVisitDays(subject, executions),
       gymReadings: await readBehaviourReadingsWithReplaced(client, organizationId, behaviourKey),
     };

@@ -1005,29 +1005,45 @@ describe('with both holds out of the way: what is saved, and the next night from
       expect((await rowsOf(of)).map(({ label, current, evaluation }) => [label, current, evaluation.standing])).toEqual([['improved_after', false, 'standing'], [null, true, 'taken_back']]);
     });
 
-    test.each([false, true])('a relapse in a reopened lesson is kept: its label does not stand again when the coach who marked it no longer counts (8305699818); a bar replaced since: %s', async (replaced) => {
+    test.each([
+      ['it is still being given', { status: 'in_progress', actual_end: null }, false], ['it is, and a bar was replaced since', { status: 'in_progress', actual_end: null }, true],
+      ['it was closed on the screen, which made that moment its end', { actual_end: at(51) }, false],
+    ])('a relapse in a reopened lesson is kept: its label does not stand again when the coach who marked it no longer counts (8305699818); %s', async (_name, over, replaced) => {
       const { of, org } = await worked();
       // Given over five days, and the fault was seen once in them, in the setting it was given in.
       await db.query('update pilot.intervention_executions set actual_end = $2 where execution_id = $1', [lessonOf(of), at(36)]);
       await db.query("update pilot.behaviour_observations set polarity = 'occurrence' where organization_id = $1 and athlete_id = $2 and observed_at = $3", [org, of.athleteId, at(35)]);
-      await saveAt(of, 50);
+      expect(await saveAt(of, 50)).toEqual(saved({}));
       expect((await rowsOf(of))[0].label).toBe('improved_after');
       if (replaced) await ratify(org, 'calibration');
-      // As interventionExecutions.ts reopens one: a new version with no end, and its review retired. Then closed with its true end, and reviewed again.
-      const reopened = await corrected(of, { status: 'in_progress', actual_end: null });
+      // A label of its own from before that one, and one of another lesson from after it, each on another end and neither current: its first row and its last.
+      for (const [id, lineage, sequence] of [['first', `lineage-${lessonOf(of)}`, -1000], ['another', 'another', 1000]] as const) {
+        await execution(of, `${id}-${of.athleteId}`, { lineage_id: lineage, status: 'superseded', actual_end: at(34) });
+        await db.query(
+          `with copy as (insert into pilot.knowledge_ladder_snapshots overriding system value
+             select (jsonb_populate_record(s, jsonb_build_object('snapshot_id', gen_random_uuid(), 'intervention_id', $3::text, 'ladder_sequence', s.ladder_sequence + $4::int))).*
+               from pilot.knowledge_ladder_snapshots s where s.organization_id = $1 and s.intervention_id = $2 returning organization_id, snapshot_id)
+           insert into pilot.knowledge_ladder_supersessions (organization_id, superseded_snapshot_id, superseding_snapshot_id) select organization_id, snapshot_id, gen_random_uuid() from copy`,
+          [org, lessonOf(of), `${id}-${of.athleteId}`, sequence]);
+      }
+      // As interventionExecutions.ts reopens one: a new version with no end, and its review retired. Then closed, given its true end, and reviewed again.
+      const reopened = await corrected(of, over);
       const review = (status: string) => db.query('update pilot.intervention_outcome_reviews set status = $2 where execution_id = $1', [reopened, status]);
       await review('superseded');
       await relapseOneCoachSaw(of);
-      expect(await saveAt(of, 60)).toEqual(saved({}));
-      const waiting = (await rowsOf(of))[1];
-      expect(waiting).toMatchObject({ label: null, evaluation: { standing: 'not_answered', reasons: ['REVIEW_MISSING'], look: null, takenBack: [], alsoWithheld: [] } });
-      expect(waiting.evaluation.takeBacks.map(({ sessionId }) => sessionId)).toEqual([52, 55, 59].map((day) => `day:${dayOf(day)}`));
+      // The second of these nights goes on from the first one's row, which names the version that was reopened.
+      for (const day of [57, 60]) expect(await saveAt(of, day)).toEqual(saved({}));
+      const [, , first, waiting] = await rowsOf(of);
+      for (const [row, days] of [[first, [52, 55]], [waiting, [52, 55, 59]]] as const) {
+        expect(row).toMatchObject({ label: null, evaluation: { standing: 'not_answered', reasons: ['REVIEW_MISSING'], look: null, takenBack: [], alsoWithheld: [] } });
+        expect(row.evaluation.takeBacks.map(({ sessionId }) => sessionId)).toEqual(days.map((day) => `day:${dayOf(day)}`));
+      }
       expect(await saveAt(of, 60)).toEqual(saved({ outcome: 'unchanged', rows: 0 }));
       await teammateGone(of.organizationId);
       await db.query("update pilot.intervention_executions set status = 'completed', actual_end = $2 where execution_id = $1", [reopened, at(36)]);
       await review('active');
       expect(await saveAt(of, 61)).toEqual(saved({}));
-      expect((await rowsOf(of))[2]).toMatchObject({ label: null, current: true, evaluation: { standing: 'taken_back', takeBacks: waiting.evaluation.takeBacks } });
+      expect((await rowsOf(of))[4]).toMatchObject({ label: null, current: true, evaluation: { standing: 'taken_back', takeBacks: waiting.evaluation.takeBacks } });
     });
 
     test('a lesson that never had a label is not watched on while its review is missing, whatever its row holds', async () => {
