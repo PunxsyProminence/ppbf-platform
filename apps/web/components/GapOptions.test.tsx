@@ -75,6 +75,14 @@ test('nothing is asked until a target is picked and the button pressed; then one
   expect([status(), shown(), button().getAttribute('aria-disabled')]).toEqual(['The list is below.', ['Able', 'Zig'], 'false']);
 });
 
+test('two clicks before the card has drawn again: the first request is stopped, so only one answer can ever be shown', async () => {
+  card();
+  await pick('energy');
+  await act(async () => { button().click(); button().click(); });
+  expect(asked.slice(0, -1).map(({ signal }) => signal.aborted)).toEqual(asked.slice(0, -1).map(() => true));
+  expect([asked.at(-1)!.signal.aborted, new Set(asked.map(({ body }) => body.requestKey)).size]).toEqual([false, 1]);
+});
+
 test('energy is asked for as energy, and a request can be for no gap', async () => {
   card({ gapId: null });
   await pick('energy');
@@ -273,11 +281,13 @@ describe('something harder', () => {
     await press();
     expect(asked[2].body.harderThan).toBeNull();
   });
-  test('another target starts with the box off', async () => {
+  test('another target starts with the box off, and the drill picked for the first one is not sent', async () => {
     await withAList();
     await tick();
+    await pick(JSON.stringify({ lineage: 'Zig', version: 1, demandLevel: 'B' }), NOW);
     await pick('behaviour:bk_feet');
     await press();
+    expect(asked[1].body.harderThan).toBeNull();
     await asked[1].reply(200, list(['Able']));
     expect(screen.getByLabelText(HARDER)).not.toBeChecked();
   });
