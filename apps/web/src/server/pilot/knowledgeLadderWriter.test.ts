@@ -257,16 +257,21 @@ describe('the writer refuses every lesson row while lesson rows are held (D2, D5
     expect(code(files.get('src/server/pilot/lessonRowsHeld.ts')!)).toBe('export const LESSON_ROWS_HELD: boolean = true;');
     const naming = (pattern: RegExp) => [...files].filter(([, text]) => pattern.test(text)).map(([file]) => file).sort();
     const writer = 'src/server/pilot/knowledgeLadderWriter.ts';
-    // The writer alone reads it, in one condition, and the writer alone inserts a snapshot.
+    // The writer alone reads it, in one condition, and the writer alone inserts a snapshot. The lesson saving asks the same condition, to say `held`.
     expect(naming(/\bLESSON_ROWS_HELD\b/)).toEqual([writer, 'src/server/pilot/lessonRowsHeld.ts']);
     expect(files.get(writer)!.match(/\bLESSON_ROWS_HELD\b/g)).toHaveLength(2);
     // It is the first thing asked, whatever is asked beside it, and the one insert is behind it.
     expect(files.get(writer)!.replace(/^ *\/\/.*\n/gm, '')).toContain([
       'export async function insertLadderSnapshot(client: Pick<PoolClient, \'query\'>, row: LadderSnapshotRow): Promise<string> {',
-      '  const { lesson } = row;', "  if (LESSON_ROWS_HELD && (row.policyKind !== 'pattern_formation' || lesson !== null)) {",
-      "    throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROWS_HELD');", '  }', '',
+      '  const { policyKind, lesson } = row;', "  if (isHeldLessonRow({ policyKind, lesson })) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROWS_HELD');", '',
     ].join('\n'));
+    expect(files.get(writer)!).toContain([
+      "export function isHeldLessonRow({ policyKind, lesson }: Pick<LadderSnapshotRow, 'policyKind' | 'lesson'>): boolean {",
+      "  return LESSON_ROWS_HELD && (policyKind !== 'pattern_formation' || lesson !== null);", '}', '',
+    ].join('\n'));
+    expect(naming(/\bisHeldLessonRow\b/)).toEqual([writer, 'src/server/pilot/lessonEvaluator.ts']);
     expect(files.get(writer)!.match(/\bINSERT_SNAPSHOT\b/g)).toHaveLength(2);
+    expect(files.get(writer)!).not.toMatch(/\bexport\b.*\b(?:INSERT_SNAPSHOT|SUPERSEDE)\b/);
     expect(files.get(writer)!.match(/\binsert into pilot\.knowledge_ladder_snapshots\b/g)).toHaveLength(1);
     // However the table is spelled, and where a file that names it writes to a name it puts together.
     expect(naming(/\b(?:insert\s+into|copy|merge\s+into|update)\s+["\w.]*knowledge_ladder_snapshots/i)).toEqual([writer]);
@@ -490,6 +495,7 @@ describe('the engine version saved in algorithm_version', () => {
     const PILOT = 'src/server/pilot/';
     const LESSON_HISTORY = {
       'lessons@1': '2a0e69b1e5daf5c1f5780b964d849f7ef840cfcdbca38ad6f9c30b74c98645ce',
+      'lessons@2': '548246435a9d998d5914c7610ed866be700bc75fdee81b75920e44a2f7c56787',
     };
     const LESSONS: Scope = {
       roots: [`${PILOT}lessonJudgement.ts`, `${PILOT}lessonLedgerInputs.ts`, `${PILOT}lessonRow.ts`],
@@ -498,7 +504,7 @@ describe('the engine version saved in algorithm_version', () => {
         'src/lib/gymTime.ts': (text) => text,
         [`${PILOT}lessonEvaluator.ts`]: (text) => [
           region(text, 'async function readExecutions('), region(text, 'async function readSaved('), region(text, 'async function readVisitDays('),
-          region(text, 'export async function readLessonRecord('), statement(text, 'const samePatternBars = '), region(text, 'function underBars('), region(text, 'export async function evaluateLessons('),
+          region(text, 'export async function readLessonRecord('), statement(text, 'const samePatternBars = '), region(text, 'function underBars('), region(text, 'function evaluateRecord('),
         ].join('\n'),
         [`${PILOT}attendancePrecedence.ts`]: (text) => [statement(text, 'const FIELDS = '), region(text, 'export async function listAthleteAttendanceDays(')].join('\n'),
         [`${PILOT}behaviourObservations.ts`]: (text) => [
@@ -541,8 +547,8 @@ describe('the engine version saved in algorithm_version', () => {
     });
 
     test('the current version names the current fingerprint, the saved version carries it, and history is append-only', () => {
-      expect({ version: LESSON_ENGINE_VERSION, fingerprint: current() }).toEqual({ version: 'lessons@1', fingerprint: LESSON_ENGINE_FINGERPRINTS[LESSON_ENGINE_VERSION] });
-      expect(LESSON_ALGORITHM_VERSION).toBe(`lessons@1+${current().slice(0, 12)}`);
+      expect({ version: LESSON_ENGINE_VERSION, fingerprint: current() }).toEqual({ version: 'lessons@2', fingerprint: LESSON_ENGINE_FINGERPRINTS[LESSON_ENGINE_VERSION] });
+      expect(LESSON_ALGORITHM_VERSION).toBe(`lessons@2+${current().slice(0, 12)}`);
       expect(LESSON_ENGINE_FINGERPRINTS).toEqual(LESSON_HISTORY);
       expect(Object.isFrozen(LESSON_ENGINE_FINGERPRINTS)).toBe(true);
       expect(Object.keys(LESSON_ENGINE_FINGERPRINTS).at(-1)).toBe(LESSON_ENGINE_VERSION);

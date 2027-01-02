@@ -13,17 +13,17 @@ import type { RulingCAssessment } from './patterns/inference/singleCase';
 
 type LessonAnswer = NonNullable<JudgedLesson['alsoWithheld']>[number];
 
-/** Why a lesson has no answer. The last three are the saving's own: the coach's review is missing, and a lesson this behaviour's record no longer holds. */
+/** Why a lesson has no answer. The last four are the saving's own: the coach's review is missing, a lesson this behaviour's record no longer holds, and a judging that ran out of time. */
 type NotAnswered =
   | Extract<LessonAnswer, { state: 'no_look' }>['reasons'][number]
   | Exclude<Extract<LessonJudgement, { state: 'not_judged' }>['reason'], 'NO_LESSON_BAR_IN_FORCE'>
-  | 'REVIEW_MISSING' | 'NOT_BEGUN_BY_REVIEW_POINT' | 'LESSON_ON_ANOTHER_BEHAVIOUR';
+  | 'REVIEW_MISSING' | 'NOT_BEGUN_BY_REVIEW_POINT' | 'LESSON_ON_ANOTHER_BEHAVIOUR' | 'TIME_LIMIT';
 
 export type LessonRowCode = NotAnswered | LessonLabelStanding['reasons'][number] | Extract<LessonLabelWatch, { state: 'refused' }>['reasons'][number];
 
 /** Every code a lesson's row may hold, once. tsc refuses a code that is none, and one that is missing (NONE_MISSING). */
 const CODES = [
-  'LESSON_BAR_REFUSED', 'BETTER_IS_NOT_LESS_OFTEN', 'REVIEW_MISSING', 'NOT_BEGUN_BY_REVIEW_POINT', 'LESSON_ON_ANOTHER_BEHAVIOUR',
+  'LESSON_BAR_REFUSED', 'BETTER_IS_NOT_LESS_OFTEN', 'REVIEW_MISSING', 'NOT_BEGUN_BY_REVIEW_POINT', 'LESSON_ON_ANOTHER_BEHAVIOUR', 'TIME_LIMIT',
   'EXECUTION_SUPERSEDED', 'NO_BEHAVIOUR_KEY', 'NO_TRAINED_TASK_CONTEXT', 'NO_ACTUAL_START', 'UNREADABLE_ACTUAL_END',
   'NO_SESSION_BEFORE_LESSON', 'NO_LOOK_YET', 'TOO_MANY_POSSIBLE_LOOKS',
   // The label step: why nothing is said of a label, and why one is not reached (lessonLabelStep.ts).
@@ -125,6 +125,9 @@ function said(answer: LessonAnswer | UnjudgedLesson): LessonSaid {
   };
 }
 
+/** Before the look or the review a row holds its code and the take-backs: what another judging says would tell of the readings (design section 9). */
+export const waits = ({ reasons }: Pick<LessonSaid, 'reasons'>): boolean => reasons.some((reason) => reason === 'NO_LOOK_YET' || reason === 'REVIEW_MISSING');
+
 /** The answers that say something else than the one kept, once each. */
 function others(kept: LessonSaid, answer: JudgedLesson | UnjudgedLesson): readonly LessonSaid[] {
   const seen = new Set([JSON.stringify(kept)]);
@@ -162,8 +165,6 @@ export function lessonRow({ answer, barsInForce, judgedUnder, ...input }: {
 }): { readonly lesson: LessonColumns; readonly admittedObservationIds: readonly string[]; readonly evaluation: LessonRowEvaluation } | null {
   const kept = said(answer);
   if (kept.standing === 'not_answered' && !input.saved && answer.takeBacks.length === 0) return null;
-  // Before the look or the review a row holds its code and the take-backs: what another judging says would tell of the readings (design section 9).
-  const waits = kept.reasons.some((reason) => reason === 'NO_LOOK_YET' || reason === 'REVIEW_MISSING');
   const inForce = barsInForce.lesson === judgedUnder.lesson && barsInForce.pattern === judgedUnder.pattern && barsInForce.calibration === judgedUnder.calibration;
   const look = answer.state === 'looked' ? answer.look : null;
   const label = inForce && answer.state === 'looked' && answer.watch.state === 'watched' && answer.watch.standing === 'standing' ? answer.watch.decision.label : null;
@@ -177,7 +178,7 @@ export function lessonRow({ answer, barsInForce, judgedUnder, ...input }: {
     evaluation: {
       ...kept, look: look && { at: look.evaluation.evaluatedAt, baselineFrom: look.baselineFrom }, judgedUnder,
       labelled: label !== null || input.saved?.labelled === true, patternEstablishedWhenBegun: input.patternEstablishedWhenBegun,
-      alsoWithheld: waits ? [] : others(kept, answer), takeBacks: answer.takeBacks,
+      alsoWithheld: waits(kept) ? [] : others(kept, answer), takeBacks: answer.takeBacks,
     },
   };
 }

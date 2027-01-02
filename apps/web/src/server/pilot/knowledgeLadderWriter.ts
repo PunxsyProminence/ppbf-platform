@@ -74,7 +74,7 @@ import { readBehaviourReadingsForEvaluation } from './behaviourObservations';
 import { query, readOnClient, withPoolClient, withTransaction } from './db';
 import { ConflictError } from './errors';
 import { LESSON_LABELS, listActiveLearningPolicies, PATTERN_TIERS, type LessonLabel, type PatternTier } from './learningPolicies';
-import { LESSON_ROW_CODES, type LessonColumns, type LessonRowEvaluation } from './lessonRow';
+import { LESSON_ROW_CODES, type LessonColumns, type LessonRowEvaluation, waits } from './lessonRow';
 import { LESSON_ROWS_HELD } from './lessonRowsHeld';
 import { admitObservations } from './patterns/evidence';
 import { evaluateStoredPatternStanding, observationFromStored, standingBars, type NotEvaluatedReason } from './patterns/fromStore';
@@ -84,7 +84,7 @@ import type { PatternReasonCode } from './patterns/types';
 export const KNOWLEDGE_LADDER_WRITER_ENV = 'PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER';
 /** Tries per subject; each try waits at most the lock timeout for any one lock. appNotes.ts and drillLibraryWithdraw.ts precedents. */
 export const LADDER_ATTEMPTS = 3;
-const LADDER_LOCK_TIMEOUT_MS = 2_000;
+export const LADDER_LOCK_TIMEOUT_MS = 2_000;
 
 export function isKnowledgeLadderWriterEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return env[KNOWLEDGE_LADDER_WRITER_ENV] === 'true';
@@ -218,8 +218,8 @@ export function assertLessonEvaluation(value: unknown): asserts value is LessonR
 
 // Whether a lesson's evaluation names anything that is not this athlete's own: a report of the behaviour under another session, a
 // session none of them is of, another's lesson, or a bar of another gym. A take-back keeps the reports it rested on, so one revised
-// since is named too (F3, #3005 comment 8149339760), and so is one de-identified since, which is nobody's (N1, 8150056638): the
-// table's own check of the admitted ids would refuse both.
+// since is named too (F3, #3005 comment 8149339760), and so is one de-identified since (N1, 8150056638): the table's own check of the
+// admitted ids would refuse both. Nothing says whose a de-identified report was, so any of this gym and behaviour passes for the athlete's.
 const LESSON_NAMES_OTHERS = `with own as (select o.observation_id, o.session_key from pilot.behaviour_observations o
     where o.organization_id = $1 and (o.athlete_id = $2 or o.deidentified_at is not null) and o.behaviour_key = $3)
   select exists (select 1 from unnest($4::uuid[], $5::text[]) as named(observation_id, session_key)
@@ -245,6 +245,9 @@ async function assertLessonRow(client: Pick<PoolClient, 'query'>, row: LadderSna
   assertLessonEvaluation(evaluation);
   const { judgedUnder: bars, takeBacks } = evaluation;
   const answers = [evaluation, ...evaluation.alsoWithheld];
+  // A row with no answer holds why and the take-backs, and nothing of a look.
+  const saysMore = evaluation.standing === 'not_answered' && (row.admittedObservationIds.length > 0 || (waits(evaluation) && evaluation.alsoWithheld.length > 0)
+    || [evaluation.look, lesson.outcomeId, lesson.patternSnapshotId, lesson.verdicts].some((each) => each !== null));
   const readings = new Map(takeBacks.flatMap((each) => each.restedOn).map((one) => [JSON.stringify([one.observationId, one.sessionId]), one]));
   const [{ others }] = (await client.query<{ others: boolean }>(LESSON_NAMES_OTHERS, [
     row.organizationId, row.athleteId, row.behaviourKey, [...readings.values()].map((one) => one.observationId), [...readings.values()].map((one) => one.sessionId),
@@ -252,7 +255,7 @@ async function assertLessonRow(client: Pick<PoolClient, 'query'>, row: LadderSna
     answers.flatMap((each) => [...each.about, ...each.relapsed, ...each.steps.flatMap((step) => step.demonstrations)]),
     [bars.lesson, bars.pattern, bars.calibration],
   ])).rows;
-  if (others || (lesson.label !== null && lesson.label !== labelOf(evaluation, row))) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROW_NOT_ITS_ANSWER');
+  if (others || saysMore || (lesson.label !== null && lesson.label !== labelOf(evaluation, row))) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROW_NOT_ITS_ANSWER');
 }
 
 /** One row of pilot.knowledge_ladder_snapshots, every column the writer may set. */
@@ -282,6 +285,14 @@ const INSERT_SNAPSHOT = `insert into pilot.knowledge_ladder_snapshots (organizat
   returning snapshot_id`;
 
 /**
+ * The hold. The one insert asks it first, and the lesson saving before it writes, in a dry run too, so that both answer alike (L3). It
+ * is the writer's own: without it the database's hold would take an unlabelled lesson row whose ruling C verdict abstains (#2967).
+ */
+export function isHeldLessonRow({ policyKind, lesson }: Pick<LadderSnapshotRow, 'policyKind' | 'lesson'>): boolean {
+  return LESSON_ROWS_HELD && (policyKind !== 'pattern_formation' || lesson !== null);
+}
+
+/**
  * Inserts one snapshot on a client already inside the ladder transaction, and returns the id the database gave it. Refused
  * before any SQL: every lesson row while lesson rows are held (lessonRowsHeld.ts, D2 and D5: nothing about a lesson is saved,
  * including the component verdicts the database's hold does not check on their own), and an evaluation that is not ids and codes
@@ -289,18 +300,14 @@ const INSERT_SNAPSHOT = `insert into pilot.knowledge_ladder_snapshots (organizat
  * hole cannot slip past it).
  */
 export async function insertLadderSnapshot(client: Pick<PoolClient, 'query'>, row: LadderSnapshotRow): Promise<string> {
-  const { lesson } = row;
-  // This refusal is the writer's own: without it the database's hold would take an unlabelled lesson row whose ruling C verdict
-  // abstains (#2967, the lesson hold).
-  if (LESSON_ROWS_HELD && (row.policyKind !== 'pattern_formation' || lesson !== null)) {
-    throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROWS_HELD');
-  }
+  const { policyKind, lesson } = row;
+  if (isHeldLessonRow({ policyKind, lesson })) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROWS_HELD');
   const json: unknown = JSON.stringify(row.evaluation);
   if (typeof json !== 'string') throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
   if (lesson) await assertLessonRow(client, row, lesson, JSON.parse(json));
   else assertLadderEvaluation(JSON.parse(json), row.admittedObservationIds);
   const result = await client.query<{ snapshot_id: string }>(INSERT_SNAPSHOT, [
-    row.organizationId, row.athleteId, row.behaviourKey, row.policyKind, row.policyId, row.policyVersion, row.calibrationPolicyId,
+    row.organizationId, row.athleteId, row.behaviourKey, policyKind, row.policyId, row.policyVersion, row.calibrationPolicyId,
     row.calibrationPolicyVersion, row.evidenceCutoff, row.algorithmVersion, [...row.admittedObservationIds], row.tier,
     lesson?.interventionId ?? null, lesson?.outcomeId ?? null, lesson?.patternSnapshotId ?? null, lesson?.label ?? null,
     lesson?.verdicts?.rulingC ?? null, lesson?.verdicts?.mannWhitneyNap ?? null, lesson?.verdicts?.dualCriterion ?? null,
@@ -324,6 +331,12 @@ const CURRENT_SNAPSHOTS = `select s.snapshot_id, s.evidence_cutoff > $4::timesta
    order by s.ladder_sequence`;
 const SUPERSEDE = `insert into pilot.knowledge_ladder_supersessions (organization_id, superseded_snapshot_id, superseding_snapshot_id)
   values ($1, $2, $3)`;
+
+/** Inserts a snapshot in the place of these current ones, on a client already inside the ladder transaction. */
+export async function replaceLadderSnapshots(client: Pick<PoolClient, 'query'>, row: LadderSnapshotRow, current: readonly string[]): Promise<void> {
+  const snapshotId = await insertLadderSnapshot(client, row);
+  for (const earlier of current) await client.query(SUPERSEDE, [row.organizationId, earlier, snapshotId]);
+}
 
 /** What a snapshot says of its subject: every stored field but the subject, the cutoff and a lesson's columns (always null here). */
 type StoredStanding = Omit<LadderSnapshotRow, 'organizationId' | 'athleteId' | 'behaviourKey' | 'policyKind' | 'evidenceCutoff' | 'lesson'>;
@@ -436,8 +449,11 @@ const READ_CLOCK = `select to_char(clock_timestamp() at time zone 'UTC', 'YYYY-M
 const TAP_TABLES = `select to_regclass('pilot.behaviour_observations_windows') is not null as windows,
          to_regclass('pilot.behaviour_observations_drafts') is not null as drafts`;
 
+/** A deadlock, or a lock not had in time. */
+export const isLockFailure = (error: unknown): boolean => ['40P01', '55P03'].includes((error as { code?: string } | null)?.code ?? '');
+
 /** A freshness check failed under the subject lock: the attempt is rolled back, and the whole of it runs again. */
-class LadderRetry extends Error {
+export class LadderRetry extends Error {
   constructor(readonly reason: 'evidence_moved' | 'newer_snapshot') {
     super(reason);
   }
@@ -448,7 +464,7 @@ const GUARD_RETRIES = new Set(['pilot_knowledge_ladder_snapshots_admitted_eviden
 function retryReason(error: unknown): string | null {
   if (error instanceof LadderRetry) return error.reason;
   const { code, constraint } = (error ?? {}) as { code?: unknown; constraint?: unknown };
-  if (code === '40P01' || code === '55P03') return code;
+  if (isLockFailure(error)) return String(code);
   return code === '23514' && typeof constraint === 'string' && GUARD_RETRIES.has(constraint) ? constraint : null;
 }
 
@@ -483,13 +499,15 @@ export const PATTERN_ALGORITHM_VERSION = `${PATTERN_ENGINE_VERSION}+${PATTERN_EN
  */
 export const LESSON_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
   'lessons@1': '2a0e69b1e5daf5c1f5780b964d849f7ef840cfcdbca38ad6f9c30b74c98645ce',
+  // A judging can be stopped, and a row can say that it was (TIME_LIMIT). A lesson once given a label is watched on while its review is missing.
+  'lessons@2': '548246435a9d998d5914c7610ed866be700bc75fdee81b75920e44a2f7c56787',
 });
-export const LESSON_ENGINE_VERSION = 'lessons@1';
+export const LESSON_ENGINE_VERSION = 'lessons@2';
 export const LESSON_ALGORITHM_VERSION = `${LESSON_ENGINE_VERSION}+${LESSON_ENGINE_FINGERPRINTS[LESSON_ENGINE_VERSION].slice(0, 12)}`;
 
 // A connection lost while it is borrowed is an 'error' event on the client, and unheard that ends the process (gapStartDay.ts
 // settledTransaction). Heard here, the statement fails instead, so the nightly job loses one athlete and behaviour, not the run.
-async function hearing<T>(borrow: typeof withPoolClient, fn: (client: PoolClient) => Promise<T>): Promise<T> {
+export async function hearing<T>(borrow: typeof withPoolClient, fn: (client: PoolClient) => Promise<T>): Promise<T> {
   const heard = () => {};
   let held: PoolClient | null = null;
   try {

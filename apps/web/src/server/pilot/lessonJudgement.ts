@@ -59,6 +59,8 @@ export interface LessonRecord {
   readonly firstEstablishedCutoff: string | null;
   /** Each lesson's `takeBacks` as the judging last gave them, by current execution id. */
   readonly savedTakeBacks: ReadonlyMap<string, readonly LessonTakeBack[]>;
+  /** The lessons that were ever given a label, by current execution id, each with the end it had when it was last given one. */
+  readonly everLabelled: ReadonlyMap<string, string | null>;
   /** The gym days with a recorded visit. Null when not read. */
   readonly visitDays: readonly string[] | null;
 }
@@ -125,11 +127,14 @@ function calibrationBar(policies: readonly LearningPolicyRow[]): ObserverCalibra
  * an engine; between two days with nothing new to read there is nothing new to answer. So the runs are bounded by the days
  * the record changes on, never by the days that pass.
  */
-function oncePerState<T>(stateAt: (asOf: string) => string, ask: (asOf: string) => T): (asOf: string) => T {
+function oncePerState<T>(stateAt: (asOf: string) => string, ask: (asOf: string) => T, mayGoOn: () => void): (asOf: string) => T {
   const answers = new Map<string, T>();
   return (asOf) => {
     const state = stateAt(asOf);
-    if (!answers.has(state)) answers.set(state, ask(asOf));
+    if (!answers.has(state)) {
+      mayGoOn();
+      answers.set(state, ask(asOf));
+    }
     return answers.get(state)!;
   };
 }
@@ -216,12 +221,47 @@ interface FromOneState {
   readonly marked: LessonAnswer | null;
 }
 
-export function judgeLessons(record: LessonRecord): LessonJudgement {
+/** Whether a coach had reviewed the lesson by then. */
+const isReviewed = (outcome: LessonExecution['inputs']['outcome'], by: string): boolean => outcome !== null && Date.parse(outcome.reviewedAt ?? '') <= Date.parse(by);
+
+/**
+ * Every lesson's answer. One that was ever given a label is watched on while its review is missing (8305699818): the record is judged once
+ * more as if its review stood, and of that only its take-backs are kept. Else the label could stand again once the coach who marked a
+ * relapse in that time no longer counts. Reopening a lesson clears its end as well, and closing it on the screen makes that the moment of
+ * closing, so it is judged with the end its label was given on: with another, there may be no label to watch. A start corrected to after
+ * that end leaves it its own.
+ *
+ * `mayGoOn` is asked before every run of an engine and of the label step. It answers nothing: it throws to stop the judging, and then
+ * there is no answer at all (the time limit, 8249394648). Left out, nothing stops it, and no answer depends on it.
+ */
+export function judgeLessons(record: LessonRecord, mayGoOn: () => void = () => undefined): LessonJudgement {
+  const judgement = judgedAsReviewed(record, mayGoOn);
+  const { everLabelled, executions, reviewPoint } = record;
+  const waiting = new Set(executions.filter(({ executionId, inputs }) => everLabelled.has(executionId) && !isReviewed(inputs.outcome, reviewPoint)));
+  if (judgement.state === 'not_judged' || waiting.size === 0) return judgement;
+  const asIfReviewed = judgedAsReviewed({
+    ...record, executions: executions.map((each) => {
+      if (!waiting.has(each)) return each;
+      const { executionId, inputs } = each;
+      const labelledEnd = everLabelled.get(executionId)!;
+      const endedAt = Date.parse(labelledEnd ?? '') >= Date.parse(each.startedAt ?? '') ? labelledEnd : each.endedAt;
+      return { ...each, endedAt, inputs: { ...inputs, intervention: inputs.intervention && { ...inputs.intervention, endedAt }, outcome: {
+        outcomeId: 'none', interventionId: executionId, matchState: 'match', reviewedByAccountId: 'nobody', reviewedAt: reviewPoint,
+      } } };
+    }),
+  }, mayGoOn) as typeof judgement;
+  const ids = new Set([...waiting].map(({ executionId }) => executionId));
+  return Object.freeze({ ...judgement, lessons: Object.freeze(judgement.lessons.map((each, index) => (
+    ids.has(each.executionId) ? Object.freeze({ ...each, takeBacks: asIfReviewed.lessons[index].takeBacks }) : each))) });
+}
+
+/** Every lesson's answer, each with the review it has. */
+function judgedAsReviewed(record: LessonRecord, mayGoOn: () => void): LessonJudgement {
   const savedTakeBacks = new Map([...record.savedTakeBacks].map(([executionId, stored]) => [executionId, takeBacksAsDated(stored)]));
-  const asDated = judgedAsDated({ ...record, savedTakeBacks }, false);
+  const asDated = judgedAsDated({ ...record, savedTakeBacks }, false, mayGoOn);
   if (asDated.state === 'not_judged') return asDated;
   // No date can be known to be wrong, so none is corrected: a label has to stand on the record both ways (8243876119).
-  const judgings = [asDated, ...onOneDay(record).map((moved) => judgedAsDated(moved, true))].flatMap((each) => (each.state === 'judged' ? [each.answers] : []));
+  const judgings = [asDated, ...onOneDay(record).map((moved) => judgedAsDated(moved, true, mayGoOn))].flatMap((each) => (each.state === 'judged' ? [each.answers] : []));
   const lessons = asDated.answers.map(({ judged: [{ answer: { executionId } }] }, index): JudgedLesson => {
     const all = judgings.flatMap((each) => each[index].judged);
     const stored = record.savedTakeBacks.has(executionId) ? record.savedTakeBacks.get(executionId)! : [];
@@ -238,7 +278,7 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
  * Every lesson's answers from one state of the record, taking its dates as they are: one, a second when a lesson has a reason that may only
  * withhold, and one apart when a delayed check rests on one time.
  */
-function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<LessonJudgement, { state: 'not_judged' }> | { readonly state: 'judged'; readonly answers: readonly FromOneState[] } {
+function judgedAsDated(record: LessonRecord, datesMoved: boolean, mayGoOn: () => void): Extract<LessonJudgement, { state: 'not_judged' }> | { readonly state: 'judged'; readonly answers: readonly FromOneState[] } {
   const { organizationId, athleteId, behaviourKey, reviewPoint, activePolicies, improvementDirection } = record;
   const scope = { organizationId, athleteId, behaviourKey };
   const notJudged = (reason: Extract<LessonJudgement, { state: 'not_judged' }>['reason'], details: readonly string[] = []): Extract<LessonJudgement, { state: 'not_judged' }> => (
@@ -281,7 +321,7 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
   // The tier engine reads what was made by then and drops what has left its window, so its answer moves only with those two.
   const establishedAt = oncePerState(
     (asOf) => { const from = windowFrom(asOf); return `${madeBy(asOf)}/${gymDays.filter((day) => day < from).length}`; },
-    established,
+    established, mayGoOn,
   );
 
   const calibration = calibrationBar(activePolicies);
@@ -314,17 +354,17 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
         ...scope, observations: observationsAt(asOf), calibrationReadings: live, calibration, baselineFrom, interventionStart: startedAt, asOf,
       });
       return { held, verdicts: new Map([...verdicts].map(([id, verdict]) => [id, cannotCount.has(id) && verdict === 'counting' ? 'unverified' : verdict])) };
-    });
+    }, mayGoOn);
     // The look's own day is asked about first for its points and then for its answer: one run.
     const evaluate = oncePerState((asOf) => asOf, (asOf) => evaluateValidatedAthleteLesson({
       ...scope, intervention, outcome, asOf, reviewedBy: reviewPoint, improvementDirection, dualCriterionRule,
       policy: lessonPolicy, singleCaseDesignPolicy: verdictPolicy, calibration: calibrationAt(asOf),
       patternState: patternEstablishedWhenBegun ? 'ESTABLISHED_IN_CONTEXT' : 'INSUFFICIENT_EVIDENCE',
       preObservations: observationsAt(asOf).filter(beforeStart), postObservations: observationsAt(asOf).filter((reading) => !beforeStart(reading)),
-    }));
+    }), mayGoOn);
     const found = lessonLook({
       readings: coded, startedAt, until: reviewPoint,
-      pointsBy: oncePerState((asOf) => String(madeBy(asOf)), (asOf) => points(evaluate(asOf).compared?.after)),
+      pointsBy: oncePerState((asOf) => String(madeBy(asOf)), (asOf) => points(evaluate(asOf).compared?.after), mayGoOn),
     });
     if (!found) return none('NO_LOOK_YET');
 
@@ -368,9 +408,8 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
     // Whose readings count is asked again tonight (Q8, #3005 comment 8149460254): a pair that lapsed suspends the label.
     const { verdicts, held } = calibrationAt(reviewPoint);
     const inHeld = new Set(held.flatMap(({ observationIds }) => observationIds));
-    const reviewed = outcome !== null && Date.parse(outcome.reviewedAt ?? '') <= Date.parse(reviewPoint);
     return {
-      state: reviewed ? 'looked' as const : 'review_missing' as const,
+      state: isReviewed(outcome, reviewPoint) ? 'looked' as const : 'review_missing' as const,
       look,
       /** The same look with the reasons that may only withhold a label; null when the lesson has none. */
       stopped,
@@ -436,6 +475,7 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
     const own = looks.get(execution)!;
     /** The label step's answer beside one look of each lesson, and this lesson's own watch with its take-backs: the same one, unless that answer is a refusal. */
     const ask = (mine: Exclude<Look, { state: 'no_look' }>, lookOf: (each: LessonExecution) => Look) => {
+      mayGoOn();
       const input = {
         ...scope, improvementDirection, policies, executionId, asOf: reviewPoint, readings,
         lessons: record.executions.map((each) => forLabel(each, lookOf(each))),

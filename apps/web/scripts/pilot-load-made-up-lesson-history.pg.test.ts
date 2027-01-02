@@ -286,7 +286,7 @@ describe('APPLY', () => {
           outcome: { outcomeId: 'outcome', interventionId: 'lesson', matchState: 'match', reviewedByAccountId: `coach-${GYM}`, reviewedAt: new Date(Date.parse(reviewPoint) - 1000).toISOString() },
         },
       }],
-      firstEstablishedCutoff: lastClosedReviewPoint(now)!.asOf, savedTakeBacks: new Map(), visitDays: [],
+      firstEstablishedCutoff: lastClosedReviewPoint(now)!.asOf, savedTakeBacks: new Map(), everLabelled: new Map(), visitDays: [],
     });
     expect(judged).toMatchObject({
       state: 'judged',
