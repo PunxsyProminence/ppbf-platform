@@ -428,10 +428,12 @@ job('AD5', async (walk) => {
 
   await step("record the guardian's signed photo consent there", async () => {
     await row(child.name).getByRole('button', { name: /^record$/i }).click();
-    await expect(page.getByRole('combobox', { name: /^decision$/i })).toHaveValue('grant');
-    await page.getByLabel(/date on the form/i).fill(gymDay(-1));
+    // The open form is a row of its own, under the child's; other children's rows have a "Record" too.
+    const form = page.getByRole('row').filter({ has: page.getByRole('combobox', { name: /^decision$/i }) });
+    await expect(form.getByRole('combobox', { name: /^decision$/i })).toHaveValue('grant');
+    await form.getByLabel(/date on the form/i).fill(gymDay(-1));
     await aMoment(page);
-    await page.getByRole('button', { name: /^record$/i }).last().click();
+    await form.getByRole('button', { name: /^record$/i }).click();
     const signed = () => sql(`select status from pilot.waivers where athlete_id = $1 and waiver_type = 'photo_media'`, [child.athleteId]);
     await expect.poll(signed).toEqual([{ status: 'signed' }]);
     await page.reload();

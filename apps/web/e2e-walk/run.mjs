@@ -8,6 +8,7 @@
    It ends with 1 when a job failed. Everything is described in docs/OFFLINE_RUNTIME.md. */
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -50,10 +51,21 @@ const state = () => {
 };
 const isUp = async (launchedBy) => state() !== null && (!launchedBy || state().launcherPid === launchedBy) && answers(`http://127.0.0.1:${state().appPort}/login`);
 
+/** Something already listens on the port. This checkout's own older copy may: its launcher stops it. */
+const portIsTaken = () => new Promise((resolve) => {
+  const socket = net.connect(Number(port), '127.0.0.1');
+  socket.once('connect', () => { socket.destroy(); resolve(String(state()?.appPort) !== port); });
+  socket.once('error', () => resolve(false));
+});
+
 /** The copy this run started, to be stopped by this run. Null when it found one running. */
 let copy = null;
 
 async function start() {
+  if (await portIsTaken()) {
+    console.error(`Port ${port} is in use by something else. Choose another one: WALK_PORT=3140 node apps/web/e2e-walk/run.mjs`);
+    process.exit(1);
+  }
   fs.mkdirSync(path.join(repo, '.ppbf-offline'), { recursive: true });
   const logFile = path.join(repo, '.ppbf-offline.walk.log');
   const log = fs.openSync(logFile, 'w');
