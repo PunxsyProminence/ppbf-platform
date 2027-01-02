@@ -190,7 +190,9 @@ beforeAll(async () => {
     ($1, 'gym-own', 'gym-own', 'footwork', 'Focus.', '{cue}', true), ($1, 'gym-old', 'gym-old', 'footwork', 'Focus.', '{cue}', false)`, [GYM]);
   for (const [name, level] of [['jab', 'C'], ['jab', 'B'], ['jab', null], ['two', 'C']] as const) await addWorkout(name, level);
   for (const [id, text, at] of [['every', 'Every drill.', null], ['light', 'Light work.', ['light_technical']], ['both', 'Light work and sparring.', ['light_technical', 'controlled_sparring']],
-    ['spar', 'Sparring.', ['controlled_sparring', 'open_sparring']], ['open', 'Open sparring.', ['open_sparring']], ['none', 'No contact.', ['none']]] as const) {
+    ['spar', 'Sparring.', ['controlled_sparring', 'open_sparring']], ['open', 'Open sparring.', ['open_sparring']], ['none', 'No contact.', ['none']],
+    // Only the other gym's C is at this level.
+    ['fit', 'Conditioned contact.', ['conditioned']]] as const) {
     await sql(`insert into pilot.universal_stop_rules (organization_id, universal_rule_id, lineage_id, ordinal, condition_text, rule_kind, applies_to_contact_levels)
       select $1, $2, $2, count(*) + 1, $3, 'safety', $4 from pilot.universal_stop_rules`, [GYM, `ust_${id}`, text, at]);
   }
