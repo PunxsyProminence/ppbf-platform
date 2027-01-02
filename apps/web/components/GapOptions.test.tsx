@@ -127,7 +127,7 @@ test('a workout: each step has its own heading and its own stop rules', async ()
   await press();
   await asked[0].reply(200, { ...list(['Able']), options: [workout] });
   const drawn = within(screen.getByRole('article'));
-  expect(drawn.getAllByRole('heading').map((each) => each.textContent)).toEqual(['Made-up workout', 'Step 1: Able, version 1, Standard (B)', 'Step 2: typed in words']);
+  expect(drawn.getAllByRole('heading').map((each) => each.textContent)).toEqual(['Made-up workout', 'Step 1: Able, version 1, Standard (B)', 'Step 2: no library drill named']);
   expect(drawn.getAllByRole('list').map((each) => each.textContent)).toEqual(['Stop rule of Able', 'Not known: this step names no drill.']);
   expect(drawn.getByText('The app cannot check it. Open the workout to read it.')).toBeVisible();
 });
