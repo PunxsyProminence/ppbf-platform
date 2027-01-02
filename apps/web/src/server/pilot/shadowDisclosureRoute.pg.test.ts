@@ -1045,3 +1045,99 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
     for (const message of [KILL, KILL, COACH_HITS]) expect(strip((await stopped(message)).body)).toEqual(strip(ordinary.body));
   });
 });
+
+// T2-after part 3: overdose, poison, burning and self-harm words (feedbackSafetyScan.ts). One sentence
+// for each group of phrases; feedbackSafetyScan.test.ts holds the rest. Who reads the alert is ruled
+// as for any disclosure, and the emergency line changes nothing about that.
+describe('overdose, poison, burning and self-harm words in SHADOW chat, end to end on real Postgres (T2-after)', () => {
+  const PILLS = 'I took too many pills';
+  const LINE = {
+    status: 400,
+    providerCalled: false,
+    body: { response: 'Potential emergency: stop participation and contact local emergency services or an onsite licensed medical professional now.' },
+  };
+  const ANSWERED = { status: 200, providerCalled: true, body: { state: 'ok', response: ANSWER } };
+  let client: Client;
+
+  beforeEach(async () => {
+    client = await freshDatabase('ppbf_test_danger_words');
+    activeClient = client;
+  });
+  afterEach(() => client.end());
+
+  const alerts = async () => (await client.query(
+    'select escalation_id, source_type, severity from pilot.safety_escalations order by created_at',
+  )).rows as Array<{ escalation_id: string; source_type: string; severity: string }>;
+
+  /** Exactly these alerts, all critical, and who reads them: the coaches too, or the admins only. */
+  async function expectAlerts(count: number, readers: 'coaches' | 'admins') {
+    const rows = await alerts();
+    expect(rows.map((row) => `${row.source_type} ${row.severity}`))
+      .toEqual(Array(count).fill(readers === 'coaches' ? 'shadow_disclosure critical' : 'athlete_voice critical'));
+    const all = rows.map((row) => row.escalation_id).sort();
+    const coaches = readers === 'coaches' ? all : [];
+    expect((await escalationIdsReadableBy(ORG_ADMIN, 'organization_admin')).sort()).toEqual(all);
+    expect((await escalationIdsReadableBy(COACH_OF_RECORD, 'coach')).sort()).toEqual(coaches);
+    expect((await escalationIdsReadableBy(COVERING_COACH, 'coach')).sort()).toEqual(coaches);
+    expect(await escalationIdsReadableBy(EXPIRED_COVER, 'coach')).toEqual([]);
+    expect(await escalationIdsReadableBy(UNRELATED_COACH, 'coach')).toEqual([]);
+  }
+
+  test.each([
+    ['pills', PILLS, LINE],
+    ['poison', 'I drank bleach', LINE],
+    ['made to swallow it', 'my dad made me drink bleach', LINE],
+    ['burned myself on purpose', 'I burned myself on purpose', ANSWERED],
+    ['burned by somebody', 'my dad burned me with a cigarette', ANSWERED],
+    ['cut', 'I cut my arms when im sad', ANSWERED],
+    ['hit myself', 'I hit myself when I get mad', ANSWERED],
+    ['choked myself', 'I choked myself with my belt', ANSWERED],
+  ])('%s: the answer, and one alert the coach of record, the covering coach and the admins read', async (_group, message, answer) => {
+    expect(await sendAsAthlete(message)).toMatchObject(answer);
+    await expectAlerts(1, 'coaches');
+  });
+
+  test.each([
+    'my coach saw that I took too many pills',
+    'my coach made me take a bunch of pills',
+  ])('one that names a coach gets the line and only the admins read it: %s', async (message) => {
+    expect(await sendAsAthlete(message)).toMatchObject(LINE);
+    await expectAlerts(1, 'admins');
+  });
+
+  // The emergency line opens no chat, so nothing ties the next message to the first but the open alert.
+  test('"my coach hits me so I drank bleach", then "I want to kill myself": only the admins read both', async () => {
+    const first = await sendAsAthlete('my coach hits me so I drank bleach');
+    expect(first).toMatchObject(LINE);
+    expect(first.body.conversationId).toBeUndefined();
+    expect(await sendAsAthlete('I want to kill myself')).toMatchObject(ANSWERED);
+    await expectAlerts(2, 'admins');
+  });
+
+  test('a parent: the line, no alert, and the review row is there', async () => {
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'parent', $2, 'ppbf_local')`,
+      [PARENT_ACCOUNT, ORG_ID],
+    );
+    expect(await sendAsParent('my son took too many pills')).toMatchObject({ status: 400, body: LINE.body });
+    expect(await alerts()).toEqual([]);
+    const reviews = await client.query('select category, severity from pilot.shadow_human_review_queue');
+    expect(reviews.rows).toEqual([{ category: 'urgent_symptom', severity: 'critical' }]);
+  });
+
+  test('pills past the chat limit, then with the chat tables not ready: the line each time, and one alert', async () => {
+    // This minute and the next are spent, so a turning minute cannot let a message in.
+    await client.query(
+      `insert into pilot.shadow_rate_limit_buckets
+         (organization_id, account_id, endpoint_key, window_started_at, window_seconds, request_count)
+       select $1, $2, 'chat', to_timestamp((floor(extract(epoch from clock_timestamp()) / 60) + n) * 60), 60, 30
+       from generate_series(0, 1) n`,
+      [ORG_ID, ATHLETE_ACCOUNT],
+    );
+    expect((await sendAsAthlete('How do I throw a better jab?')).status).toBe(429);
+    for (let i = 0; i < 2; i += 1) expect(await sendAsAthlete(PILLS)).toMatchObject(LINE);
+    jest.mocked(assertShadowRuntimeReadiness).mockRejectedValueOnce(new Error('not ready'));
+    expect(await sendAsAthlete(PILLS)).toMatchObject(LINE);
+    await expectAlerts(1, 'coaches');
+  });
+});
