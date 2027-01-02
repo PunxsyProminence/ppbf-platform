@@ -501,8 +501,10 @@ export const LESSON_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Obje
   'lessons@1': '2a0e69b1e5daf5c1f5780b964d849f7ef840cfcdbca38ad6f9c30b74c98645ce',
   // A judging can be stopped, and a row can say that it was (TIME_LIMIT). A lesson once given a label is watched on while its review is missing.
   'lessons@2': '548246435a9d998d5914c7610ed866be700bc75fdee81b75920e44a2f7c56787',
+  // The search for the day a pattern was reached ends at the first saved one, and the judging counts its answers. No answer changes.
+  'lessons@3': '30bf721eb32e5a3035610cac2774908f3fe872e4c69a39e541e759b127121969',
 });
-export const LESSON_ENGINE_VERSION = 'lessons@2';
+export const LESSON_ENGINE_VERSION = 'lessons@3';
 export const LESSON_ALGORITHM_VERSION = `${LESSON_ENGINE_VERSION}+${LESSON_ENGINE_FINGERPRINTS[LESSON_ENGINE_VERSION].slice(0, 12)}`;
 
 // A connection lost while it is borrowed is an 'error' event on the client, and unheard that ends the process (gapStartDay.ts

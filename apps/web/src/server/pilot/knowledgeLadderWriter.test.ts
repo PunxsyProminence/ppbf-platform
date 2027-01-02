@@ -496,6 +496,7 @@ describe('the engine version saved in algorithm_version', () => {
     const LESSON_HISTORY = {
       'lessons@1': '2a0e69b1e5daf5c1f5780b964d849f7ef840cfcdbca38ad6f9c30b74c98645ce',
       'lessons@2': '548246435a9d998d5914c7610ed866be700bc75fdee81b75920e44a2f7c56787',
+      'lessons@3': '30bf721eb32e5a3035610cac2774908f3fe872e4c69a39e541e759b127121969',
     };
     const LESSONS: Scope = {
       roots: [`${PILOT}lessonJudgement.ts`, `${PILOT}lessonLedgerInputs.ts`, `${PILOT}lessonRow.ts`],
@@ -547,8 +548,8 @@ describe('the engine version saved in algorithm_version', () => {
     });
 
     test('the current version names the current fingerprint, the saved version carries it, and history is append-only', () => {
-      expect({ version: LESSON_ENGINE_VERSION, fingerprint: current() }).toEqual({ version: 'lessons@2', fingerprint: LESSON_ENGINE_FINGERPRINTS[LESSON_ENGINE_VERSION] });
-      expect(LESSON_ALGORITHM_VERSION).toBe(`lessons@2+${current().slice(0, 12)}`);
+      expect({ version: LESSON_ENGINE_VERSION, fingerprint: current() }).toEqual({ version: 'lessons@3', fingerprint: LESSON_ENGINE_FINGERPRINTS[LESSON_ENGINE_VERSION] });
+      expect(LESSON_ALGORITHM_VERSION).toBe(`lessons@3+${current().slice(0, 12)}`);
       expect(LESSON_ENGINE_FINGERPRINTS).toEqual(LESSON_HISTORY);
       expect(Object.isFrozen(LESSON_ENGINE_FINGERPRINTS)).toBe(true);
       expect(Object.keys(LESSON_ENGINE_FINGERPRINTS).at(-1)).toBe(LESSON_ENGINE_VERSION);
