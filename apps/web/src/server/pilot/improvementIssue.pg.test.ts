@@ -819,6 +819,8 @@ describe('the limits, as they are now', () => {
     await addMinor(athlete);
     const option = drillAt('jab', 'C');
     const without = await accepted(athlete, { option, confirmations: FITS, withoutSevenDayNumber: true });
+    // To a coach who was shown a number, it is said that there is none.
+    expect(await nothingWritten(() => give(without, { limitRows: { ...without.rows, [DAYS]: randomUUID() } }))).toEqual(toConfirm({ limitRows: without.rows, changed: [DAYS], noSevenDayNumber: true }));
     expect((await give(without)).status).toBe(201);
     // One that had a number, which is taken away.
     await setCap(athlete, 'open_sparring', 3);
