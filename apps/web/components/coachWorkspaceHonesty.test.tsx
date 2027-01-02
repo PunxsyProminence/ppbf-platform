@@ -120,6 +120,8 @@ function installFetch(routes: RouteResponses = {}): jest.Mock {
         ? routes.attendanceToday()
         : jsonResponse({ ok: true, day: '2026-08-28', covered: ['ath_1', 'ath_2'], marks: [] });
     }
+    // Who is on a hold or a restriction: HEALTHY, nobody, for the same reason as the reads around it.
+    if (url.endsWith('/api/pilot/coach/safety-tags')) return jsonResponse({ held: [], restricted: [], covered: ['ath_1', 'ath_2'] });
     if (url.includes('/api/pilot/on-the-floor/classes')) {
       // The classes and rounds above the line's names (lane W4-3, FN-4b): HEALTHY, as below.
       return jsonResponse({ ok: true, read_at: '2026-08-28T16:00:00.000Z', classes: [], rounds: [] });
