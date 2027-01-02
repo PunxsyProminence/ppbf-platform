@@ -120,7 +120,7 @@ function judged({ faults, uncounted = [] }: JudgedCase) {
   const [startedAt, endedAt] = [on(START), on(START, '18:30')];
   const answer = judgeLessons({
     ...SCOPE, improvementDirection: 'decrease', reviewPoint: endOf(50), activePolicies: BARS, gymReadings: [...PAIR, ...rows],
-    firstEstablishedCutoff: endOf(28), savedTakeBacks: new Map(), visitDays: [],
+    firstEstablishedCutoff: endOf(28), savedTakeBacks: new Map(), everLabelled: new Set(), visitDays: [],
     executions: [{
       executionId: 'lesson', protocolId: 'protocol', behaviourKey: SCOPE.behaviourKey, startedAt, endedAt, adherence: 'delivered_as_planned',
       patternSnapshotId: 'snapshot', patternEstablishedWhenBegun: true,

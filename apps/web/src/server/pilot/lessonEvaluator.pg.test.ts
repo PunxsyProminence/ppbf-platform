@@ -690,6 +690,22 @@ describe('with both holds out of the way: what is saved, and the next night from
     expect((await evaluateLessons({ ...unsaved, reviewPoint: endOf(60) })).rows).toEqual([]);
   });
 
+  /** Faults on three days, marked by a coach who counts only through a teammate that another coach coded too. */
+  async function relapseOneCoachSaw({ organizationId: org, athleteId: athlete, behaviourKey: key }: LessonSubject, faults = true): Promise<void> {
+    for (const day of faults ? [52, 55, 59] : []) {
+      for (const [chance, setting] of SETTINGS.entries()) await report({ org, athlete, key, day, coach: 'coach-c', setting, over: { observed_at: plus(at(day), chance) } });
+    }
+    for (const day of [30, 36]) {
+      for (let chance = 0; chance < 36; chance += 1) {
+        const episode = `ep:${randomUUID()}`;
+        for (const coach of ['coach-c', 'coach-d']) await report({ org, athlete: 'ath-gone', key, day, episode, coach, shown: chance % 2 === 0, over: { observed_at: plus(at(day), chance) } });
+      }
+    }
+  }
+  /** That teammate's account is deleted, so the coach no longer counts. */
+  const teammateGone = (org: string) => db.query(
+    "update pilot.behaviour_observations set deidentified_at = now(), athlete_id = $2 where organization_id = $1 and athlete_id = 'ath-gone'", [org, `anon_${randomUUID()}`]);
+
   /**
    * A lesson whose look counts as dated only: with each session on one day, 40 short ones of a teammate's, coded by one coach, are after the
    * lesson too, and the two coaches of the look code too few together. The coach of the faults counts only through that teammate.
@@ -698,15 +714,7 @@ describe('with both holds out of the way: what is saved, and the next night from
     const { org, bars } = await ownGym();
     const of = await lessonThatWorked({ org }, bars);
     const key = of.behaviourKey;
-    for (const day of faults ? [52, 55, 59] : []) {
-      for (const [chance, setting] of SETTINGS.entries()) await report({ org, athlete: of.athleteId, key, day, coach: 'coach-c', setting, over: { observed_at: plus(at(day), chance) } });
-    }
-    for (const day of [30, 36]) {
-      for (let chance = 0; chance < 36; chance += 1) {
-        const episode = `ep:${randomUUID()}`;
-        for (const coach of ['coach-c', 'coach-d']) await report({ org, athlete: 'ath-gone', key, day, episode, coach, shown: chance % 2 === 0, over: { observed_at: plus(at(day), chance) } });
-      }
-    }
+    await relapseOneCoachSaw(of, faults);
     for (let each = 0; each < 40; each += 1) for (const day of [31, 33, 33]) await report({ org, athlete: 'ath-gone', key, day, over: { session_key: `run:${each}` } });
     return of;
   }
@@ -717,8 +725,8 @@ describe('with both holds out of the way: what is saved, and the next night from
     expect(row).toMatchObject({ admittedObservationIds: [], lesson: { interventionId: lessonOf(of), outcomeId: null, patternSnapshotId: null, label: null, verdicts: null } });
     expect(evaluationOf(row)).toMatchObject({ standing: 'not_answered', datesMoved: true, reasons: ['NO_LOOK_YET'], look: null, labelled: false, alsoWithheld: [] });
     expect(evaluationOf(row).takeBacks.map(({ sessionId }) => sessionId)).toEqual([52, 55, 59].map((day) => `day:${dayOf(day)}`));
-    // The teammate's account is deleted. Without the row the label stands, and with it the label stays taken back.
-    await db.query("update pilot.behaviour_observations set deidentified_at = now(), athlete_id = $2 where organization_id = $1 and athlete_id = 'ath-gone'", [of.organizationId, `anon_${randomUUID()}`]);
+    // Without the row the label stands, and with it the label stays taken back.
+    await teammateGone(of.organizationId);
     expect((await rowAt(of, 60)).lesson?.label).toBe('improved_after');
     await save([row]);
     const next = await rowAt(of, 60);
@@ -976,7 +984,8 @@ describe('with both holds out of the way: what is saved, and the next night from
     test('a connection lost while the rows are being saved fails that one save, and the next one is whole', async () => {
       const { of } = await worked();
       const cut = async () => { await db.query("select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and state = 'idle in transaction'"); };
-      await expect(saveAt(of, 50, { beforeLastRead: cut })).rejects.toMatchObject({ code: '57P01' });
+      // The server's own words, or the client's when it has already closed.
+      await expect(saveAt(of, 50, { beforeLastRead: cut })).rejects.toThrow(/terminating connection|connection error|Connection terminated/);
       expect(await rowsOf(of)).toEqual([]);
       expect(await saveAt(of, 50)).toEqual(saved({}));
     });
@@ -990,6 +999,26 @@ describe('with both holds out of the way: what is saved, and the next night from
       expect(await saveAt(of, 60)).toEqual(saved({}));
       expect(await saveAt(of, 61)).toEqual(saved({ outcome: 'unchanged', rows: 0 }));
       expect((await rowsOf(of)).map(({ label, current, evaluation }) => [label, current, evaluation.standing])).toEqual([['improved_after', false, 'standing'], [null, true, 'taken_back']]);
+    });
+
+    test('a relapse in a reopened lesson is kept: its label does not stand again when the coach who marked it no longer counts (8305699818)', async () => {
+      const { of } = await worked();
+      await saveAt(of, 50);
+      // As interventionExecutions.ts reopens one: a new version with no end, and its review retired. Then closed with its true end, and reviewed again.
+      const reopened = await corrected(of, { status: 'in_progress', actual_end: null });
+      const review = (status: string) => db.query('update pilot.intervention_outcome_reviews set status = $2 where execution_id = $1', [reopened, status]);
+      await review('superseded');
+      await relapseOneCoachSaw(of);
+      expect(await saveAt(of, 60)).toEqual(saved({}));
+      const waiting = (await rowsOf(of))[1];
+      expect(waiting).toMatchObject({ label: null, evaluation: { standing: 'not_answered', reasons: ['REVIEW_MISSING'], look: null, takenBack: [], alsoWithheld: [] } });
+      expect(waiting.evaluation.takeBacks.map(({ sessionId }) => sessionId)).toEqual([52, 55, 59].map((day) => `day:${dayOf(day)}`));
+      expect(await saveAt(of, 60)).toEqual(saved({ outcome: 'unchanged', rows: 0 }));
+      await teammateGone(of.organizationId);
+      await db.query("update pilot.intervention_executions set status = 'completed', actual_end = $2 where execution_id = $1", [reopened, at(32, '18:30:00')]);
+      await review('active');
+      expect(await saveAt(of, 61)).toEqual(saved({}));
+      expect((await rowsOf(of))[2]).toMatchObject({ label: null, current: true, evaluation: { standing: 'taken_back', takeBacks: waiting.evaluation.takeBacks } });
     });
 
     test('a label under a bar since replaced whose watch the next lesson ends leaves one row with no label', async () => {

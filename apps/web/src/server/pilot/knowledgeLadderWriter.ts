@@ -500,7 +500,7 @@ export const PATTERN_ALGORITHM_VERSION = `${PATTERN_ENGINE_VERSION}+${PATTERN_EN
 export const LESSON_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
   'lessons@1': '2a0e69b1e5daf5c1f5780b964d849f7ef840cfcdbca38ad6f9c30b74c98645ce',
   // The same answers; a judging can be stopped, and a row can say that it was (TIME_LIMIT).
-  'lessons@2': 'd2ce0ffc3427a20635f298d72e734030099abc86f2759cc617b86ba5ad032571',
+  'lessons@2': '6e728a8a75692a17f1d010eeaaa5df5b1ac251710628c642205ebff11d9e5320',
 });
 export const LESSON_ENGINE_VERSION = 'lessons@2';
 export const LESSON_ALGORITHM_VERSION = `${LESSON_ENGINE_VERSION}+${LESSON_ENGINE_FINGERPRINTS[LESSON_ENGINE_VERSION].slice(0, 12)}`;

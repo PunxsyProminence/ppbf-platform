@@ -187,7 +187,7 @@ export async function readLessonRecord(client: PoolClient, subject: LessonSubjec
     ];
     const bare: ReadRecord = {
       ...subject, activePolicies, improvementDirection: key?.improvement_direction ?? null,
-      gymReadings: [], executions: [], firstEstablishedCutoff: null, savedTakeBacks: new Map(), visitDays: [], saved: [], everyPolicy: [],
+      gymReadings: [], executions: [], firstEstablishedCutoff: null, savedTakeBacks: new Map(), everLabelled: new Set(), visitDays: [], saved: [], everyPolicy: [],
     };
     const stopped = judgeLessons(bare);
     // The table takes no lesson row without a lesson bar in force, so a saved one is not read either.
@@ -196,6 +196,7 @@ export async function readLessonRecord(client: PoolClient, subject: LessonSubjec
     const labelled = saved.some((each) => each.labelled);
     const empty: ReadRecord = {
       ...bare, saved, savedTakeBacks: new Map(saved.map((each) => [each.executionId, each.takeBacks])),
+      everLabelled: new Set(saved.filter((each) => each.labelled).map((each) => each.executionId)),
       everyPolicy: labelled ? await listLearningPolicies(organizationId) : [],
     };
     // A bar that is refused stops no lesson that keeps an earlier one.

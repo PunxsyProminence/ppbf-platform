@@ -113,7 +113,7 @@ function lesson(over: Partial<Omit<LessonExecution, 'inputs'>> & { settings?: st
 
 const record = (over: Partial<LessonRecord> = {}): LessonRecord => ({
   ...SCOPE, improvementDirection: 'decrease', reviewPoint: dayEnd(50), activePolicies: BARS, gymReadings: [...PAIR, ...FAULTS, ...CLEAR],
-  executions: [lesson()], firstEstablishedCutoff: null, savedTakeBacks: new Map(), visitDays: [], ...over,
+  executions: [lesson()], firstEstablishedCutoff: null, savedTakeBacks: new Map(), everLabelled: new Set(), visitDays: [], ...over,
 });
 function judged(over: Partial<LessonRecord> = {}): readonly JudgedLesson[] {
   const answer = judgeLessons(record(over));
@@ -848,6 +848,51 @@ describe('the one look', () => {
       expect(waiting).toMatchObject({ state: 'review_missing', watch: { standing: 'no_label' } });
       expect(waiting.look.evaluation).toMatchObject({ evaluatedAt: dayEnd(49), blockers: ['OUTCOME_NOT_HUMAN_REVIEWED'] });
     }
+  });
+});
+
+describe('a lesson that was ever given a label is watched on while no review of it stands (8305699818)', () => {
+  const everLabelled = new Set(['lesson-1']);
+  const night = { reviewPoint: dayEnd(57), gymReadings: [...PAIR, ...FAULTS, ...CLEAR, ...session(53, 6), ...session(56, 6)] };
+
+  test('what would take the label back is kept, and the answer is still that no review stands', () => {
+    const [reviewed] = judged(night);
+    expect(reviewed).toMatchObject({ watch: { standing: 'taken_back' }, takeBacks: [{ sessionId: 'athlete-1/53' }, { sessionId: 'athlete-1/56' }] });
+    for (const review of [null, at(58)]) {
+      const [never] = judged({ ...night, executions: [lesson({ review })] });
+      expect(never).toMatchObject({ state: 'review_missing', watch: { standing: 'no_label', takenBack: [] }, takeBacks: [] });
+      expect(judged({ ...night, executions: [lesson({ review })], everLabelled })).toEqual([{ ...never, takeBacks: reviewed.takeBacks }]);
+    }
+    // One with a review is judged once, as before, and another lesson's label says nothing of this one.
+    expect(judged({ ...night, everLabelled })).toEqual([reviewed]);
+    expect(judged({ ...night, executions: [lesson({ review: null })], everLabelled: new Set(['lesson-2']) })[0].takeBacks).toEqual([]);
+  });
+
+  test('so the label does not stand again once the coach who marked the relapse no longer counts', () => {
+    // Coach C counts only through the sessions of another athlete that both coded.
+    const both = [-3, 1, 8, 15, 22, 29, 36, 43, 50].flatMap((day) => session(day, 3, { athlete_id: 'athlete-3' }, at(day, '19:00:00')))
+      .map((row) => (row.observer_account_id === 'coach-b' ? { ...row, observation_id: `${row.observation_id}/c`, observer_account_id: 'coach-c' } : row));
+    const relapse = session(53, 6).filter((row) => row.observer_account_id === 'coach-a').map((row) => ({ ...row, observer_account_id: 'coach-c' }));
+    const rows = [...PAIR, ...FAULTS, ...CLEAR, ...relapse];
+    const [found] = judged({ reviewPoint: dayEnd(54), gymReadings: [...rows, ...both], executions: [lesson({ review: null })], everLabelled });
+    expect(found.takeBacks).toMatchObject([{ rule: 'FAULTS_IN_A_ROW', sessionId: 'athlete-1/53' }]);
+    const later = { reviewPoint: dayEnd(55), gymReadings: rows, everLabelled };
+    expect(judged(later)).toMatchObject([{ watch: { standing: 'standing' } }]);
+    expect(judged({ ...later, savedTakeBacks: new Map([['lesson-1', found.takeBacks]]) })).toMatchObject([{ watch: { standing: 'taken_back' }, takeBacks: found.takeBacks }]);
+  });
+
+  test('what was stored is kept, and the second judging can be stopped like the first', () => {
+    const stored = judged(night)[0].takeBacks;
+    const waiting = { reviewPoint: dayEnd(51), executions: [lesson({ review: null })], everLabelled, savedTakeBacks: new Map([['lesson-1', stored]]) };
+    expect(judged(waiting)).toMatchObject([{ state: 'review_missing', takeBacks: stored }]);
+    const asked = (over: Partial<LessonRecord>, most = Number.POSITIVE_INFINITY): number => {
+      let times = 0;
+      judgeLessons(record(over), () => { times += 1; if (times > most) throw new Error('stop'); });
+      return times;
+    };
+    const once = asked({ ...waiting, everLabelled: new Set() });
+    expect(asked(waiting)).toBe(2 * once);
+    expect(() => asked(waiting, once)).toThrow('stop');
   });
 });
 
