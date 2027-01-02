@@ -137,7 +137,7 @@ function newAssignmentId(): string {
  *
  * Two levels, never both. demandLevel gives this one drill out at a level of
  * its library row: it is stored, and a level the drill does not have is
- * refused. No route passes one yet (ALGO-IMPROVE slice 14b-1). stepLevel is a
+ * refused. Only improvementIssue.ts passes one (ALGO-IMPROVE slice 14b). stepLevel is a
  * workout step's own, kept on the step: here it counts for the medical check
  * and is not stored.
  */

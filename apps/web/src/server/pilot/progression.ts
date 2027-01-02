@@ -481,7 +481,8 @@ export async function assertNewAssignmentMeetsCueRule(
  *
  * demandLevel gives the drill out at one of its library levels, which is stored
  * and counts for the medical check; a level the drill does not have is refused.
- * NO ROUTE PASSES ONE YET (ALGO-IMPROVE slice 14b-1; 14b-2 checks it first).
+ * ONLY improvementIssue.ts PASSES ONE, after its checks; the route of this
+ * writer does not (ALGO-IMPROVE slice 14b).
  *
  * `onClient` puts all of it on the caller's transaction, which then commits or
  * rolls back with the rest of what it writes. Omitted, it opens its own.

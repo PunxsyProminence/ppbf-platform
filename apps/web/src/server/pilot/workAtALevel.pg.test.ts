@@ -7,7 +7,7 @@
 //   - opened work shows the gym's stop rules for its level too, each once, to the athlete, the parent and the coach;
 //   - the exposure totals count a single drill at its level's contact;
 //   - on a caller's transaction everything is that transaction's: kept or gone with it, and never waiting for another;
-//   - no route passes a level yet: one that is sent is not stored.
+//   - today's own routes pass no level: one that is sent is not stored.
 //
 // Every id is made up. Spins up the disposable local-only embedded Postgres the other suites use. It NEVER connects to
 // production or staging.
@@ -422,7 +422,7 @@ test('with every other connection of the pool in use, work on the caller\'s tran
   expect(await workOf(athlete)).toHaveLength(3);
 });
 
-test('no route passes a level yet: one that is sent is not stored, and not answered', async () => {
+test('today\'s own routes pass no level: one that is sent is not stored, and not answered', async () => {
   const sent = { demand_level: 'C', demandLevel: 'C', level: 'C', scale_level: 'C', stepLevel: 'C' };
   // Restricted, so a level C that was only looked at would be refused.
   const athlete = await addAthlete();

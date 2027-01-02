@@ -485,6 +485,15 @@ describe('who may, and what is asked', () => {
     for (const id of [randomUUID(), 'not-an-id', '', null, 7, gone.id, open.draftId, asked.draft.draftId, closed.outcomeId]) {
       expect([id, await nothingWritten(() => give(open, { acceptanceId: id }))]).toEqual([id, NOT_FOUND]);
     }
+    // And it is asked before the acceptance is waited for: "try again" would say that there is one.
+    const other = await connect();
+    try {
+      await other.query('begin');
+      await other.query('select 1 from pilot.improvement_drafts where row_id = $1::uuid for update', [gone.id]);
+      expect(await give(gone)).toEqual(NOT_FOUND);
+    } finally {
+      await other.end();
+    }
   });
 
   test('a request that is not one is refused before anything is read', async () => {
