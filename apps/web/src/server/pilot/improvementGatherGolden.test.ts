@@ -27,6 +27,7 @@ import {
   type OptionIdentity,
 } from './improvementGather';
 import { SCALE_LEVELS, type ScaleLevel } from './improvementLimits';
+import { PARKED_DRILL_LINEAGES } from './parkedDrills';
 import type { ShadowAthleteLimits } from './shadowContextBuilder';
 
 const GOLDEN_FILE = path.resolve(__dirname, '../../../../../research/sim/golden/improvement_gather.json');
@@ -90,6 +91,8 @@ const EASY = drill('easy', { name: 'Shadow jab, slow' });
 const OUT = drill('out', { name: 'Hook bag rounds' });
 const HARD = drill('hard', { name: 'Jab under pressure', contact_level: 'light_technical' });
 const GONE = drill('gone', { active: false, name: 'Withdrawn drill' });
+/** On a real hidden lineage (parkedDrills.ts), so the engine's own list decides. */
+const HIDDEN = drill(Object.keys(PARKED_DRILL_LINEAGES)[0], { skill_id: CODE, name: 'Hidden drill' });
 
 const base = (over: Partial<GatherInput> = {}): GatherInput => ({
   target: { kind: 'behaviour', behaviourKey: 'bk_fake11', skillId: CODE }, harderThan: null,
@@ -298,6 +301,14 @@ const CASES: readonly GoldenCase[] = [
       + 'which has it, is listed beside it',
     input: base({ harderThan: { lineage: 'c', version: 1, demandLevel: 'B' },
       drills: [drill('c', { skill_id: CODE, superseded_at: OLD, scale_levels: levels().slice(0, 2) }), drill('c', { skill_id: CODE, version: 2 })] }) },
+  // 14b-3 (8299224777 on #3005): a hidden drill is said as hidden, never as having no current version.
+  { id: 'hidden-drill-not-run', covers: 'a hidden drill an easier link names and the athlete did, which the gym does not run: not listed, each said as '
+      + 'hidden; and a withdrawn drill they did, said as having no current version',
+    input: base({ drills: [JAB, HIDDEN, GONE], easierLinks: [link('jab', HIDDEN.lineage_id)], earlierWork: read(did(HIDDEN, 'A'), did(GONE, 'A')) }) },
+  { id: 'hidden-drill-still-run', covers: 'harder than a hidden drill the gym still runs, which the athlete did at the next level: the next level is '
+      + 'said as hidden, and that work lists it, marked hidden',
+    input: base({ drills: [JAB, HIDDEN], harderThan: { lineage: HIDDEN.lineage_id, version: 1, demandLevel: 'A' }, earlierWork: read(did(HIDDEN, 'B')),
+      gymDrills: [runs(HIDDEN)] }) },
   { id: 'throws-duplicate-demand-level', covers: 'one demand level twice on a drill',
     input: base({ drills: [drill('jab', { skill_id: CODE, scale_levels: [...levels(), { scale_level: 'C', contact_level: 'none', authoring_state: 'authored' }] })] }) },
   { id: 'throws-uncoded-negative', covers: 'the uncoded count is below zero', input: base({ uncodedDrills: -1 }) },
@@ -465,10 +476,11 @@ describe('gather options golden vectors', () => {
     expect(uniq(options.flatMap((o) => o.reasons.map((r: Out) => r.via))))
       .toEqual(['earlier_work', 'easier_link', 'harder_link', 'newer_version', 'next_demand_level', 'skill_code', 'workout_step']);
     expect(uniq(options.flatMap((o) => o.reasons.filter((r: Out) => r.via === 'skill_code').map((r: Out) => r.code)))).toEqual(['primary', 'secondary']);
+    expect(uniq(facts.map((f) => f.hidden))).toEqual([false, true]);
     expect(uniq(facts.map((f) => f.gym))).toEqual(['cannot_be_picked', 'not_in_gym_drills_yet', 'retired_by_gym', 'runs_another_version', 'runs_this_version']);
-    expect(uniq(listed.flatMap((c) => c.expected.notes.map((n: Out) => n.note)))).toEqual(['earlier_work_cannot_be_identified', 'earlier_work_names_no_option',
+    expect(uniq(listed.flatMap((c) => c.expected.notes.map((n: Out) => n.note)))).toEqual(['earlier_work_cannot_be_identified', 'earlier_work_hidden_drill', 'earlier_work_names_no_option',
       'earlier_work_no_current_version', 'earlier_work_not_read_yet', 'earlier_work_option_no_longer_held', 'earlier_work_planned_or_not_delivered', 'earlier_work_step_in_words', 'energy_has_no_skill_code',
-      'harder_option_not_used_for_energy', 'linked_drill_has_no_current_version', 'newer_version_level_not_on_drill', 'next_demand_level_not_on_drill',
+      'harder_option_not_used_for_energy', 'linked_drill_has_no_current_version', 'linked_drill_hidden', 'newer_version_level_not_on_drill', 'next_demand_level_hidden', 'next_demand_level_not_on_drill',
       'no_demand_level_above', 'uncoded_drills']);
     expect(uniq(options.map((o) => `${o.earlier.state}:${o.earlier.why ?? ''}`))).toEqual(['not_known:done_at_a_level_no_longer_held', 'not_known:done_in_a_workout', 'not_known:not_read_yet',
       'not_known:some_work_has_a_step_in_words', 'not_known:some_work_names_a_workout_no_longer_held', 'not_known:some_work_names_no_level',
