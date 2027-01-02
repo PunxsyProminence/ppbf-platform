@@ -379,7 +379,8 @@ function standingOf(drill: DrillToday, gymDrills: GymDrill[]): DrillStanding {
 
 /**
  * Locks 2 to 5 of section 7.2, in its order; the gym's drills without waiting (the head of this file). Every version of a lineage, so that an edit of the current one waits too.
- * `bringUp`: the lineages whose own drill the caller brings up to a newer version, which takes the row for itself.
+ * `bringUp`: the lineages whose own drill the caller brings up to a newer version, which takes the row for itself, but for
+ * a card being given out on it: that looks at the athlete and then at this row, and would wait here for a request that waits for it.
  * Whether the athlete was deleted meanwhile is for the caller to ask again, with access.
  */
 export async function lockOption(client: PoolClient, org: string, athleteId: string, option: OptionIdentity, lineages: string[], bringUp: string[] = []): Promise<void> {
@@ -389,7 +390,7 @@ export async function lockOption(client: PoolClient, org: string, athleteId: str
     await client.query('select 1 from pilot.workout_templates where organization_id = $1 and lineage_id = $2 order by template_id for share', [org, option.lineage]);
   }
   const gymDrills = `select 1 from pilot.drills where organization_id = $1 and reference_drill_id in (select drill_id ${library}) order by drill_id for`;
-  if (bringUp.length > 0) await client.query(`${gymDrills} update nowait`, [org, bringUp]);
+  if (bringUp.length > 0) await client.query(`${gymDrills} no key update nowait`, [org, bringUp]);
   await client.query(`${gymDrills} share nowait`, [org, lineages]);
   await client.query('select 1 from pilot.athletes where organization_id = $1 and athlete_id = $2 for update', [org, athleteId]);
   await client.query('select 1 from pilot.medical_restrictions where organization_id = $1 and athlete_id = $2 order by restriction_id for share', [org, athleteId]);
