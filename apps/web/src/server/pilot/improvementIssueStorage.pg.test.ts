@@ -43,6 +43,7 @@ const LEAVING_COACH = 'acct-id-leaving';
 const LAPSED_COACH = 'acct-id-lapsed';
 const PARENT = 'acct-id-parent';
 const LOGIN = 'acct-id-login';
+const CLOSED_COACH = 'acct-id-closed-coach';
 const OTHER_GYM_COACH = 'acct-id-other';
 const ATHLETE = 'ath-id-1';
 const OTHER_ATHLETE = 'ath-id-2';
@@ -239,6 +240,13 @@ beforeAll(async () => {
   await db.query(
     `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'athlete', true)`, [LOGIN, ORG],
   );
+  // An account that was switched off, with its seat left on.
+  await db.query(
+    `insert into pilot.accounts (account_id, role, organization_id, auth_provider, active_flag) values ($1, 'coach', $2, 'microsoft', false)`, [CLOSED_COACH, ORG],
+  );
+  await db.query(
+    `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`, [CLOSED_COACH, ORG],
+  );
   for (const athlete of [ATHLETE, OTHER_ATHLETE]) await addAthlete(athlete);
   await addAthlete(ATHLETE, OTHER_ORG);
   for (const [org, n] of [[ORG, 1], [OTHER_ORG, 2]] as const) {
@@ -432,7 +440,7 @@ describe('what a link takes', () => {
       });
       return linkRow(await decide('drill'), { assignment_id: assignment });
     }, refused('pilot_improvement_issues_not_a_workout_step')],
-    ...([['another gym\'s coach', OTHER_GYM_COACH], ['a coach whose seat has ended', LAPSED_COACH], ['a family\'s account', PARENT], ['an athlete\'s login, which has a seat', LOGIN], ['no one', null]] as const)
+    ...([['another gym\'s coach', OTHER_GYM_COACH], ['a coach whose seat has ended', LAPSED_COACH], ['a family\'s account', PARENT], ['an athlete\'s login, which has a seat', LOGIN], ['an account switched off, whose seat was left on', CLOSED_COACH], ['no one', null]] as const)
       .map(([who, issuer]): [string, () => Promise<Row>, { code: string; constraint: string }] => [
         `work issued by ${who}`, async () => linkRow(await decide('drill'), { assignment_id: await assign() }, { issued_by_account_id: issuer }),
         refused('pilot_improvement_issues_issuer_of_this_gym')]),
