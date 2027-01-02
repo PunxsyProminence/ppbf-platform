@@ -2520,7 +2520,7 @@ describe('T2-after part 3: overdose, poison, burning and self-harm words', () =>
   });
 
   test('the lists are whole', () => {
-    expect([DANGER.length, ORDINARY.length, ORDINARY_FRESH.length, REVIEWED.length]).toEqual([157, 401, 150, 168]);
+    expect([DANGER.length, ORDINARY.length, ORDINARY_FRESH.length, REVIEWED.length]).toEqual([157, 401, 150, 227]);
   });
 
   test('the note on a pain report and the Tell us box read the same words; a parent files no alert', () => {
@@ -2562,6 +2562,9 @@ describe('T2-after part 3: overdose, poison, burning and self-harm words', () =>
     'what is overdosing on easter ',
     'my brother is overdosing on easter ',
     'burned my hand on the stove not on ',
+    'overdosed on easter candy and my ',
+    'made my brother to swallow maybe 20 30 of my moms old ',
+    'burned myself again on the stove ',
   ])('4,000 characters that almost match are read at once: %p', (near) => {
     const started = performance.now();
     const long = near.repeat(Math.ceil(4000 / near.length)).slice(0, 4000);

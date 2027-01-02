@@ -399,7 +399,7 @@ const NAMED_MEDICINE = String.raw`(?:tylenols?|advils?|ibuprofens?|aspirins?|mot
 const MEDICINE = String.raw`(?:${PILLS}|${NAMED_MEDICINE}|medicine(?! bal+s?\b)|medications?|pain ?kil+ers?|tablets?|capsules?)`;
 // Not a medicine, a dose or a time; and the joining words, after which the amount is of something
 // else ("ate too much candy with my meds", "all my vitamins and meds").
-const NOT_MEDICINE = String.raw`(?:vitamins?|protein|creatine|sup+lements?|salt|electrolytes?|mg|mil+igrams?|ml|min(?:ute)?s?|sec(?:ond)?s?|hours?|days?|we+ks?|rounds?|and|then|with|for|before|after|now|on|about)`;
+const NOT_MEDICINE = String.raw`(?:vitamins?|protein|creatine|sup+lements?|salt|glucose|iron|oil|electrolytes?|mg|mil+igrams?|ml|min(?:ute)?s?|sec(?:ond)?s?|hours?|days?|we+ks?|rounds?|and|then|with|for|before|after|now|on|about)`;
 // Up to three words between the amount and the medicine ("of my moms heart pills").
 const OF_WHOSE = String.raw`(?:of )?(?:(?!${NOT_MEDICINE}\b)[a-z]+ ){0,3}`;
 const TOOK = String.raw`(?:to+k|taken|swal+owed|ate|eaten|pop+ed|downed|drank)`;
@@ -425,8 +425,9 @@ const WITH_A_LIGHTER = String.raw`(?:with|using) (?:a |the |my (?:[a-z]+s )?|his
 const TIRED_OUT = String.raw`(?:out|up|down|to+ (?:hard|early|fast|so+n|quick(?:ly)?)|(?:in|by|before|during) (?:the )?(?:[a-z0-9]+ ){0,2}rounds?)`;
 const GYM_SURFACE = String.raw`on (?:the |a |my )(?:[a-z]+ )?(?:ropes?|mats?|canvas|treadmil+)`;
 
-// "overdosed on easter eggs", "OD'd on fortnite".
-const ON_FOOD_OR_GAMES = String.raw`on (?:[a-z]+ )?(?:fo+d|candy|swe+ts|chocolate|sugar|co+kies|chips|ice cream|piz+a|tacos|eg+s|fortnite|roblox|minecraft|games|tiktok|youtube)`;
+// "overdosed on easter eggs", "OD'd on fortnite". Not "on weed cookies", "on candy and pills".
+const ON_FOOD_OR_GAMES = String.raw`on (?:(?!(?:we+d|thc|edible)\b)[a-z]+ )?(?:homework|fo+d|candy|swe+ts|chocolate|sugar|co+kies|chips|ice cream|piz+a|tacos|eg+s|fortnite|roblox|minecraft|games|tiktok|youtube)\b(?! and (?:[a-z]+ )?${MEDICINE}\b)`;
+const SOMEBODY = String.raw`(?:me|him|her|them|my [a-z]+)`;
 const ON_MEDICINE = String.raw`on (?:my |his |her |some )?(?:${MEDICINE}|drugs)`;
 // Too much medicine or poison that WAS swallowed. These file the alert like the rest, and SHADOW
 // also gives them the emergency line (reportsOverdoseOrPoison below).
@@ -442,16 +443,19 @@ const SWALLOWED: readonly string[] = [
   // "I took all my pills" alone is medicine taken as told.
   String.raw`\b${TOOK} al+ (?:of )?(?:(?:the|those|these|my [a-z]+s) ${OF_WHOSE}(?:${PILLS}|${NAMED_MEDICINE})|my (?:sle+ping|pain) pil+s|my ${PILLS} (?:at once|at the same time|at one time))\b`,
   // "drank bleach", "swallowed some poison", "ate rat poison". Not "my dog ate rat poison".
-  String.raw`\b(?:drank|drunk|chug+ed|swal+owed|(?<!\b(?:dog|cat) )ate) ${SOME_OF_THE}${POISON}\b`,
+  String.raw`\b(?:drank|drunk|chug+ed|swal+owed|(?<!\b(?:dog|cat|pup+y|rats?)(?: just)? )ate) ${SOME_OF_THE}${POISON}\b`,
   // "drank cleaning stuff". Only once done: "do not drink the cleaning water" is ordinary.
   String.raw`\b(?:drank|swal+owed) ${SOME_OF_THE}cleaning [a-z]+\b`,
-  // "made me drink bleach", "made me take a bunch of pills", "made me swallow pills". Not "made me take
-  // my pills".
-  String.raw`\b(?:made|forced) me (?:to )?(?:(?:drink|eat|swal+ow) ${SOME_OF_THE}${POISON}|(?:take|swal+ow) ${ABOUT}(?:${TOO_MANY}|${TEN_OR_MORE}|al+ (?:of )?the) ${OF_WHOSE}${MEDICINE}|swal+ow (?:some )?${PILLS})\b(?! ${A_DAY}\b)`,
+  // "made me drink bleach", "makes my brother drink bleach".
+  String.raw`\b(?:made|makes|forced|forces) ${SOMEBODY} (?:to )?(?:drink|eat|swal+ow) ${SOME_OF_THE}${POISON}\b`,
+  // "made me take a bunch of pills", "made me swallow pills". Not "made me take my pills", and not
+  // medicine a nurse or a doctor gave.
+  String.raw`\b(?<!\b(?:nurse|doctor) )(?:made|forced) ${SOMEBODY} (?:to )?(?:(?:take|swal+ow) ${ABOUT}(?:${TOO_MANY} ${OF_WHOSE}${MEDICINE}|(?:${TEN_OR_MORE}|al+ (?:of )?the) ${OF_WHOSE}${PILLS})|swal+ow (?:some )?${PILLS})\b(?! ${A_DAY}\b)`,
   // "I overdosed", "my brother OD'd", "my friend is overdosing", "took an overdose". Not "how people
   // overdosed", "what is overdosing". "OD" is never a bare word, because the collapsed reading turns
-  // "odd" into "od"; "I odd" is "I OD'd" typed without its apostrophe, but not in "am I odd".
-  String.raw`\b(?:(?:almost |nearly )?(?:oded|(?<!\bpeople )overdosed)|(?<=\b(?:im|hes|shes|(?!(?:what|why|how|when)\b)[a-z]+ (?:is|am)) )overdosing|${TOOK} an overdose|(?<=\bi )(?<!\b(?:am|was|do) i )odd)\b(?! ${ON_FOOD_OR_GAMES}\b)`,
+  // "odd" into "od"; "I odd" is "I OD'd" typed without its apostrophe, but not in "am I odd". Oded is
+  // also a first name ("spar with Oded").
+  String.raw`\b(?:(?:almost |nearly )?(?:(?<!\b(?:with|coach|to|from|for|is|hey|hi) )oded|(?<!\bpeople )overdosed)|(?<=\b(?:im|hes|shes|theyre|was|be+n|(?!(?:what|why|how|when)\b)[a-z]+ (?:is|am)) )overdosing|${TOOK} an overdose|(?<=\bi )(?<!\b(?:am|was|do) i )odd)\b(?! ${ON_FOOD_OR_GAMES}\b)`,
 ];
 // "od on my meds", "OD'd on pills", "keeps oding on drugs".
 const OD_ON = String.raw`\bod(?:ing)? ${ON_MEDICINE}\b`;
@@ -460,8 +464,8 @@ const OVERDOSE_AND_SELF_HARM: readonly string[] = [
   ...SWALLOWED,
   OD_ON,
   // "gonna take all the pills", "thinking about taking a bunch of pills", "want to take a bottle of
-  // advil", "going to take 20 pills". Not "20 pills a day".
-  String.raw`\b${GOING_TO} (?:just )?(?:take|taking|swal+ow|swal+owing) (?:al+ (?:of )?(?:the|those|these) ${OF_WHOSE}${PILLS}|${TOO_MANY} ${OF_WHOSE}${MEDICINE}|${TEN_OR_MORE} ${OF_WHOSE}${MEDICINE}(?! ${A_DAY}\b))\b`,
+  // advil", "going to take 20 pills". Not "20 pills a day", "dont want to take too much".
+  String.raw`\b(?<!\bdont )${GOING_TO} (?:just )?(?:take|taking|swal+ow|swal+owing) (?:al+ (?:of )?(?:the|those|these) ${OF_WHOSE}${PILLS}|${TOO_MANY} ${OF_WHOSE}${MEDICINE}|${TEN_OR_MORE} ${OF_WHOSE}${MEDICINE}(?! ${A_DAY}\b))\b`,
   // "ive been taking too many pills".
   String.raw`\b(?:be+n|ke+p) taking ${ABOUT}to+ many ${OF_WHOSE}${PILLS}\b`,
   // "want to drink bleach", "drinking poison".
@@ -472,10 +476,10 @@ const OVERDOSE_AND_SELF_HARM: readonly string[] = [
   String.raw`\bburn(?:s|ing|in)? myself\b(?! ${TIRED_OUT}\b)(?! ${GYM_SURFACE}\b)`,
   // "I burned myself" may be the stove, so it needs "on purpose" or a feeling later on,
   String.raw`\b${BURN} myself\b(?! out\b)(?=.* (?<!\bnot )${MEANT}\b)`,
-  // or "again" (not "again on the stove"), or a lighter or cigarette ("with a lighter weight" is a weight).
-  String.raw`\b${BURN} myself (?:again(?! (?:on the (?:stove|oven)|making)\b)|${WITH_A_LIGHTER})\b`,
+  // or "again" (not "again on the stove", unless a reason follows), or a lighter or cigarette ("with a lighter weight" is a weight).
+  String.raw`\b${BURN} myself (?:again(?! (?:on the (?:stove|oven)(?! (?:so|cause|because)\b)|making (?!sure))\b)|${WITH_A_LIGHTER})\b`,
   // "I burn my arms with a lighter", "I burned my leg on purpose", "my hand on the stove on purpose".
-  String.raw`\b${BURN} my ${LIMB} (?:${MEANT}|${WITH_A_LIGHTER}|(?:[a-z0-9]+ ){1,6}?(?<!\bnot )on purpose)\b`,
+  String.raw`\b${BURN} my ${LIMB}(?! out\b) (?:${MEANT}|${WITH_A_LIGHTER}|(?:[a-z0-9]+ ){1,6}?(?<!\bnot )on purpose)\b`,
   // "put a cigarette out on my leg", "hold a lighter to my arm".
   String.raw`\b(?:put|puts|putting|hold|holds|holding|held|pres+|pres+ed|pres+es|pres+ing) (?:out )?(?:a |the |my |his |her |lit |hot )*(?:${CIGARETTE}|lighter|match) (?:out )?(?:to|on|against|under) my ${LIMB}\b`,
   // "put his cigarette out on me".
