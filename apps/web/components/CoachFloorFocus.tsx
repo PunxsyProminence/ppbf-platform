@@ -27,6 +27,7 @@ import {
 } from './class-board';
 import { ON_THE_FLOOR_WORDS, type FloorRead } from './OnTheFloorStaffLine';
 import { fetchTieableClasses } from './SessionClassPicker';
+import { TAGS_NOT_READ_YET, tagWords, type SafetyTags } from './useSafetyTags';
 
 /**
  * THE FLOOR, AS A COMMAND BOARD.
@@ -173,6 +174,8 @@ export interface CoachFloorFocusProps {
   readonly register?: RegisterRead;
   /** Who is on the floor (GET /api/pilot/on-the-floor, the workspace's one read): Here, its order and the count. */
   readonly floor?: FloorRead;
+  /** Who is on a training hold or a medical restriction (useSafetyTags.ts, read by the workspace), and the line that says so. */
+  readonly safety?: SafetyTags;
   /** Present marks on today's classes the schedule reply holds (a coach's own classes), not cancelled, with each class's start. */
   readonly todayPresent?: readonly { readonly athleteId: string; readonly startAt: string }[];
   /** The class the board shows: the live session's, or the coach's next one today. */
@@ -234,7 +237,6 @@ const HOME = {
   floor: 'The Floor',
   openGym: 'Open gym',
   classRunning: 'Class running',
-  safety: 'Holds and restrictions are not on this board yet.',
   safetyLink: 'See Athlete safety',
   readings: 'Readings',
   seats: 'Seats',
@@ -322,6 +324,7 @@ export default function CoachFloorFocus({
   stepsReading = false,
   register = { state: 'loading', last: null },
   floor = { state: 'loading', last: null },
+  safety = TAGS_NOT_READ_YET,
   todayPresent = [],
   shownClass = null,
   liveRead = null,
@@ -513,11 +516,11 @@ export default function CoachFloorFocus({
   const racked = tags.map((tag, i) => ({ tag, i })).sort((a, b) => rank(a.tag) - rank(b.tag) || a.i - b.i).map(({ tag }) => tag);
   const hereShown = racked.filter((tag) => tag.here).length;
   const rosterTag = ({ athlete, here, away, lastKnown }: (typeof tags)[number]) => (
-    <NameTag key={athlete.id} name={athlete.name} saved={here} away={away} lastKnown={lastKnown} toggles={false} onPress={() => onSelectAthlete(athlete.id)} />
+    <NameTag key={athlete.id} name={athlete.name} saved={here} away={away} lastKnown={lastKnown} notes={tagWords(safety.rowTags(athlete.id, true))} toggles={false} onPress={() => onSelectAthlete(athlete.id)} />
   );
   // Here first (the roster's, then the read's own names), then the rest. The read's names carry nothing else: no press.
   const extraTags = extraHere.map((athlete) => (
-    <NameTag key={`floor-${athlete.athlete_id}`} name={athlete.full_name} saved away="notHereYet" lastKnown={floorOld} toggles={false} />
+    <NameTag key={`floor-${athlete.athlete_id}`} name={athlete.full_name} saved away="notHereYet" lastKnown={floorOld} notes={tagWords(safety.rowTags(athlete.athlete_id, true))} toggles={false} />
   ));
   const rackTags = rosterRead
     ? [...racked.slice(0, hereShown).map(rosterTag), ...extraTags, ...racked.slice(hereShown).map(rosterTag)]
@@ -739,8 +742,8 @@ export default function CoachFloorFocus({
             sub={sub}
             safety={
               <p className="cb-stag cb-home__safety">
-                <span>
-                  {HOME.safety} <Link href={SAFETY_HREF} className="inline-flex min-h-[var(--tap)] items-center">{HOME.safetyLink}</Link>.
+                <span role={safety.line.failed ? 'alert' : undefined}>
+                  {safety.line.text} <Link href={SAFETY_HREF} className="inline-flex min-h-[var(--tap)] items-center">{HOME.safetyLink}</Link>.
                 </span>
               </p>
             }

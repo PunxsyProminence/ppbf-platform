@@ -15,6 +15,7 @@ import { hasLevelThree, olderVersionWords } from '@/src/lib/drillLevels';
 import { NOT_SET, humanizeContactLevel, orNotWritten, scaleLevelName } from '@/src/lib/drillPresentation';
 import { AI_DRAFT_MARK, DRAFT_NOT_CHECKED, templateSectionWords } from '@/src/lib/sessionScriptWords';
 import type { ClosedCards } from '@/src/server/pilot/drillClosedCard';
+import { HIDDEN_WORKOUT_TEMPLATE_IDS } from '@/src/shared/hiddenWorkoutTemplates';
 import { issueOrder } from '@/src/lib/templateIssueOrder';
 import MakeSessionScript from './MakeSessionScript';
 import { clearOfTheBars } from '../class-plans/clearOfTheBars';
@@ -1065,7 +1066,8 @@ function CoachWorkoutTemplates() {
       });
       if (!response.ok) throw new Error('The workout templates could not be loaded.');
       const payload = (await response.json()) as { templates?: Template[] };
-      setTemplates(payload.templates ?? []);
+      // Four old pages are left out of this list; one opened by its address still opens (hiddenWorkoutTemplates.ts).
+      setTemplates((payload.templates ?? []).filter((template) => !HIDDEN_WORKOUT_TEMPLATE_IDS.has(template.template_id)));
       setLoadError('');
     } catch (error) {
       setTemplates([]);
