@@ -147,9 +147,9 @@ describe('a parked drill', () => {
   });
 });
 
-// Slice 11 is unwired: nothing in the app may call it until the slice that shows it. A text scan of every non-test
+// Slice 11 is unwired: nothing in the app may ask for a list until the slice that shows it. A text scan of every non-test
 // source under apps/web, as improvementLimits.test.ts does; a caller added later turns this red on purpose.
-describe('nothing in the app calls it yet', () => {
+describe('nothing in the app asks for a list yet', () => {
   const WEB_ROOT = path.resolve(__dirname, '../../..');
   const SOURCE = /\.[cm]?[jt]sx?$/;
   const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
@@ -188,10 +188,10 @@ describe('nothing in the app calls it yet', () => {
     expect(withTests.found).toEqual(expect.arrayContaining(['src/server/pilot/improvementGather.test.ts', 'src/server/pilot/improvementGatherGolden.test.ts']));
   });
 
-  // A chain with nothing at its end: the loader (PR 2a), which reads the module's rows, the draft writer (slice 12), which
-  // runs the loader, and the outcomes (slice 13), which use the writer's gate. A caller of any of them is found here.
-  it('no non-test source under apps/web imports the module, its loader, the writer or the outcomes, but each other', () => {
-    expect([...scan.found].sort()).toEqual(['src/server/pilot/improvementDrafts.ts', 'src/server/pilot/improvementGatherLoader.ts',
-      'src/server/pilot/improvementOutcomes.ts']);
+  // The loader (PR 2a) reads the module's rows, the draft writer (slice 12) runs the loader, and the outcomes (slice 13) use
+  // the writer's gate. At the end are the two routes that end a list (slice 13d). Any other caller is found here.
+  it('no non-test source under apps/web imports the module, its loader, the writer or the outcomes, but each other and the two routes that end a list', () => {
+    expect([...scan.found].sort()).toEqual(['app/api/pilot/shadow/options/accept/route.ts', 'app/api/pilot/shadow/options/close/route.ts',
+      'src/server/pilot/improvementDrafts.ts', 'src/server/pilot/improvementGatherLoader.ts', 'src/server/pilot/improvementOutcomes.ts']);
   });
 });

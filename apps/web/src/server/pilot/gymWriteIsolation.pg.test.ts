@@ -130,6 +130,7 @@ const starters = (gym: Gym): Record<string, Body> => {
   'POST /api/pilot/shadow/near-misses': { athleteId: ATHLETE, description: TEXT, severity: 'low' },
   'POST /api/pilot/shadow/recommendations': { athleteId: ATHLETE, recommendationText: TEXT, expectedOutcome: TEXT },
   'POST /api/pilot/shadow/recommendations/decide': { athleteId: ATHLETE, recommendationId: id('recommendation_id'), decision: 'accepted' },
+  'POST /api/pilot/shadow/options/close': { made_by_account_id: 'coach-both', draftId: id('row_id'), requestKey: 'sweep-close', closedAs: 'none' },
   'POST /api/pilot/shadow/decision-outcomes': { decisionId: id('decision_id'), matchState: 'match', observationIds: [], notes: TEXT },
   'POST /api/pilot/shadow/formulas/observations': {
     athleteId: ATHLETE, contextId: 'sweep', idempotencyKey: 'sweep', observedAt: new Date(Date.now()).toISOString(), kind: 'body_weight', unit: 'kg', value: 60,

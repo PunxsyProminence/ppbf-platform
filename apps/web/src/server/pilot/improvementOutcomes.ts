@@ -2,7 +2,7 @@
  * The outcome of a list of options (docs/current/SHADOW_IMPROVE_DESIGN.md 7.2, "Accept, once"; slice 13 of section 10;
  * App Overwatch's GO 8299785007 and 8299864730 on #3005): one row of pilot.improvement_drafts that names the draft, and
  * is never edited: one option is accepted, or the list is closed without one.
- * NOTHING IN THE APP CALLS IT YET: the routes are their own pull request (13d).
+ * Called by app/api/pilot/shadow/options/accept and .../close, and by no page yet.
  *
  * WHO. The gate of the draft's own read (improvementDrafts.ts reaches), on the athlete stored on the draft, and its one
  * answer for a list that is not there and one that is not the reader's. It is asked before the transaction, and inside it

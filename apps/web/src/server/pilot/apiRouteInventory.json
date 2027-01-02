@@ -16319,6 +16319,64 @@
     }
   },
   {
+    "id": "app/api/pilot/shadow/options/accept/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/shadow/options/accept",
+    "gate": "requirePrincipal + requireRole (DECISION_LOOP_ROLES) + the saving account must be the signed-in one + reaches (improvementDrafts.ts: a live seat, then assertActorCanAccessAthlete) on the STORED athlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "A coach accepts one option of a stored list, once (SHADOW_IMPROVE_DESIGN 7.2). acceptImprovementOption asks for access before its transaction, under its locks and after its insert; refused reach, another gym's list and no list are one 404. Org and person from the session. A limit to look at first is a 409 and writes nothing. Recommendation, decision, decision record, outcome and audit row are written together or not at all.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...DECISION_LOOP_ROLES]>"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/shadow/options/close/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/shadow/options/close",
+    "gate": "requirePrincipal + requireRole (DECISION_LOOP_ROLES) + the saving account must be the signed-in one + reaches (improvementDrafts.ts: a live seat, then assertActorCanAccessAthlete) on the STORED athlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "A coach ends a stored list without taking an option, once (SHADOW_IMPROVE_DESIGN 7.2). closeImprovementDraft asks for access as accept does; the same 404. One outcome row and one audit row that names the list, never the athlete.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...DECISION_LOOP_ROLES]>"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/shadow/recommendations/decide/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/shadow/recommendations/decide",
