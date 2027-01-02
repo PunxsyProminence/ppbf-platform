@@ -174,10 +174,12 @@ async function resolveLinkedInstruction(
     return { state: 'gym_written', gym_cues: gymDrillCues(operational) };
   }
 
+  // None for most work, and then the reads are asked exactly as they are for a drill on its own.
   const level = assignment.assignment_id ? await readLevelOfWork(organizationId, assignment.assignment_id) : null;
+  const atLevel: [] | [DrillScaleLevel] = level ? [level] : [];
 
   if (audience === 'athlete') {
-    const detail = await readAthleteInstruction(organizationId, operational.reference_drill_id, assignment.status, level);
+    const detail = await readAthleteInstruction(organizationId, operational.reference_drill_id, assignment.status, atLevel);
     if (!detail) return { state: 'unavailable' };
     const gymCues = gymDrillCues(operational);
     const instruction = withoutReferencePointer(detail);
@@ -196,10 +198,10 @@ async function resolveLinkedInstruction(
   // predicate here -- so the coach's answer and the athlete's can never
   // disagree: if either rule changes, this answer changes with it.
   const [detail, lifecycle, learnDetail, openWorkDetail] = await Promise.all([
-    getDrillWithDetail(organizationId, operational.reference_drill_id, level),
+    getDrillWithDetail(organizationId, operational.reference_drill_id, ...atLevel),
     getOperationalDrillLifecycle(organizationId, operational.drill_id),
-    getAthleteDrillDetail(organizationId, operational.reference_drill_id, level),
-    getAthleteDrillDetailForOpenWork(organizationId, operational.reference_drill_id, level),
+    getAthleteDrillDetail(organizationId, operational.reference_drill_id, ...atLevel),
+    getAthleteDrillDetailForOpenWork(organizationId, operational.reference_drill_id, ...atLevel),
   ]);
   if (!detail) {
     return { state: 'unavailable' };
@@ -229,8 +231,8 @@ export function isOpenWork(status: string): boolean {
  * is open, the Learn read otherwise. The coach's athlete_access runs the same
  * two reads.
  */
-function readAthleteInstruction(organizationId: string, referenceDrillId: string, status: string, level: DrillScaleLevel | null) {
+function readAthleteInstruction(organizationId: string, referenceDrillId: string, status: string, atLevel: [] | [DrillScaleLevel]) {
   return isOpenWork(status)
-    ? getAthleteDrillDetailForOpenWork(organizationId, referenceDrillId, level)
-    : getAthleteDrillDetail(organizationId, referenceDrillId, level);
+    ? getAthleteDrillDetailForOpenWork(organizationId, referenceDrillId, ...atLevel)
+    : getAthleteDrillDetail(organizationId, referenceDrillId, ...atLevel);
 }

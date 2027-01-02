@@ -1,7 +1,9 @@
 // Assigned work -> the drill instruction it was issued against (OD-2026-09-19-001,
 // W-D4B, as narrowed by OD-2026-09-19-002). resolveAssignmentDrillInstruction
-// is a pure decision over five reads, so the reads are mocked and the decision
-// is what is under test:
+// is a pure decision over six reads, so the reads are mocked and the decision
+// is what is under test. The sixth, the level the work was given out at, is asked
+// only when the caller names the assignment, and changes only the stop rules the
+// other reads are asked for (#3005, slice 14b-1):
 //
 // 1. It follows ONE chain and nothing else: assignment.drill_id -> that exact
 //    operational row -> THAT row's reference_drill_id -> that reference row.
@@ -46,7 +48,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-// Every direct database entry point rejects. The five reads below are mocked,
+// Every direct database entry point rejects. The six reads below are mocked,
 // so a call reaching the database means the module grew a read (a lineage
 // lookup, say) that the chain does not have -- the assertions on these mocks
 // catch it by name, and the rejection stops it answering in the meantime.
@@ -80,6 +82,11 @@ jest.mock('./drillVersioning', () => ({
   ...jest.requireActual('./drillVersioning'),
   getOperationalDrillLifecycle: jest.fn(),
 }));
+// The level the work was given out at, asked only when the caller names the assignment.
+jest.mock('./progression', () => ({
+  ...jest.requireActual('./progression'),
+  readLevelOfWork: jest.fn(),
+}));
 
 import * as resolverModule from './assignmentDrillInstruction';
 import {
@@ -98,13 +105,14 @@ import {
 } from './drillLibraryV3';
 import { getDrill, type PilotDrill } from './drills';
 import { getOperationalDrillLifecycle, type OperationalDrillLifecycle } from './drillVersioning';
-import type { DrillAssignment } from './progression';
+import { type DrillAssignment, readLevelOfWork } from './progression';
 
 const mockGetDrill = jest.mocked(getDrill);
 const mockGetAthleteDrillDetail = jest.mocked(getAthleteDrillDetail);
 const mockGetAthleteDrillDetailForOpenWork = jest.mocked(getAthleteDrillDetailForOpenWork);
 const mockGetDrillWithDetail = jest.mocked(getDrillWithDetail);
 const mockGetOperationalDrillLifecycle = jest.mocked(getOperationalDrillLifecycle);
+const mockReadLevelOfWork = jest.mocked(readLevelOfWork);
 const mockQuery = jest.mocked(query);
 const mockQueryOne = jest.mocked(queryOne);
 const mockWithTransaction = jest.mocked(withTransaction);
@@ -300,6 +308,7 @@ afterEach(() => {
   mockGetAthleteDrillDetailForOpenWork.mockReset();
   mockGetDrillWithDetail.mockReset();
   mockGetOperationalDrillLifecycle.mockReset();
+  mockReadLevelOfWork.mockReset();
 });
 
 describe('isOpenWork: the line OD-2026-09-19-002 draws ("assigned / in progress")', () => {
@@ -696,6 +705,7 @@ describe('resolveAssignmentDrillInstruction: coach', () => {
       // to answer athlete_access; the staff drill above is the coach read's.
       expect(mockGetAthleteDrillDetail.mock.calls).toEqual([[ORG, PINNED_REFERENCE_ID]]);
       expect(mockGetAthleteDrillDetailForOpenWork.mock.calls).toEqual([[ORG, PINNED_REFERENCE_ID]]);
+      expect(mockReadLevelOfWork).not.toHaveBeenCalled();
       expectNoDatabaseAccess();
     },
   );
@@ -796,6 +806,26 @@ describe('resolveAssignmentDrillInstruction: coach', () => {
   });
 });
 
+describe('resolveAssignmentDrillInstruction: work given out at a level', () => {
+  test.each(['athlete', 'coach'] as const)('every read the %s answer makes is asked for that level, which the answer never says', async (audience) => {
+    mockGetDrill.mockResolvedValue(operationalRow());
+    mockReadLevelOfWork.mockResolvedValue('C');
+    mockGetDrillWithDetail.mockResolvedValue(coachDetail());
+    mockGetOperationalDrillLifecycle.mockResolvedValue('current');
+    mockGetAthleteDrillDetail.mockResolvedValue(athleteDetail());
+    mockGetAthleteDrillDetailForOpenWork.mockResolvedValue(athleteDetail());
+
+    const result = await resolveAssignmentDrillInstruction(ORG, { assignment_id: 'asg-7', ...work('assigned') }, audience);
+
+    expect(mockReadLevelOfWork.mock.calls).toEqual([[ORG, 'asg-7']]);
+    const atLevel = [[ORG, PINNED_REFERENCE_ID, 'C']];
+    expect(mockGetAthleteDrillDetailForOpenWork.mock.calls).toEqual(atLevel);
+    expect(mockGetDrillWithDetail.mock.calls).toEqual(audience === 'coach' ? atLevel : []);
+    expect(mockGetAthleteDrillDetail.mock.calls).toEqual(audience === 'coach' ? atLevel : []);
+    expect(Object.keys(result).filter((key) => /level/i.test(key))).toEqual([]);
+  });
+});
+
 describe('resolveAssignmentDrillInstruction: coach athlete_access', () => {
   // A name only the athlete projections carry, so any of either reaching the
   // staff answer -- a detail passed through as the answer, or merged into the
@@ -848,6 +878,7 @@ describe('resolveAssignmentDrillInstruction: coach athlete_access', () => {
       // Exactly once each, on (org, the operational row's own reference_drill_id).
       expect(mockGetAthleteDrillDetail.mock.calls).toEqual([[ORG, PINNED_REFERENCE_ID]]);
       expect(mockGetAthleteDrillDetailForOpenWork.mock.calls).toEqual([[ORG, PINNED_REFERENCE_ID]]);
+      expect(mockReadLevelOfWork).not.toHaveBeenCalled();
       expectNoDatabaseAccess();
     },
   );
@@ -1012,9 +1043,10 @@ describe('assignmentDrillInstruction.ts is read-only', () => {
     expect(code).not.toMatch(/recordCompletion|touchAssignmentProgress/);
   });
 
-  test('it imports only the three read modules, and never the database directly', () => {
+  test('it imports only the three read modules and one read of progression, and never the database directly', () => {
     const specifiers = [...code.matchAll(/from\s+'([^']+)'/g)].map((match) => match[1]).sort();
-    expect(specifiers).toEqual(['./drillLibraryV3', './drillVersioning', './drills']);
+    expect(specifiers).toEqual(['./drillLibraryV3', './drillVersioning', './drills', './progression']);
+    expect(code).toContain("import { readLevelOfWork } from './progression';");
     expect(specifiers).not.toContain('./db');
   });
 });
