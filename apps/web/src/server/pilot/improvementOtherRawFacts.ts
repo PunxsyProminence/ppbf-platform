@@ -211,10 +211,13 @@ function testDayFact(work: Work, read: Awaited<ReturnType<typeof readTestDays>>,
 
 // -------------------------------------------------------- the load and check-ins
 
-/** The weeks that end on a gym day, read at its last moment: the two weekly reads, the check-in windows and the day's open sessions. */
-async function readLoadEndingOn(org: string, athleteId: string, lastDay: string, readAt: string): Promise<LoadCheckInRead> {
+/**
+ * The weeks that end on a gym day, read at its last moment: the two weekly reads, the check-in windows and the day's open sessions. Null for
+ * a stored day with no such moment: the form and the table take any calendar day, one in the year 26 too.
+ */
+async function readLoadEndingOn(org: string, athleteId: string, lastDay: string, readAt: string): Promise<LoadCheckInRead | null> {
   const at = parseInstantAsGymTime(`${lastDay}T23:59:59.999`);
-  if (at === null) throw new Error('session_day_unreadable');
+  if (at === null) return null;
   const open = await queryOne<{ n: number }>(
     'select count(*)::int as n from pilot.sessions where organization_id = $1 and athlete_id = $2 and date = $3::date and completed_flag = false', [org, athleteId, lastDay],
   );
@@ -227,8 +230,9 @@ async function readLoadEndingOn(org: string, athleteId: string, lastDay: string,
 
 const window = (read: CheckInWindow) => ({ from_day: read.fromDay, to_day: read.toDay, average: read.average, count: read.count });
 
-function loadFact(work: Work, read: LoadCheckInRead | null) {
-  if (read === null) return { state: 'not_stated' as const, reasons: ['NO_SESSION_DAYS' as const] };
+function loadFact(work: Work, read: LoadCheckInRead | null | undefined) {
+  if (read === undefined) return { state: 'not_stated' as const, reasons: ['NO_SESSION_DAYS' as const] };
+  if (read === null) return { state: 'refused' as const, reasons: ['UNREADABLE_SESSION_DAY' as const] };
   const answer = loadWithCheckIns({ organizationId: work.organizationId, athleteId: work.athleteId, work, read });
   if (answer.state === 'refused') return { state: answer.state, reasons: codes(answer.refusals) };
   if (answer.state === 'not_stated') return { state: answer.state, reasons: [...answer.reasons] };
@@ -263,7 +267,7 @@ export async function readOtherRawFacts(actor: ActorIdentity, athleteId: string)
       )).map((row) => [row.protocol_id, row.behaviour_key]));
       const tiers = await readTiers(org, athleteId, [...new Set([...keyOf.values()].filter((key) => key !== null))]);
       const tests = await readTestDays(actor, athleteId);
-      const loads = new Map<string, LoadCheckInRead>();
+      const loads = new Map<string, LoadCheckInRead | null>();
       const pieces = [];
       for (const row of rows) {
         const work = { organizationId: org, athleteId, sessionDays: executionDeliveryFacts(row).sessionDays };
@@ -275,7 +279,7 @@ export async function readOtherRawFacts(actor: ActorIdentity, athleteId: string)
           behaviour_key: behaviourKey,
           tier: tierFact(work, behaviourKey, tiers, asOf),
           test_days: testDayFact(work, tests, asOf),
-          load: loadFact(work, lastDay === undefined ? null : loads.get(lastDay)!),
+          load: loadFact(work, lastDay === undefined ? undefined : loads.get(lastDay)),
         });
       }
       return { heights: tests.permitted ? 'read' as const : 'HEIGHT_NOT_PERMITTED' as const, tests_left_out: tests.leftOut, pieces };

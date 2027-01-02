@@ -378,6 +378,44 @@ describe('the answer', () => {
     expect(pieces.map((piece) => [piece.execution_id, piece.behaviour_key])).toEqual([[other, OTHER_KEY], [corrected, KEY]]);
   });
 
+  test('a day in the year 26, which the form and the table take, is refused by its code, and the athlete\'s other piece still answers', async () => {
+    const id = await athlete();
+    await work(id, ['2026-03-12'], { delivered_session_days: ['0026-03-12'] });
+    await work(id, DAYS);
+    await session(id, '2026-03-14');
+    const { pieces } = await answer(id);
+    const refused = { state: 'refused', reasons: ['UNREADABLE_SESSION_DAY'] };
+    expect(pieces).toMatchObject([{ load: { state: 'read' } }, { tier: refused, test_days: { state: 'read', first_session_day: '0026-03-12' }, load: refused }]);
+  });
+
+  test('an athlete, a piece and its option with the same ids in another gym change nothing, and nor does that gym\'s direction', async () => {
+    const id = await athlete();
+    await athlete(OTHER_GYM, { athlete_id: id });
+    const option = await protocol(KEY);
+    await insert('intervention_protocols', {
+      organization_id: OTHER_GYM, protocol_id: option, lineage_id: option, title: 'A drill', target_problem: 'p', hypothesis: 'h', intervention_description: 'd',
+      expected_outcome: 'o', created_by_account_id: COACH(OTHER_GYM), behaviour_key: OTHER_KEY,
+    });
+    const piece = await work(id, DAYS, { protocol_id: option });
+    await save(id, '2026-03-11', { tier: 'none' });
+    await save(id, '2026-03-14', { tier: 'emerging' });
+    await result(id, '2026-03-02', JUMP, { value: 30, unit: 'cm' });
+    await session(id, '2026-03-14');
+    const alone = await answer(id);
+    expect(alone.pieces).toMatchObject([{ behaviour_key: KEY, tier: { state: 'stated', direction: 'decrease' } }]);
+    await work(id, ['2026-02-01'], { execution_id: piece, protocol_id: option, organization_id: OTHER_GYM, recorded_by_account_id: COACH(OTHER_GYM) });
+    await save(id, '2026-03-14', { tier: 'established', over: { organization_id: OTHER_GYM } });
+    await result(id, '2026-03-20', JUMP, { value: 99, unit: 'cm' }, { organization_id: OTHER_GYM, assessor_account_id: COACH(OTHER_GYM) });
+    await session(id, '2026-03-13', true, { organization_id: OTHER_GYM });
+    const turn = (direction: string) => db.query('update pilot.behaviour_keys set improvement_direction = $3 where organization_id = $1 and behaviour_key = $2', [OTHER_GYM, KEY, direction]);
+    await turn('increase');
+    try {
+      expect(await answer(id)).toEqual(alone);
+    } finally {
+      await turn('decrease');
+    }
+  });
+
   test('everything is read at one moment: what is stored while it reads is not in it', async () => {
     const id = await athlete();
     await work(id, DAYS);
