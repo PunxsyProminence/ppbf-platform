@@ -175,10 +175,10 @@ async function readTestDays(actor: ActorIdentity, athleteId: string) {
     else if (!isBuiltInProtocolId(row.protocol_id)) leftOut.set(row.protocol_id, (leftOut.get(row.protocol_id) ?? 0) + 1);
   }
   const permitted = (await heightAccessibleAthleteIds(actor, [athleteId])).has(athleteId);
-  // Newest first, as the app's own reader orders them (athleteHeights.ts listRows), and all of them.
+  // All of them, corrected ones too: testDayChanges picks the one in force on a day.
   const heights = !permitted ? [] : (await query<{ height_id: string; measured_on: string; height_cm: string; recorded_at: Date; supersedes_height_id: string | null }>(
     `select height_id::text as height_id, measured_on::text as measured_on, height_cm::text as height_cm, recorded_at, supersedes_height_id::text as supersedes_height_id
-       from pilot.athlete_heights where organization_id = $1 and athlete_id = $2 order by measured_on desc, recorded_at desc`, [org, athleteId],
+       from pilot.athlete_heights where organization_id = $1 and athlete_id = $2`, [org, athleteId],
   )).map((row): StoredHeight => ({
     organizationId: org, athleteId, heightId: row.height_id, measuredOn: row.measured_on, heightCm: Number(row.height_cm),
     recordedAt: row.recorded_at.toISOString(), supersedesHeightId: row.supersedes_height_id,
