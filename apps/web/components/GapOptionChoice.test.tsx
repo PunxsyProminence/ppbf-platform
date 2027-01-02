@@ -170,6 +170,12 @@ test('before the press the form says what stops it from being given out, and ref
   expect(form.getAllByText('It spars, so it will not be given out while the medical restriction is in force.')).toHaveLength(2);
   await tap(SAVE);
   expect(asked.length).toBe(1);
+  // Still there after a refusal and another look.
+  const rows = { [STAGE]: 'cap-2' };
+  await last().reply(409, toConfirm({ limitRows: rowsOf(rows), pastLimits: [PAST_STAGE] }));
+  await last().reply(200, list({ limits: limitsOf(rows), options: [option('Able', { spars: true, drill: facts({ gym: 'not_in_gym_drills_yet', needsCue: true }) })], restriction: { message: 'Made-up restriction.' } }));
+  expect(within(screen.getByRole('article')).getByText('Before it can be given out')).toBeVisible();
+  expect(within(screen.getByRole('article')).getByText('It has no coaching cue. It needs one before you give this out.')).toBeVisible();
 });
 
 describe('what only the coach can answer', () => {
