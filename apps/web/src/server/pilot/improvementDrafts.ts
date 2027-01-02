@@ -48,8 +48,11 @@ export const IMPROVEMENT_DRAFT_FINGERPRINTS: Readonly<Record<string, string>> = 
   'improve@1': '6280c8f786c7057184f81701d2f418d33753bfd0e5db0992badd783be20d4c38',
   // Parked drills (parkedDrills.ts) are left out.
   'improve@2': '3fdf1e957dd43b20f96ecb78ccd365525553f2430b1feca6f4dc4cd26cb4c131',
+  // A hidden drill that a link, a harder option or earlier work names is said as hidden, and hidden drills are left out
+  // of the uncoded count. One that only matches the skill code stays unsaid, as the library leaves it out.
+  'improve@3': 'fcc8e28780d17768f805055c99d3db33e71a82568a969e0dc79db41b2b653122',
 });
-export const IMPROVEMENT_DRAFT_ENGINE = 'improve@2';
+export const IMPROVEMENT_DRAFT_ENGINE = 'improve@3';
 export const IMPROVEMENT_DRAFT_ALGORITHM_VERSION = `${IMPROVEMENT_DRAFT_ENGINE}+${IMPROVEMENT_DRAFT_FINGERPRINTS[IMPROVEMENT_DRAFT_ENGINE].slice(0, 12)}`;
 
 export interface ImprovementDraftRequest extends ImprovementGatherRequest {
@@ -84,7 +87,7 @@ export type AskedDraft = { kind: 'stopped'; stop: Extract<GatherResult, { kind: 
 // The keys kept, at each depth; `true` keeps a value that is not an object, or a list of such values.
 type Keep = true | { readonly [key: string]: Keep };
 const FACTS = {
-  gym: true, gymVersion: true, needsCue: true, assignable: true, skillCode: { primary: true, primaryMark: true, secondary: true },
+  gym: true, hidden: true, gymVersion: true, needsCue: true, assignable: true, skillCode: { primary: true, primaryMark: true, secondary: true },
   levelMarks: { level: true, authoringState: true, mark: true }, requiresCoachAuthorization: true,
 } as const;
 const OPTION: Keep = {
