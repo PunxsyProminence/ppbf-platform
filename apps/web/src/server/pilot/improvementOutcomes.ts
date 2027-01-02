@@ -21,10 +21,11 @@
  * over an athlete. One may wait for the other, and when the purge is done no list or outcome names the athlete.
  *
  * WHAT IS STORED. Who answered, when, the request's key, and the coach's reason as a code when they gave one
- * (improvementReasons.ts). A close: which of the two ways; it checks no limit. An acceptance: the option, its contact level, each limit's row in force, what the coach confirmed as codes, and the coach's
- * decision record, which is made with it: the recommendation, the decision on it, the record and the outcome are stored
- * together or not at all. One audit row names the draft and what was done, never the athlete, a decision, a
- * recommendation, a limit, a reason or the key: a kept audit row that named one would lead from a purged draft back to a child.
+ * (improvementReasons.ts). A close: which of the two ways; it checks no limit. An acceptance: the option, its contact
+ * level, each limit's row in force, what the coach confirmed as codes, and the coach's decision record, which is made
+ * with it: the recommendation, the decision on it, the record and the outcome are stored together or not at all. One
+ * audit row names the draft and what was done, never the athlete, a decision, a recommendation, a limit, a reason or the
+ * key: a kept audit row that named one would lead from a purged draft back to a child.
  */
 import type { PoolClient } from 'pg';
 
