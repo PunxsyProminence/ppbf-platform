@@ -112,7 +112,7 @@ export interface GatherInput {
   easierLinks: readonly GatherEasierLink[];
   templates: readonly GatherTemplate[];
   earlierWork: GatherEarlierWork;
-  /** This gym's current drills with no skill code and no secondary skill: they cannot be matched. */
+  /** This gym's current drills with no skill code and no secondary skill, hidden ones left out: they cannot be matched. */
   uncodedDrills: number;
 }
 
@@ -198,11 +198,11 @@ export type GatherNote =
   | { note: 'energy_has_no_skill_code' }
   | { note: 'uncoded_drills'; count: number }
   | { note: 'linked_drill_has_no_current_version'; lineage: string }
-  /** A link names a hidden drill: not offered. */
+  /** A link names a hidden drill: the link does not bring it in. Earlier work may still list it, marked hidden. */
   | { note: 'linked_drill_hidden'; lineage: string }
   | { note: 'no_demand_level_above'; demandLevel: ScaleLevel }
   | { note: 'next_demand_level_not_on_drill'; lineage: string; version: number; demandLevel: ScaleLevel }
-  /** The next level is on the current drill, which is hidden: not offered. */
+  /** The next level is on the drill asked about, which is hidden: not brought in as a harder option. Earlier work may still list it, marked hidden. */
   | { note: 'next_demand_level_hidden'; lineage: string; version: number; demandLevel: ScaleLevel }
   | { note: 'earlier_work_not_read_yet' }
   | { note: 'earlier_work_cannot_be_identified' }
