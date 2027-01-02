@@ -25,7 +25,7 @@ const list = (names: string[], over: Row = {}): Row => {
   const notSet = (whereSet: string) => ({ row: 'not_set', value: null, setOn: null, setByRole: null, whereSet });
   return {
     ok: true, listed: true, created: true, draftId: 'd', athleteId: 'ath-1', createdAt: '2026-11-02T17:04:00.000Z', askedOn: '2026-11-02', ordering: 'unordered', athleteIsMinor: false, askFor: [], notes: [],
-    options, pastALimit, changed: [], gymStopRules: [], hold: null, restriction: null,
+    harderThan: null, options, pastALimit, changed: [], gymStopRules: [], hold: null, restriction: null,
     limits: { heat_exposure_minutes_per_session: notSet(LIMITS), weight_cut_max_percent_body_weight: notSet(LIMITS), supervision: notSet(LIMITS), highest_allowed_stage: notSet(CAPS), max_hard_open_sessions_per_7_days: notSet(CAPS) },
     drills: [...options, ...pastALimit].map(({ name }) => ({ lineage: name, version: 1, level: 'B', held: { name, contactLevel: 'none', atLevel: null, stopRules: [`Stop rule of ${String(name)}`], gymStopRules: [] } })), ...over,
   };
