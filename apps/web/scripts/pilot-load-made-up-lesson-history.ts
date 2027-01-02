@@ -1,7 +1,7 @@
 /**
  * Loads made-up athletes' history on the TEST SITE, so a lesson can be judged there (GO 8298879324 on issue 3005, PLAN
- * 8298843458). Each athlete's reports are enough for the nightly save to store their standing as "established", which a lesson
- * has to start after. .github/workflows/load-made-up-lesson-history.yml runs this; App Overwatch dispatches it.
+ * 8298843458). Each athlete's reports are enough for the knowledge ladder save to store their standing as "established", which a
+ * lesson has to start after; on the test site that save runs only when it is dispatched by hand. .github/workflows/load-made-up-lesson-history.yml runs this; App Overwatch dispatches it.
  *
  *   TWO GUARDS    Both before any connection. (1) The connection string is the database the caller declared
  *                 (lib/postgres-write-target.mjs), which a declared production target would pass. (2) It is the test site: its
@@ -12,7 +12,8 @@
  *   ONLY ITS OWN  It inserts two made-up coaches nobody can sign in as (no email, PIN or password), one made-up behaviour and
  *                 the made-up athletes, all adults, one transaction per athlete. It never updates or deletes. What is already
  *                 there is left alone; the same id with other content is refused.
- *   NOT ITS JOB   No bar is put in force (the gym's admin does that in the app), no standing and no lesson is saved.
+ *   NOT ITS JOB   No bar is put in force (the gym's admin does that in the app), no standing and no lesson is saved. No audit
+ *                 event is written either, as the app's own routes do: its record is the workflow's run.
  *   WHAT IT SAYS  One JSON line per athlete, by number, and one for the run: counts and fixed codes, never an id.
  *
  * Usage: npm run pilot:load-made-up-lesson-history, with PPBF_MADE_UP_HISTORY_ORGANIZATION_ID and PPBF_MADE_UP_HISTORY_ATHLETES.

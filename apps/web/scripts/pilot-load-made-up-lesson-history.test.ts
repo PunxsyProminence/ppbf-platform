@@ -86,10 +86,17 @@ describe('the workflow', () => {
     expect(text).not.toMatch(/production/i);
   });
 
-  test('hands its inputs to the script as variables, never into a shell line, and keeps rows only for APPLY', () => {
-    const uses = code.split('\n').filter((line) => line.includes('inputs.'));
+  test('hands its inputs to the script as variables, never into a shell line, and masks the gym before anything can print it', () => {
+    const uses = code.split('\n').filter((line) => line.includes('${{ inputs.'));
     expect(uses.map((line) => line.trim().split(':')[0])).toEqual([
-      'run-name', 'PPBF_MADE_UP_HISTORY_ORGANIZATION_ID', 'PPBF_MADE_UP_HISTORY_ATHLETES', 'PPBF_MADE_UP_HISTORY_APPLY',
+      'run-name', 'PPBF_MADE_UP_HISTORY_ATHLETES', 'PPBF_MADE_UP_HISTORY_APPLY',
+    ]);
+    // GitHub prints a step's env: in the log, so the gym is in none: one step reads it from the event, masks it, and hands it on.
+    expect(code.split('\n').filter((line) => /organization_id|ORGANIZATION_ID|GYM|GITHUB_ENV.*GYM/.test(line)).map((line) => line.trim())).toEqual([
+      'organization_id:',
+      `GYM="$(node -p 'JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).inputs.organization_id')"`,
+      'echo "::add-mask::$GYM"',
+      'PPBF_MADE_UP_HISTORY_ORGANIZATION_ID="$GYM" npm --silent --prefix apps/web run pilot:load-made-up-lesson-history',
     ]);
     expect(code).toContain("PPBF_MADE_UP_HISTORY_APPLY: ${{ inputs.apply == 'APPLY' }}\n");
     expect(code.match(/run pilot:/g)).toHaveLength(1);

@@ -16,11 +16,15 @@ import { pathToFileURL } from 'node:url';
 
 import { Client } from 'pg';
 
-import { createBehaviourKey, recordBehaviourObservation } from '../src/server/pilot/behaviourObservations';
-import { closePool } from '../src/server/pilot/db';
+import { addGymDays, formatGymClock24, gymDayIso, parseInstantAsGymTime } from '../src/lib/gymTime';
+import { createBehaviourKey, readBehaviourReadingsWithReplaced, recordBehaviourObservation } from '../src/server/pilot/behaviourObservations';
+import { closePool, withTransaction } from '../src/server/pilot/db';
 import { runKnowledgeLadderSweep } from '../src/server/pilot/knowledgeLadderSweep';
-import { ratifyLearningPolicy } from '../src/server/pilot/learningPolicies';
+import { lastClosedReviewPoint } from '../src/server/pilot/knowledgeLadderWriter';
+import { type LearningPolicyRow, listActiveLearningPolicies, ratifyLearningPolicy } from '../src/server/pilot/learningPolicies';
 import { APPROVED_CITATIONS_V1, APPROVED_OBSERVER_CALIBRATION_V1, APPROVED_PATTERN_FORMATION_V1 } from '../src/server/pilot/learningPolicyApprovedV1';
+import { judgeLessons } from '../src/server/pilot/lessonJudgement';
+import { APPROVED_LESSON_POLICY_V2 } from '../src/server/pilot/lessonPolicyApprovedV2';
 import * as store from '../src/server/pilot/patterns/fromStore';
 import { loadMadeUpLessonHistory, MADE_UP_BEHAVIOUR_KEY, madeUpAthlete, madeUpCoaches, REPORTS_PER_ATHLETE } from './pilot-made-up-lesson-history-rows';
 
@@ -64,7 +68,14 @@ async function everything(): Promise<Set<string>> {
 }
 const gone = (before: Set<string>, after: Set<string>) => [...before].filter((row) => !after.has(row));
 const load = (organizationId: string, athletes: number, apply: boolean) => loadMadeUpLessonHistory({ organizationId, athletes, apply });
-const answer = (athlete: number, result: string, over: object = {}) => ({ athlete, result, standing: 'established', saved_standing: 'none', ...over });
+const answer = (athlete: number, result: string, over: object = {}) => ({
+  athlete, result, standing: 'established', saved_standing: 'none', first_saved_bars_in_force: null, ...over,
+});
+/** A bar of the gym put in force as its admin does in the app; a second one replaces the first. */
+const putInForce = (org: string, kind: 'pattern_formation' | 'observer_calibration') => ratifyLearningPolicy({
+  organizationId: org, kind, parameters: kind === 'pattern_formation' ? APPROVED_PATTERN_FORMATION_V1 : APPROVED_OBSERVER_CALIBRATION_V1,
+  citations: APPROVED_CITATIONS_V1[kind], ratifiedByAccountId: `organization_admin-${org}`, ratifiedByRole: 'organization_admin',
+});
 
 beforeAll(async () => {
   const port = await new Promise<number>((resolve, reject) => {
@@ -115,12 +126,7 @@ beforeAll(async () => {
        values ($1, $2, 'Somebody Else', '2012-05-05', 'n/a', 'active', 'n/a', true, $3, now(), now())`,
       [org, org === TAKEN ? madeUpAthlete(1).id : 'ath-there-before', `coach-${org}`],
     );
-    for (const kind of kinds) {
-      await ratifyLearningPolicy({
-        organizationId: org, kind, parameters: kind === 'pattern_formation' ? APPROVED_PATTERN_FORMATION_V1 : APPROVED_OBSERVER_CALIBRATION_V1,
-        citations: APPROVED_CITATIONS_V1[kind], ratifiedByAccountId: `organization_admin-${org}`, ratifiedByRole: 'organization_admin',
-      });
-    }
+    for (const kind of kinds) await putInForce(org, kind);
   }
 }, 600_000);
 
@@ -192,13 +198,17 @@ describe('APPLY', () => {
     const athletes = await rows(
       `select full_name, dob <= current_date - interval '18 years' as adult from pilot.athletes where organization_id = $1 and athlete_id like 'made-up-%' order by 1`, [GYM],
     );
-    expect(athletes).toEqual([1, 2, 3].map((number) => ({ full_name: `Made-up Athlete ${number}`, adult: true })));
+    expect(athletes).toEqual([1, 2, 3].map((number) => ({ full_name: `Madeupathlete 0${number}`, adult: true })));
     const coaches = await rows(
       `select p.staff_display_name, a.login_email, a.pin_hash, a.password_hash, a.microsoft_oid, a.is_platform_owner, a.has_master_shadow_access
          from pilot.accounts a join pilot.account_profiles p using (organization_id, account_id) where a.account_id = any($1) order by 1`, [madeUpCoaches(GYM)],
     );
     const shut = { login_email: null, pin_hash: null, password_hash: null, microsoft_oid: null, is_platform_owner: false, has_master_shadow_access: false };
-    expect(coaches).toEqual([{ staff_display_name: 'Made-up Coach A', ...shut }, { staff_display_name: 'Made-up Coach B', ...shut }]);
+    expect(coaches).toEqual([{ staff_display_name: 'Madeup A', ...shut }, { staff_display_name: 'Madeup B', ...shut }]);
+    // A purge blanks every word of a deleted person's name with three letters or more in the whole gym's notes: none is a word
+    // that a note would hold.
+    const words = [...athletes, ...coaches].flatMap((row) => String(row.full_name ?? row.staff_display_name).split(' ')).filter((word) => word.length > 2);
+    expect([...new Set(words)]).toEqual(['Madeupathlete', 'Madeup']);
     expect(await rows('select label, improvement_direction from pilot.behaviour_keys where organization_id = $1', [GYM]))
       .toEqual([{ label: 'Made-up: lead hand drops after the jab', improvement_direction: 'decrease' }]);
   });
@@ -230,10 +240,74 @@ describe('APPLY', () => {
     expect(await rows(
       `select athlete_id, tier from pilot.knowledge_ladder_snapshots where organization_id = $1 and behaviour_key = $2 order by 1`, [GYM, MADE_UP_BEHAVIOUR_KEY],
     )).toEqual([1, 2, 3].map((number) => ({ athlete_id: madeUpAthlete(number).id, tier: 'established' })));
-    expect(await load(GYM, 1, false)).toEqual({ refused: null, lines: [answer(1, 'already_there', { saved_standing: 'established' })] });
+    const seen = (bars: boolean) => ({ refused: null, lines: [answer(1, 'already_there', { saved_standing: 'established', first_saved_bars_in_force: bars })] });
+    expect(await load(GYM, 1, false)).toEqual(seen(true));
+    // A new bar, the same numbers: a lesson begun under the saved standing can carry no label any more, and the run says so.
+    await putInForce(GYM, 'observer_calibration');
+    expect(await load(GYM, 1, false)).toEqual(seen(false));
+  });
+
+  // What the history is for. The days after the load cannot be stored yet, so the stored reports are judged with made-up ones added.
+  test('each report is on its session\'s gym day at six in the evening, and a lesson the next day can be judged from them', async () => {
+    const stored = (await withTransaction((client) => readBehaviourReadingsWithReplaced(client, GYM, MADE_UP_BEHAVIOUR_KEY)))
+      .filter((row) => row.athlete_id === madeUpAthlete(1).id);
+    expect(stored).toHaveLength(REPORTS_PER_ATHLETE);
+    for (const row of stored) {
+      expect([row.session_key, formatGymClock24(row.observed_at)]).toEqual([`day:${gymDayIso(row.observed_at)}`, expect.stringMatching(/^18:0[0-5]$/)]);
+    }
+
+    const now = new Date();
+    const dayAfter = (days: number) => gymDayIso(addGymDays(now, days))!;
+    const startedAt = parseInstantAsGymTime(`${dayAfter(1)}T12:00:00`)!.toISOString();
+    const last = stored.filter((row) => row.session_key === stored.at(-1)!.session_key);
+    const after = [2, 5, 9, 12, 16].flatMap((days) => last.map((row, index) => ({
+      ...row, observation_id: `after-${days}-${index}`, episode_id: `after-${days}-${row.episode_id}`, session_key: `day:${dayAfter(days)}`,
+      polarity: 'counterexample' as const, observed_at: parseInstantAsGymTime(`${dayAfter(days)}T${formatGymClock24(row.observed_at)}:00`)!.toISOString(),
+    })));
+    const reviewPoint = lastClosedReviewPoint(addGymDays(now, 18)!)!.asOf;
+    const active = await listActiveLearningPolicies(GYM);
+    const judged = judgeLessons({
+      organizationId: GYM, athleteId: madeUpAthlete(1).id, behaviourKey: MADE_UP_BEHAVIOUR_KEY, improvementDirection: 'decrease', reviewPoint,
+      activePolicies: [...active, { ...active[0], policy_id: 'lesson-bar', policy_kind: 'athlete_lesson', parameters: APPROVED_LESSON_POLICY_V2 } as LearningPolicyRow],
+      gymReadings: [...stored, ...after],
+      executions: [{
+        executionId: 'lesson', protocolId: 'protocol', behaviourKey: MADE_UP_BEHAVIOUR_KEY, startedAt, endedAt: startedAt, adherence: 'delivered_as_planned',
+        patternSnapshotId: 'snapshot', patternEstablishedWhenBegun: true,
+        inputs: {
+          gaps: [],
+          intervention: {
+            organizationId: GYM, athleteId: madeUpAthlete(1).id, behaviourKey: MADE_UP_BEHAVIOUR_KEY, interventionId: 'lesson', decisionId: 'decision',
+            startedAt, endedAt: startedAt, trainedTaskContextKey: 'context:session', description: 'A made-up lesson', adherence: 'delivered_as_planned',
+          },
+          outcome: { outcomeId: 'outcome', interventionId: 'lesson', matchState: 'match', reviewedByAccountId: `coach-${GYM}`, reviewedAt: new Date(Date.parse(reviewPoint) - 1000).toISOString() },
+        },
+      }],
+      firstEstablishedCutoff: lastClosedReviewPoint(now)!.asOf, savedTakeBacks: new Map(), visitDays: [],
+    });
+    expect(judged).toMatchObject({
+      state: 'judged',
+      lessons: [{ state: 'looked', look: { evaluation: { blockers: [] } }, watch: { state: 'watched', standing: 'standing', decision: { label: 'improved_after' } } }],
+    });
   });
 
   test('a second gym of the test site can have its own', async () => {
     expect(await load(OTHER, 1, true)).toEqual({ refused: null, lines: [answer(1, 'loaded')] });
+  });
+
+  // Each change is made by hand after the load above, and undone.
+  const [coach] = madeUpCoaches(OTHER);
+  const TAKEN_OVER = { refused: null, lines: [answer(1, 'refused', { reason: 'MADE_UP_ID_HOLDS_SOMETHING_ELSE', standing: 'none' })] };
+  test.each([
+    ['a made-up coach has another name', `account_profiles set staff_display_name = $1 where account_id = '${coach}'`, 'Somebody', 'Madeup A', TAKEN_OVER],
+    ['the made-up athlete was deleted', `athletes set deleted_at = $1::timestamptz where organization_id = '${OTHER}' and athlete_id = '${madeUpAthlete(1).id}'`, '2026-12-01', null, TAKEN_OVER],
+    ['the made-up athlete has another name', `athletes set full_name = $1 where organization_id = '${OTHER}' and athlete_id = '${madeUpAthlete(1).id}'`, 'Somebody', 'Madeupathlete 01', TAKEN_OVER],
+    ['the gym is suspended', `organizations set status = $1 where organization_id = '${OTHER}'`, 'suspended', 'active', { refused: 'NO_SUCH_ACTIVE_GYM', lines: [] }],
+  ])('a later run refuses when %s', async (_, change, to, back, refusal) => {
+    await db.query(`update pilot.${change}`, [to]);
+    const before = await everything();
+    expect(await load(OTHER, 1, true)).toEqual(refusal);
+    expect(await everything()).toEqual(before);
+    await db.query(`update pilot.${change}`, [back]);
+    expect(await load(OTHER, 1, false)).toEqual({ refused: null, lines: [answer(1, 'already_there')] });
   });
 });

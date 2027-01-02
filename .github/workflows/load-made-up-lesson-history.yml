@@ -1,15 +1,36 @@
 # load-made-up-lesson-history: made-up athletes' history on the TEST SITE ONLY, so
 # a lesson can be judged there (GO 8298879324 on #3005). App Overwatch runs it.
 #
-# ITS LIMITS, held by apps/web/scripts/pilot-load-made-up-lesson-history.test.ts:
+# ITS LIMITS, held by apps/web/scripts/pilot-load-made-up-lesson-history.test.ts
+# and .pg.test.ts:
 #   * The test site only. The resource group, the app and the database name are
 #     fixed in this file and no input chooses any of them. The script then checks
 #     the target twice more, before it connects.
-#   * Dry run unless a person types APPLY. A dry run writes every row, asks the
-#     app's engine for each athlete's standing, and rolls back.
+#   * Dry run unless a person types APPLY (in any letter case: GitHub's ==
+#     ignores it). A dry run writes every row, asks the app's engine for each
+#     athlete's standing, and rolls back.
 #   * Reports cannot be taken back, so APPLY keeps an athlete only when that
 #     answer is "established". A second run leaves an athlete already there alone.
 #   * It puts no bar in force and saves no standing and no lesson.
+#   * The log is public. The gym's id is masked before anything can print it.
+#
+# AFTER AN APPLY, run knowledge-ladder-save.yml by hand with staging and APPLY:
+# its schedule does not save the test site. A lesson can start once that run has
+# saved.
+#
+# FROM THAT FIRST SAVE UNTIL THE LESSON IS JUDGED, about 15 days:
+#   * Put no new pattern or calibration bar in force in that gym. A lesson can
+#     carry a label only while both bars of the standing it began under are in
+#     force. `first_saved_bars_in_force` in a dry run says whether the bars of
+#     the first saved "established" standing still are.
+#   * Leave the two made-up coaches and their memberships active. Every later
+#     report needs them, and each made-up athlete's coach is one of them.
+#   * Nobody can sign in as them, on purpose. So the stranded-guardians check of
+#     run-checks.yml lists the two, by id, and is red for this database.
+#
+# TAKING IT AWAY: delete the made-up athletes in the app and retire the made-up
+# behaviour; this gym can then not be loaded again. The retention purge later
+# removes the athletes and keeps their reports without an athlete's name or id.
 #
 # The `staging` environment and its credential, and the launch job, are
 # go-back-check.yml's. Read that file's note on what the credential can reach.
@@ -30,7 +51,7 @@ on:
         default: '1'
         type: string
       apply:
-        description: Type APPLY to keep the rows. Anything else is a dry run that rolls everything back.
+        description: Type APPLY (any letter case) to keep the rows. Anything else is a dry run that rolls everything back.
         required: true
         default: DRY_RUN
         type: string
@@ -103,12 +124,16 @@ jobs:
       - name: Check The Database Is Reachable From This Runner
         uses: ./.github/actions/db-preflight
 
+      # GitHub prints a step's env: in the public log, so the gym is read from the
+      # event itself and masked, and is never in an env: block.
       - name: Load The Made-Up History
         env:
-          PPBF_MADE_UP_HISTORY_ORGANIZATION_ID: ${{ inputs.organization_id }}
           PPBF_MADE_UP_HISTORY_ATHLETES: ${{ inputs.athletes }}
           PPBF_MADE_UP_HISTORY_APPLY: ${{ inputs.apply == 'APPLY' }}
-        run: npm --silent --prefix apps/web run pilot:load-made-up-lesson-history
+        run: |
+          GYM="$(node -p 'JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).inputs.organization_id')"
+          echo "::add-mask::$GYM"
+          PPBF_MADE_UP_HISTORY_ORGANIZATION_ID="$GYM" npm --silent --prefix apps/web run pilot:load-made-up-lesson-history
 
   launch:
     runs-on: ubuntu-latest
