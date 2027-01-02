@@ -1,6 +1,13 @@
 # load-made-up-lesson-history: made-up athletes' history on the TEST SITE ONLY, so
 # a lesson can be judged there (GO 8298879324 on #3005). App Overwatch runs it.
 #
+# TWO PARTS. `history` writes each athlete's ten sessions. Then a person records
+# one lesson for the athlete on the app's own screens. `after-lesson` writes the
+# five sessions after it, once the fifth day is over: 14 days after the first,
+# which is the day the lesson began, or the next day for one begun at 6 PM or
+# later. Before that day a dry run says FIFTH_SESSION_NOT_OVER_YET when all else
+# is as it has to be, with both days.
+#
 # ITS LIMITS, held by apps/web/scripts/pilot-load-made-up-lesson-history.test.ts
 # and .pg.test.ts:
 #   * The test site only. The resource group, the app and the database name are
@@ -9,9 +16,11 @@
 #   * Dry run unless a person types APPLY (in any letter case: GitHub's ==
 #     ignores it). A dry run writes every row, asks the app's engine for each
 #     athlete's standing, and rolls back.
-#   * Reports cannot be taken back, so APPLY keeps an athlete only when that
-#     answer is "established". A second run leaves an athlete already there alone.
-#   * It puts no bar in force and saves no standing and no lesson.
+#   * Reports cannot be taken back, so APPLY keeps an athlete's history only when
+#     that answer is "established", and the sessions after a lesson only when
+#     nothing recorded would leave the lesson without its label. A second run
+#     leaves what is already there alone.
+#   * It puts no bar in force and saves no standing, no lesson and no review.
 #   * The log is public. The gym's id is masked before anything can print it.
 #
 # AFTER AN APPLY, run knowledge-ladder-save.yml by hand with staging and APPLY:
@@ -39,7 +48,7 @@
 # go-back-check.yml's. Read that file's note on what the credential can reach.
 
 name: load-made-up-lesson-history
-run-name: "load-made-up-lesson-history: test site, ${{ inputs.apply == 'APPLY' && 'APPLY' || 'dry run' }}"
+run-name: "load-made-up-lesson-history: test site, ${{ inputs.part }}, ${{ inputs.apply == 'APPLY' && 'APPLY' || 'dry run' }}"
 
 on:
   workflow_dispatch:
@@ -48,6 +57,12 @@ on:
         description: The test-site gym to load into. Its pattern and calibration bars must be in force.
         required: true
         type: string
+      part:
+        description: history is the ten sessions before a lesson. after-lesson is the five after the one recorded for each athlete.
+        required: true
+        default: history
+        type: choice
+        options: [history, after-lesson]
       athletes:
         description: How many made-up athletes the gym should have (1 to 5). Those already there are left alone.
         required: true
@@ -132,6 +147,7 @@ jobs:
       # line and reads % as an escape, so an id with either is refused.
       - name: Load The Made-Up History
         env:
+          PPBF_MADE_UP_HISTORY_PART: ${{ inputs.part }}
           PPBF_MADE_UP_HISTORY_ATHLETES: ${{ inputs.athletes }}
           PPBF_MADE_UP_HISTORY_APPLY: ${{ inputs.apply == 'APPLY' }}
         run: |
