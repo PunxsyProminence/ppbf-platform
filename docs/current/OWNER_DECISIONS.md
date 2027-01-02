@@ -22,6 +22,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2027-01-02-001 | 2027-01-02 | Every drill card must be runnable on the floor: the broken cards get rewritten, and "The count is a suggestion for the coach to change" comes off 667 cards | PRIMARY |  | yes |
 | OD-2027-01-01-007 | 2027-01-01 | "Yes, all six": six working-rule changes, among them Codex reviews back on, one review for low-risk changes, and other AIs may build assigned items | PRIMARY |  | yes |
 | OD-2027-01-01-006 | 2027-01-01 | Release what is at a stopping point | PRIMARY |  | yes |
 | OD-2027-01-01-005 | 2027-01-01 | "Yes, approve it": the plan to finish the app, version 1 | PRIMARY |  | yes |
@@ -840,6 +841,27 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2027-01-02-001 -- Every drill card must be runnable on the floor: the broken cards get rewritten, and "The count is a suggestion for the coach to change" comes off 667 cards
+
+**Provenance: PRIMARY.** Typed by Jason in the content session's chat, 2027-01-02 UTC (the evening of January 1 for him). The exact message times were not visible to the session that recorded this.
+
+**Jason, first:** *"check the remaining drills, there needs to be real content that is executable on the floor and in real life, not fluffy filler or junk boiler plate, tell me were to log in to review the cards"*
+
+**As reported back to him:** all 759 visible cards were read for one question, could a volunteer run it from the card alone. 134 could be run, 493 were missing a detail, 89 could not be run from the words, and 43 were a talk, a log or a rule. The 12 broken cards workouts use most were rewritten (#3263). The report said: "The same filler sits under "Move on when" on 667 cards: "The count is a suggestion for the coach to change." I'd cut it everywhere, but a test currently requires it." It ended: "Want me to rewrite the other 120 broken cards next and cut that filler line from all 667?"
+
+**Jason:** *"ok lets do it"*
+
+**Ruling:**
+
+1. The other 120 broken cards are rewritten so a volunteer can run them.
+2. That one sentence comes off all 667 cards. It replaces the last half of R7 Q5 A in OD-2026-11-29-002 ("stated as the coach's to change"), which was a lane's call adopted by App Overwatch, not his.
+
+**Not ruled here:** the other shared lines under "Move on when" (about 8 of 10 on two separate sessions; level C is a separate coach decision; the count unlocks no contact). He was shown only the one sentence. What 1 to 5 means for how hard partners go was asked in the same message, and he has not answered it.
+
+**Status:** recorded 2027-01-02 by PR. Part 2 is built in the same PR.
 
 ---
 

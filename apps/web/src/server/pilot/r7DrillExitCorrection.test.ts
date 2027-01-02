@@ -237,7 +237,7 @@ describe('R7 drafted exit conditions and correction paths', () => {
     }
   });
 
-  it('drafted "Move on when" text names level B, says the count is the coach\'s to change, and unlocks no contact, round count, age or calendar gate', () => {
+  it('drafted "Move on when" text names level B, leaves out the line that the count is the coach\'s to change (Jason, 2027-01-02), and unlocks no contact, round count, age or calendar gate', () => {
     for (const row of doneRows) {
       if (!drafted(row, 'exit_condition')) continue;
       const text = row.exit_condition;
@@ -246,7 +246,7 @@ describe('R7 drafted exit conditions and correction paths', () => {
         expect({ id, ok: text.startsWith('Done when:') }).toEqual({ id, ok: true });
       } else {
         expect({ id, ok: /\blevel B\b/.test(text) }).toEqual({ id, ok: true });
-        expect({ id, ok: text.includes(COACH_SENTENCE) }).toEqual({ id, ok: true });
+        expect({ id, ok: !text.includes(COACH_SENTENCE) }).toEqual({ id, ok: true });
         expect({ id, ok: text.includes('Level C is a separate coach decision; it is not the next step after this count, and this count does not unlock it.') }).toEqual({ id, ok: true });
       }
       expect({ id, hit: /\b(live work|more contact|heavier contact|harder contact|step up to spar\w*|add(?:ing)? (?:contact|sparring))\b/i.exec(text)?.[0] }).toEqual({ id, hit: undefined });
