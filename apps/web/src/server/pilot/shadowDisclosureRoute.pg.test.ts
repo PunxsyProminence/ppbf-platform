@@ -423,6 +423,9 @@ describe('an athlete disclosure in SHADOW chat, end to end on real Postgres (F-0
 
         // The research feed holds none of the words.
         expect(await researchRowsText(client)).not.toContain(message.toLowerCase());
+
+        // Each sentence alone: an unresolved alert that names staff would keep the next one with the admins.
+        if (staff) await resolveEscalation(ORG_ID, id, ORG_ADMIN, 'spoke with the athlete');
       }
 
       // The jab question still filed nothing.
@@ -598,6 +601,11 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
   }
   const kinds = async () => (await alerts()).map((row) => `${row.source_type} ${row.severity}`);
   const coachReads = () => escalationIdsReadableBy(COACH_OF_RECORD, 'coach');
+  async function resolveAll() {
+    for (const row of await alerts()) {
+      if (row.status !== 'resolved') await resolveEscalation(ORG_ID, row.escalation_id, ORG_ADMIN, 'spoke with the athlete');
+    }
+  }
   const boundFailures = () => errors.mock.calls.filter(([line]) => String(line).includes('bound failed')).length;
 
   beforeEach(() => {
@@ -696,9 +704,9 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
     expect(await kinds()).toEqual(['shadow_disclosure critical']);
   });
 
-  // The chat that named staff has an id. One without an id counts for every later chat: see the two tests on that below.
+  // The alert about the coach stands for its own chat. Without a row here, this chat's next message would go to that coach.
   test.each(['the new chat', 'another chat with an id'])(
-    'an open alert that only admins see does not stop one the coach should see, in %s',
+    'an open alert that only admins see does not stop a later one in %s: that one files too, for the admins',
     async (which) => {
       const fresh = which === 'the new chat';
       await open(`ppbf_test_stopped_audience_${fresh ? 'new' : 'id'}`);
@@ -706,8 +714,8 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
       const other = await sendAsAthlete('How do I throw a better jab?');
       await spend();
       await stopped(KILL, fresh ? undefined : other.body.conversationId);
-      expect(await kinds()).toEqual(['athlete_voice critical', 'shadow_disclosure critical']);
-      expect(await coachReads()).toEqual([(await alerts())[1].escalation_id]);
+      expect(await kinds()).toEqual(['athlete_voice critical', 'athlete_voice critical']);
+      expect(await coachReads()).toEqual([]);
     },
   );
 
@@ -753,7 +761,7 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
     expect(await kinds()).toEqual(['athlete_voice critical', 'athlete_voice critical']);
     expect(await coachReads()).toEqual([]);
 
-    for (const row of await alerts()) await resolveEscalation(ORG_ID, row.escalation_id, ORG_ADMIN, 'spoke with the athlete');
+    await resolveAll();
     await stopped(KILL);
     expect((await kinds())[2]).toBe('shadow_disclosure critical');
     expect(await coachReads()).toEqual([(await alerts())[2].escalation_id]);
@@ -776,13 +784,59 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
     expect(await coachReads()).toEqual([]);
     expect(await escalationIdsReadableBy(ORG_ADMIN, 'organization_admin')).toHaveLength(4);
 
-    // Resolved: a new chat is the coach's to read again; a chat that has an admin-only alert of its own is not.
-    await resolveEscalation(ORG_ID, (await alerts())[0].escalation_id, ORG_ADMIN, 'spoke with the athlete');
-    await sendAsAthlete(KILL, next.body.conversationId);
-    expect(await coachReads()).toEqual([]);
+    // All of them resolved: a new chat is the coach's to read again; a chat that has an admin-only alert of its own is not.
+    await resolveAll();
     await sendAsAthlete(KILL);
-    expect((await kinds())[5]).toBe('shadow_disclosure critical');
-    expect(await coachReads()).toEqual([(await alerts())[5].escalation_id]);
+    expect((await kinds())[4]).toBe('shadow_disclosure critical');
+    await sendAsAthlete(KILL, next.body.conversationId);
+    expect((await kinds())[5]).toBe('athlete_voice critical');
+    expect(await coachReads()).toEqual([(await alerts())[4].escalation_id]);
+  });
+
+  // The "Ask SHADOW" tab sends no conversation id, so every message there is a chat of its own, and a model answers.
+  test('inside the limits, message by message as the tab sends them: after "my coach hits me" the next stay with the admins', async () => {
+    await open('ppbf_test_tab_messages');
+    const first = await sendAsAthlete(COACH_HITS);
+    const second = await sendAsAthlete(KILL);
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(first.body.conversationId).not.toBe(second.body.conversationId);
+    await sendAsAthlete(SCARED);
+    expect(await kinds()).toEqual(['athlete_voice critical', 'athlete_voice critical', 'athlete_voice high']);
+    expect(await coachReads()).toEqual([]);
+    expect(await escalationIdsReadableBy(ORG_ADMIN, 'organization_admin')).toHaveLength(3);
+
+    // One of the three resolved is not enough.
+    await resolveEscalation(ORG_ID, (await alerts())[0].escalation_id, ORG_ADMIN, 'spoke with the athlete');
+    await sendAsAthlete(KILL);
+    expect(await coachReads()).toEqual([]);
+    await resolveAll();
+    await sendAsAthlete(KILL);
+    expect(await coachReads()).toEqual([(await alerts())[4].escalation_id]);
+  });
+
+  // PostgreSQL takes a conversation id in either case, so the same chat must not look like another one here.
+  test('the same chat with its id in capitals is the same chat', async () => {
+    await open('ppbf_test_stopped_capitals');
+    const id = (await sendAsAthlete('How do I throw a better jab?')).body.conversationId as string;
+    await spend();
+    for (const spelling of [id, id.toUpperCase(), id.slice(0, 18) + id.slice(18).toUpperCase()]) await stopped(COACH_HITS, spelling);
+    expect(await kinds()).toEqual(['athlete_voice critical']);
+    expect((await alerts())[0].metadata).toEqual({ channel: 'shadow_chat', conversation_id: id });
+    await resolveAll();
+    await stopped(KILL, id.toUpperCase());
+    expect(await kinds()).toEqual(['athlete_voice critical', 'athlete_voice critical']);
+    expect(await coachReads()).toEqual([]);
+  });
+
+  test('the limit on the wait for the lock ends with the transaction', async () => {
+    await open('ppbf_test_stopped_lock_timeout');
+    await spend();
+    await stopped(KILL);
+    // Every connection of the pool, one at a time each.
+    const settings = await Promise.all(Array.from({ length: 10 }, () => realDb().queryOne<{ lock_timeout: string }>(
+      `select current_setting('lock_timeout') as lock_timeout from pg_sleep(0.1)`,
+    )));
+    expect(settings.map((row) => row?.lock_timeout)).toEqual(Array(10).fill('0'));
   });
 
   // Two more first messages that get no conversation id, without any limit: the emergency answer, and no answer at all.
