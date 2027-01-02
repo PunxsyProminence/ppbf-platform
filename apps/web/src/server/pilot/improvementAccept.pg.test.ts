@@ -104,8 +104,8 @@ async function addDrill(lineage: string, over: { version?: number; org?: string;
 const addGymDrill = (id: string, reference: string, active = true, org = GYM) => sql(
   `insert into pilot.drills (organization_id, drill_id, name, category, focus, difficulty, active, cues, reference_drill_id)
    values ($1, $2, $2, 'technical', 'focus', 'intermediate', $3, '{"Hands home"}', $4)`, [org, id, active, reference]);
-/** A workout whose steps are drills at a level, each with the contact level stored on the step (none), or words. */
-async function addWorkout(lineage: string, steps: Array<[string, string, string?] | string>, version = 1, on: Db = db): Promise<void> {
+/** A workout whose steps are drills at a level or at none, each with the contact level stored on the step (none), or words. */
+async function addWorkout(lineage: string, steps: Array<[string, string | null, string?] | string>, version = 1, on: Db = db): Promise<void> {
   const id = version === 1 ? lineage : `${lineage}-v${version}`;
   if (version > 1) await sql('update pilot.workout_templates set superseded_at = now(), active = false where organization_id = $1 and lineage_id = $2 and superseded_at is null', [GYM, lineage], on);
   await sql(
@@ -187,7 +187,7 @@ const written = async (athlete: string, draftId: string) => ({
   outcomes: await sql(`select * from pilot.improvement_drafts where draft_id = $1::uuid and row_kind = 'outcome'`, [draftId]),
   audit: await sql(`select * from pilot.audit_events where entity_type = 'improvement_draft' and entity_id = $1 and event_type = 'update'`, [draftId]),
   // The log names a recommendation or a decision by its id; one that was undone has none, so these are read by what they say.
-  log: await sql(`select entity_type, action from pilot.shadow_audit_entries e where organization_id = $1 and (
+  log: await sql(`select entity_type, action, actor_account_id, actor_role from pilot.shadow_audit_entries e where organization_id = $1 and (
       entity_id in (select recommendation_id::text from pilot.shadow_recommendations where athlete_id = $2 union all select decision_id::text from pilot.shadow_decisions where athlete_id = $2)
       or not exists (select 1 from pilot.shadow_recommendations where recommendation_id::text = e.entity_id union all select 1 from pilot.shadow_decisions where decision_id::text = e.entity_id))`, [GYM, athlete]),
 });
@@ -370,6 +370,7 @@ describe('what an acceptance stores', () => {
     const kept = JSON.stringify(audit);
     for (const text of [athlete, decision.decision_id, recommendation.recommendation_id, outcome.row_id, sent.requestKey]) expect(kept).not.toContain(text);
     expect(stored.log.map((entry) => `${entry.entity_type} ${entry.action}`).sort()).toEqual(['decision recorded', 'recommendation created_provisional', 'recommendation decided_accepted']);
+    expect(stored.log.map((entry) => `${entry.actor_account_id} ${entry.actor_role}`)).toEqual(Array(3).fill(`${ADMIN} organization_admin`));
   });
 
   test('a drill of the library that the list does not hold is accepted as from the full list, with how the gym stands to it', async () => {
@@ -399,9 +400,12 @@ describe('what an acceptance stores', () => {
     await addWorkout('t-own-high', [['low', 'B'], ['own-high', 'A']]);
     await addWorkout('t-step-high', [['low', 'A', 'conditioned'], ['low', 'B']]);
     await addWorkout('t-level-high', [['low', 'B'], ['low', 'A']]);
+    // No level picked for the step: it can be given at any the drill has, so the highest of them counts.
+    await addWorkout('t-no-level', [['low', null]]);
     for (const [option, level] of [
       [drillAt('own-high', 'A'), 'controlled_sparring'], [drillAt('low', 'B'), 'light_technical'],
       [workout('t-own-high'), 'controlled_sparring'], [workout('t-step-high'), 'conditioned'], [workout('t-level-high'), 'light_technical'],
+      [workout('t-no-level'), 'light_technical'],
     ] as const) {
       const list = await listFor(athlete);
       expect([option.lineage, await accept(list, { option })]).toEqual([option.lineage, expect.objectContaining({ kind: 'accepted', option: expect.objectContaining({ contactLevel: level }) })]);
@@ -453,6 +457,9 @@ describe('what an acceptance stores', () => {
       giveBack();
       await Promise.all([...holders, accepting]);
     }
+    // The short wait for a lock was for this acceptance only: no connection goes back to the app with it.
+    const waits = await Promise.all(Array.from({ length: 10 }, () => pilotDb.withTransaction(async (client) => (await client.query('show lock_timeout')).rows[0].lock_timeout)));
+    expect(waits).toEqual(Array(10).fill('0'));
   });
 });
 
@@ -668,6 +675,23 @@ describe('the limits, read again', () => {
     expect(await written(athlete, list.id)).toEqual(NOTHING);
     expect(await answer(outcomes.acceptImprovementOption(coach, { ...sent, limitRows: today }))).toEqual(ACCEPTED);
     expect((await written(athlete, list.id)).outcomes).toEqual([expect.objectContaining({ limit_rows: today })]);
+  });
+
+  // The two contact limits are one row, so one that is set again brings both.
+  test.each<[string, LimitName[], (athlete: string) => Promise<string>]>([
+    ['heat', ['heat_exposure_minutes_per_session'], (athlete) => setHeat(athlete, 10)],
+    ['weight cut', ['weight_cut_max_percent_body_weight'], (athlete) => setLimit(athlete, 'weight_cut_max_percent_body_weight', 1, null, 'percent_body_weight')],
+    ['supervision', ['supervision'], (athlete) => setLimit(athlete, 'supervision', null, 'Other made-up words', 'text')],
+    ['the contact limits', ['highest_allowed_stage', 'max_hard_open_sessions_per_7_days'], (athlete) => setCap(athlete, 'open_sparring', 4)],
+  ])('each limit set again since comes back by name: %s', async (what, names, again) => {
+    const athlete = `ath-ac-again-${what.replaceAll(' ', '-')}`;
+    const rows = await addMinor(athlete, 'open_sparring', 3);
+    const list = await listFor(athlete);
+    const row = await again(athlete);
+    const answered = await answer(accept(list, { confirmations: FITS }));
+    expect(answered).toEqual({ value: expect.objectContaining({ kind: 'to_confirm', limitRows: { ...rows, ...Object.fromEntries(names.map((name) => [name, row])) } }) });
+    expect([...(answered.value as unknown as { changed: LimitName[] }).changed].sort()).toEqual([...names].sort());
+    expect(await written(athlete, list.id)).toEqual(NOTHING);
   });
 
   test('a limit set since, on an adult who had none, comes back by name', async () => {
