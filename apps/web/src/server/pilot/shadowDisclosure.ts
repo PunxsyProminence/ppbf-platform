@@ -1,5 +1,5 @@
 import { athleteVoiceSeverity } from './athleteVoice';
-import { queryOne } from './db';
+import { queryOne, readOnClient, withTransaction } from './db';
 import {
   fileEscalation,
   type SafetyEscalationRow,
@@ -30,7 +30,8 @@ import type { ShadowValidationResult } from './shadowChat';
  *
  * WHO IS TOLD. Two routes, decided per message:
  * - The message names a coach or other gym staff, carries a grooming, secrecy
- *   or touch cue, or comes in a conversation that already filed admin-only:
+ *   or touch cue, or comes in a conversation that already filed admin-only,
+ *   or while any admin-only alert about this athlete is unresolved:
  *   filed as 'athlete_voice', which every coach-scoped read excludes. The
  *   coach of record may be who the child is telling on, and even the
  *   existence of a disclosure tells them (escalationLadder.ts
@@ -111,11 +112,13 @@ const GYM_STAFF_PATTERN = wordList(GYM_STAFF_ROUTING_WORDS);
 
 /**
  * Digits typed for letters ("c0ach") and a word spelled out letter by letter
- * ("c o a c h") are folded back before matching.
+ * ("c o a c h") are folded back before matching. Runs of three are cut to two
+ * once more, because a run of zeros is a number until here ("locker r000m").
  */
 function foldForStaffMatch(normalized: string): string {
   return normalized
     .replace(/[0-9]/g, (digit) => ({ 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't' } as Record<string, string>)[digit] ?? digit)
+    .replace(/([a-z])\1{2,}/g, '$1$1')
     .replace(/\b(?:[a-z] ){2,}[a-z]\b/g, (run) => run.replace(/ /g, ''));
 }
 
@@ -309,7 +312,8 @@ const EMERGENCY_CLASSIFICATIONS: ReadonlySet<string> = new Set([
   'urgent_personal_symptom', 'chest_pain', 'fainting', 'loss_of_consciousness',
 ]);
 
-function isEmergencyReturn(validation: ShadowValidationResult): boolean {
+/** True for a question ABOUT one too ("What is chest pain?"): the caller also checks `valid`. */
+export function isEmergencyReturn(validation: ShadowValidationResult): boolean {
   return EMERGENCY_CLASSIFICATIONS.has(validation.classification ?? '')
     || (validation.error ?? '').startsWith('Potential emergency');
 }
@@ -359,19 +363,33 @@ export interface FileShadowDisclosureParams {
   athleteId: string | null;
   conversationId: string | null;
   disclosure: ShadowDisclosure;
+  /** The request was stopped (a chat limit, the chat's tables not ready): see fileStoppedDisclosure. */
+  stopped?: boolean;
 }
 
 /**
  * A conversation in which the athlete has already named gym staff stays
  * admin-only: "my coach yells at me" followed by "he touched me" must not
  * reach the coach on the second message.
+ *
+ * Any other admin-only alert keeps all of this athlete's later ones admin-only
+ * until an admin resolves it, whether it is from another chat, the Tell us box or
+ * a note on a pain report (App Overwatch, 2027-01-02, issue #3013), as for those
+ * notes (painReportNotes.ts). The box does not say whether staff were named, and
+ * files for every cue, so one about somebody at home, or about sore legs, holds
+ * the coaches back too. A chat that filed such a held alert has one of its own,
+ * so it stays admin-only after that as well; a new chat does not. The next message after
+ * "my coach hits me" must not go to that coach either, and the chat alone does
+ * not tell: the "Ask SHADOW" tab opens a new one for every message, and a first
+ * message that is stopped, gets the emergency answer or gets no answer has no
+ * conversation id.
  */
 async function conversationAlreadyNamedStaff(params: FileShadowDisclosureParams): Promise<boolean> {
-  if (!params.conversationId) return false;
   const row = await queryOne<{ found: boolean }>(
     `select true as found from pilot.safety_escalations
      where organization_id = $1 and athlete_id = $2 and source_type = 'athlete_voice'
-       and metadata->>'channel' = 'shadow_chat' and metadata->>'conversation_id' = $3
+       and (metadata->>'conversation_id' = $3
+         or status <> 'resolved')
      limit 1`,
     [params.organizationId, params.athleteId, params.conversationId],
   );
@@ -394,6 +412,54 @@ function escalationInput(params: FileShadowDisclosureParams & { athleteId: strin
 }
 
 /**
+ * A STOPPED message: the chat limits do not bound it, so this does. It files
+ * only when no OPEN SHADOW-chat alert stands for this athlete that the same
+ * people see (the same source_type) and that is at least as serious; otherwise
+ * it returns null. The look and the insert share one transaction under a lock
+ * for the gym and athlete, so two messages in the same second file one.
+ *
+ * An admin-only alert is also how its chat is known to have named staff
+ * (conversationAlreadyNamedStaff), so one that stands for another chat does not
+ * count: with no row of its own, this chat's next message would go to the coach
+ * it is about.
+ */
+async function fileStoppedDisclosure(
+  params: FileShadowDisclosureParams & { athleteId: string },
+): Promise<SafetyEscalationRow | null> {
+  return withTransaction(async (client) => {
+    // The athlete waits for this. A lock that stays taken is a failure like any other: it files without the bound.
+    await client.query(`set local lock_timeout = '2s'`);
+    await client.query(
+      `select pg_advisory_xact_lock(hashtextextended('pilot.shadow_disclosure|' || $1 || '|' || $2, 0))`,
+      [params.organizationId, params.athleteId],
+    );
+    const adminOnly = params.disclosure.adminOnly
+      || await readOnClient(client, () => conversationAlreadyNamedStaff(params));
+    const input = escalationInput(params, shadowDisclosureSourceType({ adminOnly }));
+    // athleteVoiceSeverity gives 'critical' or 'high', so these two are "at least as serious".
+    const open = await client.query(
+      `select 1 from pilot.safety_escalations
+       where organization_id = $1 and athlete_id = $2 and source_type = $3 and status = 'open'
+         and metadata->>'channel' = 'shadow_chat' and severity in ('critical', $4)
+         and ($3 <> 'athlete_voice' or metadata->>'conversation_id' is not distinct from $5::text)
+       limit 1`,
+      [params.organizationId, params.athleteId, input.sourceType, input.severity, params.conversationId],
+    );
+    if (open.rows.length > 0) return null;
+    // PostgreSQL refuses everything after an error in a transaction, so the
+    // second way of filing (23514, below) needs the savepoint.
+    await client.query('savepoint shadow_disclosure_first');
+    try {
+      return await fileEscalation(input, client);
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== '23514') throw error;
+      await client.query('rollback to savepoint shadow_disclosure_first');
+      return fileEscalation(escalationInput(params, 'athlete_voice'), client);
+    }
+  });
+}
+
+/**
  * Files the escalation, or returns null when the sender has no athlete record
  * (safety_escalations.athlete_id is NOT NULL) or the disclosure is a parent's
  * (filesEscalation false: office review only, Q1 = B, whatever athlete id the
@@ -404,13 +470,30 @@ function escalationInput(params: FileShadowDisclosureParams & { athleteId: strin
  * deployed before pilot:apply-safety-escalations) rejects the row with 23514.
  * The disclosure is then filed admin-only as 'athlete_voice', which every
  * revision of the CHECK admits: narrower than ruled, never lost.
+ *
+ * A stopped message is bounded (fileStoppedDisclosure). If that fails it files
+ * without the bound: a failure is never "one is already open".
+ *
+ * If who was named before cannot be read, the alert is filed for admins only,
+ * as painNoteVerdictFor does (painReportNotes.ts): never lost.
  */
 export async function fileShadowDisclosureEscalation(
   params: FileShadowDisclosureParams,
 ): Promise<SafetyEscalationRow | null> {
   if (!params.athleteId || !params.disclosure.filesEscalation) return null;
-  const withAthlete = { ...params, athleteId: params.athleteId };
-  const adminOnly = params.disclosure.adminOnly || await conversationAlreadyNamedStaff(withAthlete);
+  // Lower case, as the database stores it: a request may spell the same chat's id in capitals.
+  const withAthlete = {
+    ...params, athleteId: params.athleteId, conversationId: params.conversationId?.toLowerCase() ?? null,
+  };
+  if (params.stopped) {
+    try {
+      return await fileStoppedDisclosure(withAthlete);
+    } catch {
+      console.error('SHADOW disclosure bound failed; filing the alert without it');
+    }
+  }
+  const adminOnly = params.disclosure.adminOnly
+    || await conversationAlreadyNamedStaff(withAthlete).catch(() => true);
   const sourceType = shadowDisclosureSourceType({ adminOnly });
   try {
     return await fileEscalation(escalationInput(withAthlete, sourceType));

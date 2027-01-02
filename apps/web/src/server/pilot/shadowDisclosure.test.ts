@@ -124,6 +124,7 @@ describe('namesGymStaff', () => {
     'my coachhh hits me',
     'my cooooach touched me',
     'my c0ach touched me',
+    'he grabbed me in the locker r000m',
     'c o a c h touched me',
     'my coatch grabbed my arm',
     'the guy who runs the gym touched me',
@@ -389,6 +390,14 @@ describe('fileShadowDisclosureEscalation', () => {
     await expect(fileShadowDisclosureEscalation({ organizationId: 'org-1', athleteId: 'ATH-1', conversationId: null, disclosure }))
       .rejects.toThrow('connection lost');
     expect(mockFileEscalation).toHaveBeenCalledTimes(1);
+  });
+
+  test('a failed look for who was named before: the alert is filed, for admins only', async () => {
+    jest.mocked(queryOne).mockRejectedValueOnce(Object.assign(new Error('connection lost'), { code: '08006' }));
+    const disclosure = detectShadowDisclosure('My dad hits me', 'athlete')!;
+    await fileShadowDisclosureEscalation({ organizationId: 'org-1', athleteId: 'ATH-1', conversationId: 'conv-1', disclosure });
+    expect(mockFileEscalation).toHaveBeenCalledTimes(1);
+    expect(mockFileEscalation).toHaveBeenCalledWith(expect.objectContaining({ sourceType: 'athlete_voice' }));
   });
 
   test('no athlete record files nothing', async () => {

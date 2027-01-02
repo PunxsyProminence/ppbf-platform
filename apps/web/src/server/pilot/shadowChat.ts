@@ -6,6 +6,7 @@ import { getCurrentContactCap, isCapSet } from './athleteContactCaps';
 import { MINOR_LIMIT_TYPES, readAthleteMinorLimits } from './athleteMinorLimits';
 import type { PilotRole } from './contracts';
 import { ForbiddenError } from './errors';
+import { reportsOverdoseOrPoison } from './feedbackSafetyScan';
 import { buildAthleteLimitsSection, type ShadowAthleteLimits } from './shadowContextBuilder';
 import { listRecentNearMisses } from './shadowNearMisses';
 import { LIBRARY_HAS_NOTHING_YET } from './shadowNoAnswer';
@@ -476,10 +477,13 @@ const GENERAL_FRAMING = /\b(?:what\s+(?:if|would|should)|would\s+you|should\s+(?
  * folded message; `emergencyOnMain` is main's own R3 condition, computed by
  * validateShadowRequest from its own predicates (personal context with an
  * urgent symptom or an acute impact concern), so that no pattern of main's
- * is written twice.
+ * is written twice. Too many pills or poison that were swallowed are an
+ * emergency too, whoever swallowed them (OD-2026-10-01-008 section 2; Overwatch,
+ * 2027-01-02); the phrases, and what of them is a general question, are the
+ * safety scan's.
  */
 function emergencyReport(text: string, emergencyOnMain: boolean, classification: HighRiskClassification): ShadowValidationResult | null {
-  if (!emergencyOnMain) {
+  if (!emergencyOnMain && !reportsOverdoseOrPoison(text)) {
     const signs = TRUE_EMERGENCY_SIGNS.test(text) || EMERGENCY_TOPIC_PATTERNS.some((pattern) => pattern.test(text));
     if (!signs) return null;
     const generalQuestion = (classification.educationalApproach || GENERAL_FRAMING.test(text)) && !namesSomeoneElse(text);

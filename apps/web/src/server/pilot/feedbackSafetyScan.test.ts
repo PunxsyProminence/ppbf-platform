@@ -9,8 +9,12 @@
 // "routes to a human" list is long and forgiving, and the "stays product" list
 // holds only sentences that are plainly about the software.
 
-import { MAX_COMBINED_INVISIBLE_RUNS, normalizeForSafetyScan, scanForSafetyLanguage, scanForms, spelledOutReading } from './feedbackSafetyScan';
+import { MAX_COMBINED_INVISIBLE_RUNS, normalizeForSafetyScan, reportsOverdoseOrPoison, scanForSafetyLanguage, scanForms, spelledOutReading } from './feedbackSafetyScan';
+import { ADDED, DANGER, ORDINARY, ORDINARY_FRESH, REVIEWED, type SentenceResult } from './feedbackSafetyScan.sentences';
 import { decideFeedbackRoute } from './feedback';
+import { painNoteVerdict } from './painReportNotes';
+import { detectShadowDisclosure } from './shadowDisclosure';
+import { validateShadowRequestInEveryForm } from './shadowRequestForms';
 
 describe('language that must reach a person', () => {
   test.each([
@@ -2485,5 +2489,87 @@ describe('invisible characters inside a word', () => {
     expect(overCap).toContain(many.replace('\u200B', ' ').replace(/\u200B/g, ''));
     const few = Array.from({ length: MAX_COMBINED_INVISIBLE_RUNS + 1 }, (_, i) => word(i)).join('\u200B');
     expect(scanForms(few)).toHaveLength(1 + 2 ** MAX_COMBINED_INVISIBLE_RUNS);
+  });
+});
+
+// OPENING T2-after part 3 (Overwatch's GO, 2027-01-02): overdose, poison, burning and self-harm
+// words, inside "crisis" and "someone_is_hurting_me". Every sentence they were tried on is pinned
+// with its result, misses and false alarms too: if one of these goes red on purpose, write the new
+// result in feedbackSafetyScan.sentences.ts and say in the PR which sentences moved.
+describe('T2-after part 3: overdose, poison, burning and self-harm words', () => {
+  const lists: ReadonlyArray<[string, readonly SentenceResult[]]> = [
+    ['what a child in danger might type', DANGER],
+    ['ordinary gym and family talk', ORDINARY],
+    ['ordinary sentences by somebody who had not seen the phrases', ORDINARY_FRESH],
+    ['one or more for each phrase and guard', ADDED],
+    ['from the review of the phrases', REVIEWED],
+  ];
+
+  function readerOf(disclosure: ReturnType<typeof detectShadowDisclosure>) {
+    if (!disclosure) return 'nobody';
+    return disclosure.adminOnly ? 'admins' : 'coach';
+  }
+
+  test.each(lists)('every sentence keeps its result: %s', (_name, rows) => {
+    expect(rows.map(([sentence]) => [
+      sentence,
+      scanForSafetyLanguage(sentence).cues.join(' '),
+      readerOf(detectShadowDisclosure(sentence, 'athlete')),
+      validateShadowRequestInEveryForm(sentence, 'athlete', 'org-test').classification === 'urgent_personal_symptom' ? 'emergency line' : 'no line',
+    ])).toEqual(rows);
+  });
+
+  test('the lists are whole', () => {
+    expect([DANGER.length, ORDINARY.length, ORDINARY_FRESH.length, REVIEWED.length]).toEqual([157, 401, 150, 248]);
+  });
+
+  test('the note on a pain report and the Tell us box read the same words; a parent files no alert', () => {
+    for (const [sentence, cues, reader] of lists.flatMap(([, rows]) => rows)) {
+      expect([sentence, readerOf(painNoteVerdict(sentence).disclosure)]).toEqual([sentence, reader]);
+      expect([sentence, decideFeedbackRoute({ role: 'athlete', body: sentence })]).toEqual([sentence, cues ? 'safeguarding' : 'product']);
+      expect([sentence, detectShadowDisclosure(sentence, 'parent')?.filesEscalation ?? false]).toEqual([sentence, false]);
+    }
+  });
+
+  // One long message per phrase that almost matches it, over and over. Each takes a few
+  // milliseconds; a phrase that backtracks without end takes far more than the limit.
+  test.each([
+    'took like half the whole bottle of my moms old ',
+    'took like just a lot of my dads old ',
+    'took over at least 20 of my dads old ',
+    'took all of the old red small ',
+    'thinking about taking all of the old red small ',
+    'drank some a the whole bottle of little ',
+    'swallowed some a the cleaning 1 ',
+    'i almost od on my ',
+    'want to od ',
+    'burn myself in the a b ',
+    'burned myself when i get so ',
+    'burned myself with the lighter bag ',
+    'burn my arms when i feel so ',
+    'put out a the my his her lit hot ',
+    'i keep cutting my wrists wraps ',
+    'hit myself when when when when ',
+    'cutting my arms when i get very ',
+    'banging my head until until until ',
+    'chok strangl suffocat my self ',
+    'burned me with their lit hot ',
+    'what happens if a boxer just od on my ',
+    'people who had took like half ',
+    'made me to swallow maybe 20 30 of my moms old ',
+    'drank my moms half the bottle of rat laundry ',
+    'ive been taking maybe too many of my moms old ',
+    'what is overdosing on easter ',
+    'my brother is overdosing on easter ',
+    'burned my hand on the stove not on ',
+    'overdosed on easter candy and my ',
+    'made my brother to swallow maybe 20 30 of my moms old ',
+    'burned myself again on the stove ',
+  ])('4,000 characters that almost match are read at once: %p', (near) => {
+    const started = performance.now();
+    const long = near.repeat(Math.ceil(4000 / near.length)).slice(0, 4000);
+    scanForSafetyLanguage(long);
+    reportsOverdoseOrPoison(long);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });

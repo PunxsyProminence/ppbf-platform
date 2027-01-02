@@ -12,6 +12,7 @@ import {
   detectShadowDisclosure,
   fileShadowDisclosureEscalation,
   isCriticalShadowDisclosure,
+  isEmergencyReturn,
   markShadowDisclosure,
   SHADOW_DISCLOSURE_CLASSIFICATION,
 } from '@/src/server/pilot/shadowDisclosure';
@@ -204,8 +205,18 @@ const DEGRADED_RESPONSE = 'SHADOW is temporarily unavailable. No generated guida
  * where a question that merely matched nothing gets a labelled answer instead.
  * That is why this copy can afford to name an operator action: by the time
  * anyone reads it, the operator is the only person who can help.
+ *
+ * Not to an athlete or a parent: they can do nothing with a setup step, and the
+ * question may have been about being in danger.
  */
-const EMPTY_LIBRARY_RESPONSE = 'No verified evidence is loaded in the Library yet, so SHADOW will not answer from guesswork. This is a platform setup step, not something you did — ask an administrator to load and approve the evidence baseline.';
+const EMPTY_LIBRARY_SENTENCE = 'No verified evidence is loaded in the Library yet, so SHADOW will not answer from guesswork.';
+
+function emptyLibraryResponse(role: PilotRole): string {
+  // The last sentence of the SafeSport box on the athlete home's "Ask SHADOW" tab (askShadowWords.ts); a test keeps the two the same.
+  if (role === 'athlete') return `${EMPTY_LIBRARY_SENTENCE} Tell a coach or a trusted adult in person about anything urgent or unsafe.`;
+  if (role === 'parent') return EMPTY_LIBRARY_SENTENCE;
+  return `${EMPTY_LIBRARY_SENTENCE} This is a platform setup step, not something you did — ask an administrator to load and approve the evidence baseline.`;
+}
 
 /**
  * A reasoning deployment spends completion budget on reasoning tokens before it
@@ -527,6 +538,13 @@ type ShadowChatExit = {
   writeRequestRiskReview: (() => Promise<void>) | null;
   /** Hands a disclosure to shadowDisclosure.ts, which files an athlete's escalation and none for a parent's. */
   fileDisclosureEscalation: (() => Promise<unknown>) | null;
+  /**
+   * The same alert for a request that is STOPPED: owed since the early access
+   * check, filed by POST only when fileDisclosureEscalation was never set, and
+   * bounded (shadowDisclosure.ts, fileStoppedDisclosure). Kept apart from it so
+   * that the handler's own access refusal, a 403 or 404, files nothing.
+   */
+  fileStoppedDisclosure: (() => Promise<unknown>) | null;
 };
 
 // THE REQUEST-RISK REVIEW ROW IS WRITTEN HERE, AT THE EXIT, for every path
@@ -542,7 +560,7 @@ type ShadowChatExit = {
 // decided, a response that says "not signed in", "not allowed" or "not found"
 // leaves no safety row behind it.
 export async function POST(request: NextRequest): Promise<NextResponse<ShadowChatResponse>> {
-  const atExit: ShadowChatExit = { writeRequestRiskReview: null, fileDisclosureEscalation: null };
+  const atExit: ShadowChatExit = { writeRequestRiskReview: null, fileDisclosureEscalation: null, fileStoppedDisclosure: null };
   const response = await handleShadowChat(request, atExit);
   if (atExit.writeRequestRiskReview && ![401, 403, 404].includes(response.status)) {
     try {
@@ -554,9 +572,10 @@ export async function POST(request: NextRequest): Promise<NextResponse<ShadowCha
   // Every outcome swallowed and nothing in the response depends on it, as for
   // athleteVoice: a response difference only disclosures could produce would
   // tell whoever is beside the child that the words were caught.
-  if (atExit.fileDisclosureEscalation && ![401, 403, 404].includes(response.status)) {
+  const fileDisclosure = atExit.fileDisclosureEscalation ?? atExit.fileStoppedDisclosure;
+  if (fileDisclosure && ![401, 403, 404].includes(response.status)) {
     try {
-      await atExit.fileDisclosureEscalation();
+      await fileDisclosure();
     } catch {
       console.error('SHADOW disclosure escalation write failed');
     }
@@ -887,8 +906,9 @@ async function handleShadowChat(
     // someone else's athlete (OD-2026-09-30-005: "No — auth stays above
     // safety"). The two access checks are run here as a probe; the same
     // checks run again further down, at their own place in the order, where
-    // they produce the refusal the caller sees. The probe decides only
-    // whether a row is owed. POST adds a second lock: whatever the probe
+    // they produce the refusal the caller sees. The probe decides
+    // whether a row is owed, and with that whether an emergency that a limit or
+    // an unready runtime stopped gets the safety answer. POST adds a second lock: whatever the probe
     // said, a response of 401, 403 or 404 writes nothing.
     //
     // A ROW NEEDS A SUCCESSFUL AUTHORIZATION. Two things count as one, and
@@ -995,6 +1015,21 @@ async function handleShadowChat(
       requestRiskState.owed = probePassed;
       requestRiskState.awaitingAuthorization = !probePassed && !refusedAsBoardSummary;
       atExit.writeRequestRiskReview = requestRisk.write;
+      // A disclosure is always high-risk (markShadowDisclosure), so its alert
+      // is owed from here too: a danger message past a chat limit, or met by
+      // an unready runtime, still reaches a person. The limits have not
+      // bounded it yet, so it files as stopped. Not owed when the probe did
+      // not pass: refused, its own look-up failed, or a board summary, which
+      // no athlete's screen asks for.
+      if (probePassed && shadowDisclosure) {
+        atExit.fileStoppedDisclosure = () => fileShadowDisclosureEscalation({
+          organizationId,
+          athleteId: principal.athleteId,
+          conversationId: requestedConversationId ?? null,
+          disclosure: shadowDisclosure,
+          stopped: true,
+        });
+      }
     }
 
     // Chat was the only SHADOW route without a readiness guard, which is why an
@@ -1007,51 +1042,76 @@ async function handleShadowChat(
     // Tables used only by best-effort, catch-wrapped writes (the human-review
     // queue, the evidence bundle, the chat audit row) are deliberately omitted
     // so that a partially migrated environment can still serve chat.
-    await assertShadowRuntimeReadiness({
-      requiredTables: [
-        'shadow_rate_limit_buckets',
-        'shadow_user_profiles',
-        'shadow_chat_sessions',
-        'shadow_chat_messages',
-      ],
-    });
-
-    await enforceShadowRateLimit({
-      organizationId,
-      accountId: userId,
-      ...resolveShadowRateLimit('chat'),
-    });
-    await enforceShadowRateLimit({
-      organizationId,
-      accountId: userId,
-      ...resolveShadowRateLimit('chat_daily'),
-    });
-    // Both limits passed: from here a review row past the hour may go to the
-    // Overflow list (see insideChatLimits).
-    insideChatLimits = true;
-
-    if (athleteId) {
-      await assertActorCanAccessAthlete(principal, athleteId);
-    }
-    if (requestedConversationId) {
-      await assertConversationAccess({
-        actor: principal,
-        conversationId: requestedConversationId,
-        athleteId,
-        requireExactSubject: true,
+    //
+    // AN EMERGENCY IS NOT STOPPED HERE (OD-2026-09-30-005, point 1). Whatever
+    // fails in this block -- the tables, a limit that is full, the counter
+    // itself -- is remembered, and the request goes on to the one place that
+    // gives the safety answer (SAFETY CHOKEPOINT below). Only a message the
+    // validator REFUSED as an emergency: "What is chest pain?" is a valid
+    // question and stays limited. Only where the early access check passed
+    // (owed): where it refused or failed, the refusal stays.
+    let stoppedBy: unknown;
+    try {
+      await assertShadowRuntimeReadiness({
+        requiredTables: [
+          'shadow_rate_limit_buckets',
+          'shadow_user_profiles',
+          'shadow_chat_sessions',
+          'shadow_chat_messages',
+        ],
       });
+
+      await enforceShadowRateLimit({
+        organizationId,
+        accountId: userId,
+        ...resolveShadowRateLimit('chat'),
+      });
+      await enforceShadowRateLimit({
+        organizationId,
+        accountId: userId,
+        ...resolveShadowRateLimit('chat_daily'),
+      });
+      // Both limits passed: from here a review row past the hour may go to the
+      // Overflow list (see insideChatLimits).
+      insideChatLimits = true;
+    } catch (stop) {
+      if (requestValidation.valid || !isEmergencyReturn(requestValidation) || !requestRiskState.owed) throw stop;
+      stoppedBy = stop;
     }
+
+    // Access still comes before the safety answer (point 2). A stopped
+    // emergency that fails here gets the refusal that stopped it, and its
+    // alert and review row, like any other stopped message.
+    try {
+      if (athleteId) {
+        await assertActorCanAccessAthlete(principal, athleteId);
+      }
+      if (requestedConversationId) {
+        await assertConversationAccess({
+          actor: principal,
+          conversationId: requestedConversationId,
+          athleteId,
+          requireExactSubject: true,
+        });
+      }
+    } catch (refusal) {
+      throw stoppedBy ?? refusal;
+    }
+    // Answered all the same, but the log names what is broken, as jsonError does for every other stopped message.
+    if (stoppedBy && !(stoppedBy instanceof ShadowRateLimitExceeded)) jsonError(stoppedBy);
     // The request's own authorization has now SUCCEEDED. A row the probe could
     // not owe is owed from here; not before.
     if (requestRiskState.awaitingAuthorization) {
       requestRiskState.owed = true;
     }
-    // The disclosure escalation is owed from the same point: authenticated,
-    // authorized and inside the chat limits, which bound how many one account
-    // can file. It is filed at the exit so it can carry the conversation the
+    // From the same point every disclosure files, with no bound of its own:
+    // authenticated, authorized and inside the chat limits, which bound how
+    // many one account can file. This takes over from fileStoppedDisclosure,
+    // which stays for an emergency that was stopped above: no limit bounds it.
+    // It is filed at the exit so it can carry the conversation the
     // exchange was stored in. Every disclosure is handed over; a parent's
     // files nothing (shadowDisclosure.ts, filesEscalation).
-    if (shadowDisclosure) {
+    if (shadowDisclosure && insideChatLimits) {
       atExit.fileDisclosureEscalation = () => fileShadowDisclosureEscalation({
         organizationId,
         athleteId: principal.athleteId,
@@ -1124,13 +1184,19 @@ async function handleShadowChat(
     // ===================================================================
     // SAFETY CHOKEPOINT
     //
-    // Everything ABOVE this line may refuse a request without consulting the
-    // safety boundary: authentication, structural validation of the body, core
-    // runtime readiness, the global chat and daily abuse limits, and
-    // athlete/conversation authorization. Those are either "there is no usable
-    // request" or "this caller may not be here at all", and safety must not
-    // become a way around a tenant boundary or a throttle -- a caller could
-    // otherwise buy an exemption by typing a symptom.
+    // Authentication, structural validation of the body and athlete/
+    // conversation authorization stand ABOVE this line and refuse a request
+    // without consulting the safety boundary: "there is no usable request" or
+    // "this caller may not be here at all". Typing a symptom is no way around
+    // a tenant boundary (OD-2026-09-30-005, point 2).
+    //
+    // Core runtime readiness and the global chat and daily limits stand above
+    // it too, and refuse everything but an emergency (point 1): one they
+    // stopped arrives here with that failure remembered (stoppedBy), and is
+    // answered here. That buys no exemption: the answer is one fixed line, no
+    // model is called, the message counts like any other stopped one, and the
+    // review row and the alert have bounds of their own (the row's needs the
+    // counter; without it the row is written).
     //
     // Everything BELOW this line is a capability or cost refusal: which SHADOW
     // mode you may run, whether the worker for it is configured, whether you
@@ -1575,7 +1641,7 @@ async function handleShadowChat(
       });
     }
 
-    const interceptedLlmResponse = libraryEmpty ? EMPTY_LIBRARY_RESPONSE : llmResponse;
+    const interceptedLlmResponse = libraryEmpty ? emptyLibraryResponse(userRole) : llmResponse;
 
     // Step 7: Validate response BEFORE displaying to user
     const contextEvidenceIds = roleBasedContext.evidenceIds ?? [];
