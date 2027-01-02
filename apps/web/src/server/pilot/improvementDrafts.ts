@@ -1,8 +1,8 @@
 /**
  * The writer and the read of pilot.improvement_drafts' first row (docs/current/SHADOW_IMPROVE_DESIGN.md 7.2, "Options
  * shown"; slice 12 of section 10, PR b; App Overwatch's GO 8252841291 items 14 to 16 and GO 8257046563 on #3005).
- * NOTHING IN THE APP CALLS IT YET: the route is slice 15's. The outcomes are improvementOutcomes.ts's (slice 13), which
- * uses the gate and the key rule below.
+ * The route is app/api/pilot/shadow/options (slice 15b), through improvementOptionsAnswer.ts, which adds what a list does
+ * not keep. The outcomes are improvementOutcomes.ts's (slice 13), which uses the gate and the key rule below.
  *
  * WHO. The roles of the SHADOW recommendation routes (DECISION_LOOP_ROLES), an active staff membership in this gym
  * (its role is the one used), then the athlete chokepoint, assertActorCanAccessAthlete: the writer on the athlete asked
@@ -16,6 +16,8 @@
  * nothing. Two requests with one key at once write one row, and both get it. When the gather stops, or the insert
  * writes nothing, the gate and then the key are looked at again before the answer (Overwatch 8260070274): a seat
  * that ended meanwhile is refused, and a draft another request saved with the key is returned in place of a stop.
+ * A list that would be new is refused for a gap marked done or deferred, and for a retired behaviour name (Overwatch
+ * 8299224777, 15, answer 2); one already stored comes back whatever became of either.
  *
  * WHAT IS STORED. The list is copied field by field from fixed key names (KEEP), so a key the gather adds later is
  * dropped, never stored, and a shape it does not know is refused. No name, stop rule or coach-set words; a limit is
@@ -25,6 +27,8 @@
  * level's (improvementLimits.ts optionContactLevel). The table counts the list's bytes, and its named refusal becomes one fixed message (GO 16). One audit row names the
  * draft, never the athlete (GO 3, as behaviourDrafts.ts auditDraft).
  */
+import type { PoolClient } from 'pg';
+
 import { type ActorIdentity, assertActorCanAccessAthlete } from './access';
 import type { PilotRole } from './contracts';
 import { query, queryOne, withTransaction } from './db';
@@ -241,6 +245,8 @@ async function lookAgain(actor: ActorIdentity, request: ImprovementDraftRequest)
   return repeatOf(actor, request);
 }
 
+const OPEN_GAP = ['identified', 'assigned', 'in_progress'];
+
 // The table's refusals the writer answers in words; any other is a fault.
 const REFUSALS: Readonly<Record<string, () => Error>> = {
   pilot_improvement_drafts_list_size_check: () => new ValidationError('This list is too long to keep. Ask for it again with a narrower target.', 'IMPROVEMENT_DRAFT_LIST_TOO_LONG'),
@@ -249,6 +255,20 @@ const REFUSALS: Readonly<Record<string, () => Error>> = {
   pilot_improvement_drafts_gap_fk: () => new NotFoundError('That gap was not found.', 'GAP_NOT_FOUND'),
   pilot_improvement_drafts_option_of_this_gym: () => new NotFoundError('That drill was not found.', 'DRILL_NOT_FOUND'),
 };
+
+/** What a new list may be asked for. A gap that is not this athlete's is the table's own refusal (REFUSALS). */
+async function assertAskable(client: PoolClient, organizationId: string, { athleteId, gapId, target }: ImprovementDraftRequest): Promise<void> {
+  const statusOf = async (sql: string, params: unknown[]) => (await client.query<{ status: string }>(sql, params)).rows[0]?.status;
+  const gap = gapId && await statusOf('select status from pilot.progression_gaps where organization_id = $1 and gap_id = $2 and athlete_id = $3', [organizationId, gapId, athleteId]);
+  if (gap && !OPEN_GAP.includes(gap)) {
+    const why = gap === 'deferred' ? 'This gap is deferred. Reopen it to ask from it.' : 'This gap is marked done, so no new list is made from it.';
+    throw new ConflictError(`${why} Nothing was saved.`, 'IMPROVEMENT_DRAFT_GAP_NOT_OPEN');
+  }
+  if (target.kind === 'behaviour'
+    && (await statusOf('select status from pilot.behaviour_keys where organization_id = $1 and behaviour_key = $2', [organizationId, target.behaviourKey])) !== 'active') {
+    throw new ConflictError('That behaviour name is retired. Nothing was saved. Pick an active one.', 'IMPROVEMENT_DRAFT_BEHAVIOUR_RETIRED');
+  }
+}
 
 /** Gathers a list for one athlete and keeps it as a draft (or returns the draft its request key already made). */
 export async function askImprovementDraft(actor: ActorIdentity, request: ImprovementDraftRequest): Promise<AskedDraft> {
@@ -265,6 +285,7 @@ export async function askImprovementDraft(actor: ActorIdentity, request: Improve
   let row: DraftRow | undefined;
   try {
     row = await withTransaction(async (client) => {
+      await assertAskable(client, actor.organizationId, request);
       const inserted = (await client.query<DraftRow>(
         `with d as (
            insert into pilot.improvement_drafts
