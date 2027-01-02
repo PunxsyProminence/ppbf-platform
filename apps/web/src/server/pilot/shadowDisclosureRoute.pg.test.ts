@@ -841,10 +841,11 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
     await open('ppbf_test_stopped_old_check', async (admin) => {
       await admin.query('alter table pilot.safety_escalations drop constraint safety_escalations_source_type_check');
       await admin.query(`alter table pilot.safety_escalations add constraint safety_escalations_source_type_check check (source_type in ('near_miss', 'athlete_voice'))`);
+      await admin.query(`alter database ppbf_test_stopped_old_check set lock_timeout = '3s'`);
     });
     await spend();
-    await stopped(KILL);
-    await stopped(KILL);
+    // More than the pool's ten connections, so the second way must use the one it has too.
+    await Promise.all(Array.from({ length: 24 }, () => stopped(KILL)));
     expect(await kinds()).toEqual(['athlete_voice critical']);
     expect(boundFailures()).toBe(0);
   });
