@@ -10,7 +10,8 @@ import { W } from './words';
  *   before      a class not started. `minutes` to its start and `startsAt`;
  *               the part chooses: "Starts at 5:30 PM" over an hour out,
  *               "Starts in 12 minutes", "1 minute", and at 0 or later
- *               "Class time 5:30 PM, Not started yet" (a late start is not a fault).
+ *               "Class time 5:30 PM, You have no session running": true before a late start, after
+ *               a session that ended early, and while another coach runs the class.
  *   plan        a plain step against its planned minutes: "Plan time left".
  *               "Step time" and "Time is up" wait for PR e (a saved step start).
  *   over        the plan's minutes are used up: "Over plan +0:35".
@@ -81,7 +82,7 @@ function unreadable(face: ClockFace): 'timer' | 'time' | null {
 }
 
 function before(minutes: number, at: string): Shown {
-  if (minutes <= 0) return { a: W.classTime, t: at, b: W.notStartedYet, word: true, angle: null };
+  if (minutes <= 0) return { a: W.classTime, t: at, b: W.noSessionOfYours, word: true, angle: null };
   if (minutes > 60) return { a: W.startsAt, t: at, b: '', word: true, angle: null };
   const m = Math.ceil(minutes);
   return { a: W.startsIn, t: String(m), b: m === 1 ? W.minuteWord : W.minutesWord, angle: -m * 6 };
