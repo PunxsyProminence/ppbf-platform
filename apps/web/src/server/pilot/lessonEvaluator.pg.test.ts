@@ -636,7 +636,7 @@ describe('with both holds out of the way: what is saved, and the next night from
     await execution(there, 'lesson-elsewhere', { lineage_id: `lineage-${lessonOf(of)}` });
     await copied(of, { evaluation: another, organization_id: elsewhere.org, intervention_id: 'lesson-elsewhere' });
     expect((await recordOf(of)).saved).toEqual([{
-      executionId: lessonOf(of), onThisBehaviour: true, labelled: true, judgedUnder: bars, patternEstablishedWhenBegun: true, takeBacks: [], current: [expect.objectContaining({ later: false })],
+      executionId: lessonOf(of), onThisBehaviour: true, labelled: true, labelledEnd: at(32, '18:30:00'), judgedUnder: bars, patternEstablishedWhenBegun: true, takeBacks: [], current: [expect.objectContaining({ later: false })],
     }]);
   });
 
