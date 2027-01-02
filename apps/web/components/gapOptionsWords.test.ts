@@ -71,7 +71,7 @@ const EARLIER: Record<Extract<EarlierStanding, { state: 'not_known' }>['why'], s
   done_in_a_workout: 'It was a step of a workout that is in earlier work.',
   done_at_a_level_no_longer_held: 'Earlier work with it was at a level it no longer has: 1 delivered.',
   some_work_names_a_workout_no_longer_held: 'Some earlier work was a workout your gym no longer has, and this may have been in it.',
-  some_work_has_a_step_in_words: 'Some earlier work was a workout with a step typed in words, which may have been this.',
+  some_work_has_a_step_in_words: 'Some earlier work was a workout with a step that names no drill from the library, which may have been this.',
 };
 const DELIVERIES: Record<Delivery, string> = { delivered: '2 delivered', planned: '2 planned', not_delivered: '2 not delivered', unknown: '2 not known whether delivered' };
 const GYM: Record<GymStanding, string> = {
@@ -108,7 +108,7 @@ const NOTES: Record<GatherNote['note'], [Row, string]> = {
   earlier_work_hidden_drill: [{ count: 2 }, '2 earlier records on this: of a drill that is hidden in the Drill Library and that your gym does not run, so not listed for it.'],
   earlier_work_planned_or_not_delivered: [{ count: 2 }, '2 earlier records on this: planned, or not delivered.'],
   earlier_work_option_no_longer_held: [{ count: 2 }, '2 earlier records on this: of a version or level your gym no longer has.'],
-  earlier_work_step_in_words: [{ count: 2 }, '2 earlier records on this: of a workout with a step typed in words, which may have been any drill.'],
+  earlier_work_step_in_words: [{ count: 2 }, '2 earlier records on this: of a workout with a step that names no drill from the library, which may have been any drill.'],
   newer_version_level_not_on_drill: [SLIP_C, 'Version 2 of Slip and return has no level Harder (C), so nothing newer is listed for that.'],
   harder_option_not_used_for_energy: [{}, 'The drill you picked for something harder was not used: energy has none.'],
 };
@@ -217,6 +217,7 @@ describe('what stands above the list', () => {
     ]);
     expect(listed().limits).toHaveLength(5);
     // Nothing was checked against heat, supervision or weight cut: a new list would say the same.
+    expect(listed({ changed: ['max_hard_open_sessions_per_7_days'] }).limits.at(-1)).toEqual({ text: expect.stringContaining('The options were checked against the contact limits as they were then.') });
     expect(listed({ changed: ['supervision'] }).limits.at(-1)).toEqual({ text: 'Set or ended since this list was made: Supervision the coach requires.' });
   });
   test('a limit of 0 is 0, and heat alone brings the line that the app cannot check it', () => {
