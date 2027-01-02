@@ -332,6 +332,23 @@ describe('the press', () => {
       limitRows: rowsOf(later), shownAsPassed: [], confirmations: expect.arrayContaining([{ limit: STAGE, answer: 'confirmed' }, { limit: HEAT, answer: 'fits' }, { limit: DAYS, answer: 'confirmed' }]) }));
   });
 
+  test('what the route asked about one limit is still asked, and answered, when another one is set', async () => {
+    const rows = { [HEAT]: 'h1' };
+    await giving(list(rows, { athleteIsMinor: true }), { limitRows: rowsOf(rows) });
+    await tap(PRESS);
+    await last().reply(409, toConfirm({ limitRows: rowsOf(rows), toAnswer: [HEAT] }));
+    await last().reply(200, list(rows, { athleteIsMinor: true }));
+    await tick('It fits');
+    await tap(PRESS);
+    const now = { ...rows, [STAGE]: 'row-1' };
+    await last().reply(409, toConfirm({ limitRows: rowsOf(now), changed: [STAGE] }));
+    await last().reply(200, list(now, { athleteIsMinor: true }));
+    expect((screen.getByLabelText('It fits') as HTMLInputElement).checked).toBe(true);
+    await tick(SEEN);
+    await tap(PRESS);
+    expect(last().body.confirmations).toEqual([{ limit: HEAT, answer: 'fits' }, { limit: STAGE, answer: 'confirmed' }]);
+  });
+
   test('what was asked about a limit is not asked of the next one that is set', async () => {
     const rows = { [STAGE]: 'row-1' };
     await giving(list(rows, { athleteIsMinor: true }), { limitRows: rowsOf(rows) });
