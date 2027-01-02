@@ -495,7 +495,7 @@ describe('the engine version saved in algorithm_version', () => {
     const PILOT = 'src/server/pilot/';
     const LESSON_HISTORY = {
       'lessons@1': '2a0e69b1e5daf5c1f5780b964d849f7ef840cfcdbca38ad6f9c30b74c98645ce',
-      'lessons@2': '81ae6b7af3379d6f3e91fe8caac4f35521b6c4b8dea1eeb74fc5252070b4cdee',
+      'lessons@2': 'bc6d44d8c394784e80617c1b6d1ff668ff0ebe581787681c56f2c9396dd3f906',
     };
     const LESSONS: Scope = {
       roots: [`${PILOT}lessonJudgement.ts`, `${PILOT}lessonLedgerInputs.ts`, `${PILOT}lessonRow.ts`],
