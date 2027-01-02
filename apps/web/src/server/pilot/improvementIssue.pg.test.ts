@@ -197,7 +197,7 @@ async function call(route: keyof typeof routes, person: Person | null, body: unk
   return { status: response.status, cache: response.headers.get('cache-control'), body: await response.json() as Body };
 }
 /** What a page sends to give this acceptance out. */
-const ask = (of: Accepted, by: Person = 'coach', over: Body = {}): Body => ({ made_by_account_id: accountOf(by), acceptanceId: of.id, limitRows: of.rows, confirmations: [], ...over });
+const ask = (of: Accepted, by: Person = 'coach', over: Body = {}): Body => ({ made_by_account_id: accountOf(by), acceptanceId: of.id, limitRows: of.rows, confirmations: [], shownAsPassed: [], ...over });
 const give = (of: Accepted, over: Body = {}, by: Person = 'coach') => call('issue', by, ask(of, by, over));
 const NO_STORE = 'private, no-store';
 const NOT_FOUND = { status: 404, cache: NO_STORE, body: { error: 'Not found' } };
@@ -508,6 +508,9 @@ describe('who may, and what is asked', () => {
     for (const limitRows of [undefined, null, {}, four, { ...of.rows, other: 'not_set' }, { ...of.rows, supervision: 3 }]) {
       expect(await nothingWritten(() => give(of, { limitRows }))).toEqual(refused(400, 'IMPROVEMENT_OPTION_LIMITS_INVALID'));
     }
+    for (const shownAsPassed of [undefined, null, 'supervision', {}, ['other'], [null]]) {
+      expect([shownAsPassed, await nothingWritten(() => give(of, { shownAsPassed }))]).toEqual([shownAsPassed, refused(400, 'IMPROVEMENT_ISSUE_SHOWN_AS_PASSED_INVALID')]);
+    }
     for (const confirmations of [undefined, null, {}, [null], [{ limit: 'supervision' }], [{ limit: 'supervision', answer: 'yes' }], [{ limit: 'highest_allowed_stage', answer: 'fits' }],
       [{ limit: 'weight_cut_max_percent_body_weight', answer: 'fits' }], [{ limit: 'other', answer: 'confirmed' }], [{ limit: 'supervision', answer: 'fits', note: 'x' }],
       [{ limit: 'supervision', answer: 'fits' }, { limit: 'supervision', answer: 'does_not_fit' }]]) {
@@ -604,7 +607,7 @@ describe('the drill, as it is now', () => {
     const of = await ofDrill('now-retired');
     await sql(`update pilot.drills set active = false where drill_id = 'g-now-retired'`);
     expect(await nothingWritten(() => give(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_NOT_IN_GYM_DRILLS',
-      'The gym has retired this drill. To give it out, bring it back in the Drill Library first, with Restore. Nothing was given out.'));
+      'The gym has retired this drill. To give it out, bring it back in the Drill Library first, with Restore, and then press Update to newer version if that is there. Nothing was given out.'));
   });
 
   test('a gym that still runs the version before: to adopt this one first', async () => {
@@ -615,7 +618,7 @@ describe('the drill, as it is now', () => {
     const earlier = { option: drillAt('now-behind'), listedFromEarlierWork: { currentVersion: 2 } };
     const [newer, older, oldToo] = [await accepted(athlete, { option: drillAt('now-behind', 'B', 2) }), await accepted(athlete, earlier), await accepted(athlete, earlier)];
     expect(await nothingWritten(() => give(newer))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_NOT_IN_GYM_DRILLS',
-      'The gym runs another version of this drill. To give this one out, adopt it in the Drill Library first. Nothing was given out.'));
+      'The gym runs an older version of this drill. To give this one out, press Update to newer version on it in the Drill Library first. Nothing was given out.'));
     // The version the gym runs, which the list showed beside it, goes out as that version.
     expect(await give(older)).toEqual(issued(older));
     expect((await workOf(athlete)).map((row) => row.drill_id)).toEqual(['g-now-behind']);
@@ -636,6 +639,22 @@ describe('the drill, as it is now', () => {
     await sql(`update pilot.drills set active = true where drill_id = 'g-hidden'`);
     expect(await give(of)).toEqual(issued(of));
     expect((await workOf(athlete)).map((row) => row.drill_id)).toEqual(['g-hidden']);
+  });
+
+  test('a drill hidden since it was accepted: given out while the gym runs it, and not once the library has a newer version', async () => {
+    const hiddenLater = Object.keys(PARKED_DRILL_LINEAGES)[1];
+    await addDrill(hiddenLater);
+    await addGymDrill('g-hidden-later', hiddenLater);
+    const listedFromEarlierWork = { currentVersion: null };
+    const one = await accepted(await addAthlete('ath-is-hidden-1'), { option: drillAt(hiddenLater), listedFromEarlierWork });
+    const two = await accepted(await addAthlete('ath-is-hidden-2'), { option: drillAt(hiddenLater), listedFromEarlierWork });
+    // As a list made before it was hidden holds it: with its version in use. Which drills are hidden is in the code, so the lists are changed here.
+    await sql('set session_replication_role = replica');
+    await sql(`update pilot.improvement_drafts set list = jsonb_set(list, array['options', (jsonb_array_length(list->'options') - 1)::text, 'currentVersion'], '1') where row_id = any($1::uuid[])`, [[one.draftId, two.draftId]]);
+    await sql('set session_replication_role = origin');
+    expect(await give(one)).toEqual(issued(one));
+    await addDrill(hiddenLater, { version: 2 });
+    expect(await nothingWritten(() => give(two))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_REPLACED', 'This drill has been changed or withdrawn since it was accepted. Nothing was given out. Ask for a new list.'));
   });
 
   test('a level that is not there any more, and a drill with no cue', async () => {
@@ -682,6 +701,15 @@ describe('a workout', () => {
     expect([audited.length, audited.filter((row) => row.includes(of.id) || row.includes(of.draftId))]).toEqual([1, []]);
   });
 
+  test("today's own audit rows name the person and the role they hold here", async () => {
+    const { of } = await ofWorkout('roles', await toBringIn('wr'), { by: 'organization admin' });
+    const before = (await sql('select coalesce(max(audit_id), 0)::text as at from pilot.audit_events'))[0].at;
+    expect((await give(of, {}, 'organization admin')).status).toBe(201);
+    // The drill brought in, the one brought up, and the workout.
+    expect(await sql('select distinct entity_type, actor_account_id, actor_role from pilot.audit_events where audit_id > $1::bigint order by 1', [before]))
+      .toEqual(['drill', 'workout_template_issue'].map((entity_type) => ({ entity_type, actor_account_id: accountOf('organization admin'), actor_role: 'organization_admin' })));
+  });
+
   /** A drill today's button can adopt: with a cue and a stop rule. */
   async function addReady(lineage: string, version = 1): Promise<string> {
     const id = await addDrill(lineage, { version, cue: 'Hands home' });
@@ -696,6 +724,14 @@ describe('a workout', () => {
     await addReady(`${name}-behind`, 2);
     return [['jab', 'A'], [`${name}-new`, 'B'], [`${name}-behind-v2`, 'B']];
   }
+
+  test('past a limit the list showed: not asked again', async () => {
+    await addWorkout('t-past', [['jab', 'B', 'conditioned']]);
+    const athlete = await addAthlete('ath-is-t-past');
+    await setCap(athlete, 'light_technical', null);
+    const of = await accepted(athlete, { option: workoutAt('t-past') });
+    expect(await give(of)).toEqual(workoutIssued(of, 1));
+  });
 
   test('a drill the gym has not adopted, and one it runs at the version before, are brought in as today\'s button does, and the answer names them', async () => {
     const { of, athlete } = await ofWorkout('brings', await toBringIn('w'));
@@ -756,8 +792,12 @@ describe('a workout', () => {
     await restrict(athlete);
     await setCap(athlete, 'none', null);
     expect(await nothingWritten(() => give(of))).toEqual(expect.objectContaining({ status: 403, body: expect.objectContaining({ code: 'MEDICAL_RESTRICTION' }) }));
-    const other = await accepted(await addAthlete(`ath-is-t-${name}-other`), { option: workoutAt(`t-${name}`) });
-    expect(await give(other)).toEqual(workoutIssued(other, 2, { app_notes: { notes: expect.arrayContaining([expect.objectContaining({ key: 'no_current_physical' })]), unchecked: expect.any(Array) } }));
+    const another = await addAthlete(`ath-is-t-${name}-other`);
+    const other = await accepted(another, { option: workoutAt(`t-${name}`) });
+    const answer = await give(other);
+    expect(answer).toEqual(workoutIssued(other, 2, { app_notes: { notes: expect.arrayContaining([expect.objectContaining({ key: 'no_current_physical' })]), unchecked: expect.any(Array) } }));
+    // Each note is kept as shown with this workout.
+    expect(await sql('select distinct source_kind, source_id from pilot.app_note_events where athlete_id = $1', [another])).toEqual([{ source_kind: 'workout_issue', source_id: answer.body.workoutIssueId }]);
   });
 
   test('below sparring a restricted athlete gets it, with the restriction said and no app notes; and a changed limit is asked for first', async () => {
@@ -766,7 +806,7 @@ describe('a workout', () => {
     const cap = await setCap(athlete, 'none', null);
     const asked = await nothingWritten(() => give(of));
     expect(asked).toEqual(toConfirm({ changed: ['highest_allowed_stage'], pastLimits: [expect.objectContaining({ limit: 'highest_allowed_stage' })] }));
-    const sure = { limitRows: asked.body.limitRows, confirmations: [{ limit: 'highest_allowed_stage', answer: 'confirmed' }] };
+    const sure = { limitRows: asked.body.limitRows, confirmations: [{ limit: 'highest_allowed_stage', answer: 'confirmed' }], shownAsPassed: ['highest_allowed_stage'] };
     expect(await give(of, sure)).toEqual(workoutIssued(of, 1, { medical_restriction_note: expect.any(Object) }));
     expect(await linkOf(of)).toEqual([expect.objectContaining({ limit_rows: expect.objectContaining({ highest_allowed_stage: cap }), confirmations: sure.confirmations })]);
   });
@@ -941,7 +981,38 @@ describe('the limits, as they are now', () => {
     const cap = await setCap(athlete, 'none', null);
     const now = { ...of.rows, [STAGE]: cap };
     expect(await nothingWritten(() => give(of))).toEqual(toConfirm({ limitRows: now, changed: [STAGE], pastLimits: [{ limit: STAGE, limitId: cap, highestAllowedStage: 'none', optionLevel: 'conditioned' }] }));
-    expect(await give(of, { limitRows: now, confirmations: [say(STAGE)] })).toEqual(issued(of));
+    expect(await give(of, { limitRows: now, confirmations: [say(STAGE)], shownAsPassed: [STAGE] })).toEqual(issued(of));
+  });
+
+  test('having seen that a limit changed is not having seen that the option passes it', async () => {
+    const athlete = await addAthlete('ath-is-seen-not-past');
+    await addDrill('seen', { levels: [['B', 'open_sparring']] });
+    await addGymDrill('g-seen', 'seen');
+    await setCap(athlete, 'open_sparring', 3);
+    const of = await accepted(athlete, { option: drillAt('seen') });
+    const cap = await setCap(athlete, 'open_sparring', 1);
+    const now = { ...of.rows, [STAGE]: cap, [DAYS]: cap };
+    expect(await nothingWritten(() => give(of))).toEqual(toConfirm({ limitRows: now, changed: [STAGE, DAYS] }));
+    // A hard day is logged before the coach answers: now the option passes the new number too, which nobody has said.
+    await addHardDay(athlete);
+    const seen = { limitRows: now, confirmations: [say(STAGE), say(DAYS)] };
+    expect(await nothingWritten(() => give(of, seen))).toEqual(toConfirm({ limitRows: now, pastLimits: [{ limit: DAYS, limitId: cap, most: 1 }] }));
+    expect((await give(of, { ...seen, shownAsPassed: [DAYS] })).status).toBe(201);
+  });
+
+  test('a coach who was shown older limits than the ones in force: each is named, with what the option passes, though another coach had seen them', async () => {
+    const athlete = 'ath-is-older';
+    await addMinor(athlete);
+    const old = await accepted(athlete, { confirmations: FITS });
+    const [heat, cap] = [await setHeat(athlete, 5), await setCap(athlete, 'light_technical', null)];
+    const of = await accepted(athlete, { confirmations: [...FITS], by: 'next coach' });
+    expect(of.rows).toEqual({ ...old.rows, [HEAT]: heat, [STAGE]: cap });
+    const asks = toConfirm({ limitRows: of.rows, changed: [HEAT, STAGE], pastLimits: [{ limit: STAGE, limitId: cap, highestAllowedStage: 'light_technical', optionLevel: 'conditioned' }], toAnswer: [HEAT] });
+    expect(await nothingWritten(() => give(of, { limitRows: old.rows }))).toEqual(asks);
+    expect(await nothingWritten(() => give(of, { limitRows: old.rows, confirmations: [say(HEAT, 'fits'), say(STAGE)], shownAsPassed: [STAGE] }))).toEqual(asks);
+    // Shown the ones in force: what was said at the acceptance stands.
+    expect(await give(of)).toEqual(issued(of));
+    expect(await confirmed(of)).toEqual([{ limit_rows: of.rows, confirmations: [] }]);
   });
 
   test('past the 7-day number only now, by a hard day logged since: asked, with no limit changed', async () => {
@@ -952,7 +1023,7 @@ describe('the limits, as they are now', () => {
     const of = await accepted(athlete, { option: drillAt('days') });
     await addHardDay(athlete);
     expect(await nothingWritten(() => give(of))).toEqual(toConfirm({ limitRows: of.rows, pastLimits: [{ limit: DAYS, limitId: cap, most: 1 }] }));
-    expect((await give(of, { confirmations: [say(DAYS)] })).status).toBe(201);
+    expect((await give(of, { confirmations: [say(DAYS)], shownAsPassed: [DAYS] })).status).toBe(201);
     expect(await confirmed(of)).toEqual([{ limit_rows: of.rows, confirmations: [say(DAYS)] }]);
   });
 
@@ -980,6 +1051,15 @@ describe('the limits, as they are now', () => {
     expect(await nothingWritten(() => give(of))).toEqual(toConfirm({ limitRows: of.rows, toAnswer: [HEAT, 'supervision'], noSevenDayNumber: true }));
     expect((await give(of, { confirmations: [...FITS, say(DAYS)] })).status).toBe(201);
     expect(await confirmed(of)).toEqual([{ limit_rows: of.rows, confirmations: [...FITS, say(DAYS)] }]);
+  });
+
+  test.each(['athlete_contact_caps', 'athlete_minor_limits'])('a limit that cannot be read (%s): try again, never that it changed', async (table) => {
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const of = await accepted(await addAthlete(`ath-is-unread-${table}`));
+    expect(await whileAway(table, () => give(of))).toEqual(refused(409, 'IMPROVEMENT_DRAFT_TRY_AGAIN', 'Something could not be read just now. Nothing was saved. Try again.'));
+    log.mockRestore();
+    expect(await linkOf(of)).toEqual([]);
+    expect(await give(of)).toEqual(issued(of));
   });
 
   test('a minor whose limit is gone: the answer is what is missing, whatever is confirmed', async () => {
@@ -1235,7 +1315,7 @@ describe('the final purge', () => {
         await waiting('%delete from pilot.athletes%');
         return pilotDb.withTransaction(run);
       });
-      const giving = issues.issueImprovementOption(actorOf('coach'), { acceptanceId: of.id, limitRows: of.rows, confirmations: [] }).then((value) => value, (error: { code?: string }) => error.code);
+      const giving = issues.issueImprovementOption(actorOf('coach'), { acceptanceId: of.id, limitRows: of.rows, confirmations: [], shownAsPassed: [] }).then((value) => value, (error: { code?: string }) => error.code);
       await waiting(ON.acceptance);
       if (which === 'ended') await sql(`select pg_cancel_backend(pid) from pg_stat_activity where datname = $1 and wait_event_type = 'Lock' and query like '%delete from pilot.athletes%'`, [DB_NAME]);
       else await holder.query('commit');

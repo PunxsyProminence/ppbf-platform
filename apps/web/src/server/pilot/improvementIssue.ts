@@ -12,9 +12,11 @@
  * transaction, and in it after everything that may have waited. What is not there and what is not theirs: one answer.
  *
  * READ AGAIN. After the locks of section 7.2, in its order (improvementOutcomes.ts lockOption): the version, whether the gym
- * runs it, the level, the athlete's medical restrictions and every limit. What the coach was shown and answered when they
- * accepted still counts while that limit's row is the same. A limit set, changed or ended since, or one the option passes
- * only now, comes back with nothing written, and the same request with the coach's answers gives the work out. Being past a
+ * runs it, the level, the athlete's medical restrictions and every limit. What was shown and answered at the acceptance still
+ * counts, for whoever gives it out, while that limit's row is the same. A limit set, changed or ended since the acceptance,
+ * or that this request says was shown as another row, or one the option passes only now, comes back with nothing written,
+ * and the same request with the coach's answers gives the work out. Seeing that a limit changed is not seeing that the
+ * option passes it: the request says which it was shown as passed. Being past a
  * limit refuses nothing (OD-2026-10-10-004, ruling 2). A medical restriction does (medicalRestrictions.ts), at a sparring
  * level of the drill or of the level.
  *
@@ -31,7 +33,7 @@ import type { ActorIdentity } from './access';
 import type { PilotRole } from './contracts';
 import { issueCoachCard } from './coachCards';
 import { queryOne, readOnClient, withTransaction } from './db';
-import { ConflictError } from './errors';
+import { ConflictError, ValidationError } from './errors';
 import { hidden, limitRowsOf, reaches } from './improvementDrafts';
 import { gatherOptionKey, type GymStanding, type OptionIdentity } from './improvementGather';
 import {
@@ -54,6 +56,8 @@ export interface IssueOptionRequest {
   limitRows: LimitRows;
   /** Heat and supervision, for a minor: fits or does_not_fit. Anything else that changed, or that the option passes: confirmed. */
   confirmations: Answer[];
+  /** The limits the coach was shown this option passes, in the last `to_confirm` answer; none at first. */
+  shownAsPassed: LimitName[];
 }
 
 export type IssueAnswer =
@@ -102,11 +106,11 @@ const SEVEN_DAYS = 'max_hard_open_sessions_per_7_days';
 const refused = (why: string, code: string) => new ConflictError(`${why} Nothing was given out.`, code);
 const ASK_AGAIN = ' Ask for a new list.';
 const gone = (why: string, code: string) => new ConflictError(`${why} Nothing was given out.${ASK_AGAIN}`, code);
-/** The gym does not run this version: where a coach makes it so, by the button's own word. */
+/** The gym does not run this version: where a coach makes it so, by the buttons' own words. */
 const NOT_RUN: Readonly<Record<Exclude<GymStanding, 'runs_this_version' | 'cannot_be_picked'>, string>> = {
   not_in_gym_drills_yet: "This drill is not in the gym's own drills yet. To give it out, adopt it in the Drill Library first, with Promote.",
-  runs_another_version: 'The gym runs another version of this drill. To give this one out, adopt it in the Drill Library first.',
-  retired_by_gym: 'The gym has retired this drill. To give it out, bring it back in the Drill Library first, with Restore.',
+  runs_another_version: 'The gym runs an older version of this drill. To give this one out, press Update to newer version on it in the Drill Library first.',
+  retired_by_gym: 'The gym has retired this drill. To give it out, bring it back in the Drill Library first, with Restore, and then press Update to newer version if that is there.',
 };
 
 /** The gym's own drill to assign; throws when the option is not what was accepted any more, or the gym does not run it. */
@@ -116,8 +120,9 @@ function drillToGiveOut(list: StoredList, option: OptionIdentity, today: OptionT
   const nowHidden = isHidden(option.lineage);
   // A hidden drill the gym runs can be given out, as from today's own button (parkedDrills.ts).
   if (nowHidden && !today?.gymDrillId) throw gone('This drill is hidden in the app for now.', 'IMPROVEMENT_ISSUE_DRILL_HIDDEN');
+  // The version in use then and now. A list keeps none for a drill that was hidden when it was made, so while it is hidden nothing can be compared.
   const versionThen = listed ? listed.currentVersion : option.version;
-  if (!today || (!nowHidden && today.currentVersion !== versionThen)) {
+  if (!today || (today.newestVersion !== versionThen && !(nowHidden && versionThen === null))) {
     throw gone('This drill has been changed or withdrawn since it was accepted.', 'IMPROVEMENT_ISSUE_REPLACED');
   }
   const level = optionContactLevel(today.contact);
@@ -144,8 +149,11 @@ const toLock = (facts: OptionToday | null) => ({ lineages: lineagesOf(facts), br
 
 /** Gives the accepted option out, once. The same acceptance again returns the work it has, and writes nothing. */
 export async function issueImprovementOption(actor: ActorIdentity, request: IssueOptionRequest): Promise<IssueAnswer> {
-  onlyThese(request, ['acceptanceId', 'limitRows', 'confirmations']);
+  onlyThese(request, ['acceptanceId', 'limitRows', 'confirmations', 'shownAsPassed']);
   assertLimitAnswers(request.limitRows, request.confirmations, ALLOWED);
+  if (!Array.isArray(request.shownAsPassed) || request.shownAsPassed.some((name) => !LIMIT_NAMES.includes(name))) {
+    throw new ValidationError('Send the limits the coach was shown that this option passes.', 'IMPROVEMENT_ISSUE_SHOWN_AS_PASSED_INVALID');
+  }
   const acceptanceId = draftIdOf(request.acceptanceId);
   const org = actor.organizationId;
   const asked = await queryOne<{ athlete_id: string }>(`select athlete_id ${ACCEPTANCE}`, [org, acceptanceId]);
@@ -209,10 +217,13 @@ export async function issueImprovementOption(actor: ActorIdentity, request: Issu
     await client.query('select 1');
     const limitRows = limitRowsOf(reading);
     const changed = LIMIT_NAMES.filter((name) => acceptance.limit_rows[name] !== limitRows[name]);
+    // Another row than this coach was shown: nothing about that limit counts until they have seen the one in force.
+    const notSeen = LIMIT_NAMES.filter((name) => request.limitRows[name] !== limitRows[name]);
     // An answer is for the row the coach saw: this request's for the rows it names, the acceptance's for one that is still in force.
-    const answers = request.confirmations.filter(({ limit }) => request.limitRows[limit] === limitRows[limit]);
+    const answers = request.confirmations.filter(({ limit }) => !notSeen.includes(limit));
     const answered = (limit: LimitName) => answers.some((c) => c.limit === limit);
-    const before = acceptance.confirmations.filter(({ limit }) => !changed.includes(limit) && !answered(limit));
+    const stands = (limit: LimitName) => !changed.includes(limit) && !notSeen.includes(limit);
+    const before = acceptance.confirmations.filter(({ limit }) => stands(limit) && !answered(limit));
     const contact = (today as OptionToday).contact;
     const checked = checkImprovementLimits({
       reading: reading.reading, hardOpenDaysIn7: reading.hardOpenDaysIn7, options: [contact],
@@ -221,14 +232,14 @@ export async function issueImprovementOption(actor: ActorIdentity, request: Issu
     });
     if (checked.kind === 'stopped') return { kind: 'stopped', stop: checked };
     const limits = checked.options[0];
-    const shown = (limit: LimitName) => answered(limit) || before.some((c) => c.limit === limit)
-      || (limitRows[limit] === list.limit_rows[limit] && listedPast.includes(limit));
+    const shown = (limit: LimitName) => answers.some((c) => c.limit === limit && (c.answer === 'does_not_fit' || request.shownAsPassed.includes(limit)))
+      || before.some((c) => c.limit === limit) || (stands(limit) && limitRows[limit] === list.limit_rows[limit] && listedPast.includes(limit));
     const noNumber = limits.notOrdered.some((why) => why.reason === 'no_7_day_number');
     const open = {
-      changed: changed.filter((limit) => !answered(limit)),
+      changed: LIMIT_NAMES.filter((limit) => !stands(limit) && !answered(limit)),
       pastLimits: limits.pastLimits.filter((past) => !shown(past.limit)),
       toAnswer: checked.athleteIsMinor ? limits.toConfirm.map((ask) => ask.limit) : [],
-      noSevenDayNumber: noNumber && !answered(SEVEN_DAYS) && !(acceptance.without_7_day_number && !changed.includes(SEVEN_DAYS)),
+      noSevenDayNumber: noNumber && !answered(SEVEN_DAYS) && !(acceptance.without_7_day_number && stands(SEVEN_DAYS)),
     };
     if (open.changed.length + open.pastLimits.length + open.toAnswer.length > 0 || open.noSevenDayNumber) return { kind: 'to_confirm', limitRows, ...open };
 
