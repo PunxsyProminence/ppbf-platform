@@ -117,10 +117,10 @@ job('AT7', async (walk) => {
   });
 
   await step('the saved note is for this athlete and from this coach', async () => {
-    const rows = await sql<{ athlete_id: string }>(
-      `select athlete_id from pilot.coach_observations o where strpos(to_jsonb(o)::text, $1) > 0`, [words],
+    const rows = await sql<{ athlete_id: string; coach_account_id: string }>(
+      `select athlete_id, coach_account_id from pilot.coach_observations o where strpos(to_jsonb(o)::text, $1) > 0`, [words],
     );
-    expect(rows).toEqual([{ athlete_id: athlete.athleteId }]);
+    expect(rows).toEqual([{ athlete_id: athlete.athleteId, coach_account_id: coach.accountId }]);
   });
 });
 

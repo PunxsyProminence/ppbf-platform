@@ -3,7 +3,8 @@ import type { Page } from '@playwright/test';
 import { aMoment, expect, job, leavesSignIn, step } from './walk';
 import { sql } from './offlineCopy';
 import { emailedSignInLink, ending, gymDay, makeAthlete, makeClassToday, makeCoach, makeParent, ORG, PASSWORD } from './people';
-import { makeChildRecords } from './people.office';
+import { recordsRestriction } from './people.coach';
+import { makeChildRecords, parentTabs } from './people.office';
 
 /* PA: a parent, on a phone. */
 
@@ -52,7 +53,7 @@ job('PA1', async (walk) => {
   });
 
   walk.cannotTestHere(
-    'The invite and sign-in link were opened straight from the database: the offline copy sends no email.',
+    'No invite was made or accepted in this job: the walk wrote the account, its link to the child and the sign-in link into the database, because the offline copy sends no email. The invite itself is walked in AD4.',
     'that the invite email and the sign-in link email arrive at a real address, and that the link in them opens this app.',
   );
 });
@@ -70,17 +71,13 @@ job('PA2', async (walk) => {
   await expect(page.getByRole('heading', { name: /parent hub/i })).toBeVisible();
 
   // What of this family's own each tab must show. Nothing of the other family may show on any of them.
-  const own: Record<string, readonly string[]> = {
-    Overview: [mine.name], 'Parent Floor': [my.task], Observations: [my.seen], 'Family Goals': [my.familyGoal],
-    Messages: [mine.name, my.note], Attendance: [my.classTitle], Progress: [my.goal, '1 on record'],
-  };
+  const own = parentTabs(mine, my);
   const others = [theirs.name, other.classTitle, other.note, other.goal, other.task, other.seen, other.familyGoal];
-  for (const tab of ['Overview', 'Parent Floor', 'Assignments', 'Observations', 'Family Goals', 'Messages', 'Attendance', 'Progress', 'Resources', 'SHADOW Intel']) {
+  for (const [tab, texts] of Object.entries(own)) {
     await step(`the ${tab} tab shows my child and not the other family's`, async () => {
       await page.getByRole('button', { name: new RegExp(`^${tab}$`, 'i') }).and(page.locator('[aria-pressed]')).click();
-      for (const text of own[tab] ?? []) await expect(page.locator('body')).toContainText(text);
-      await page.waitForLoadState('networkidle');
-      await expect(page.getByText(/^(reading|loading your)/i)).toHaveCount(0);
+      for (const text of texts) await expect(page.locator('body')).toContainText(text);
+      await walk.answered(page);
       for (const text of others) await expect(page.locator('body')).not.toContainText(text);
     });
   }
@@ -235,6 +232,10 @@ job('PA5', async (walk) => {
      values ($1, $2, $3, 'general', 'Made-up Guardian', 'guardian', now(), 'walk-1', 'signed')`,
     [ORG, randomUUID(), child.athleteId],
   );
+  await step('the coach records a medical restriction for the child', async () => {
+    await recordsRestriction(await walk.signIn(coach), child.name);
+  });
+
   const page = await walk.signIn(parent);
 
   await step('go from the parent hub to the safety page', async () => {
@@ -246,6 +247,17 @@ job('PA5', async (walk) => {
   await step('read the hold in plain words', async () => {
     await expect(card).toContainText(why);
     await walk.shot(page, 'safety page');
+  });
+
+  await step('read the medical restriction and what it stops', async () => {
+    await expect(card.getByRole('heading', { name: /medical restriction on file/i })).toBeVisible();
+    await expect(card).toContainText(/no sparring until .*\d{4} has passed/i);
+  });
+
+  await step('read where the child stands on the safety checks', async () => {
+    const checks = card.getByText(/^safety checks$/i).locator('..');
+    await expect(checks.getByText(/^active training hold$/i).locator('..')).toContainText('▲Training hold');
+    walk.note('the only row under "Safety checks" is the training hold: the app sends a parent no other check of this gym (parent/safety/route.ts)');
   });
 
   await step('read the waivers: one signed, others missing', async () => {

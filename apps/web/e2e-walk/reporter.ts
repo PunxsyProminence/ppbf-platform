@@ -9,8 +9,8 @@ import { gymDay } from './people';
 /* Prints the walk list: one line per job, the failures on top, and writes the same list as Markdown for the
    nightly run's summary. */
 
-type Result = 'FAIL' | 'NOT WRITTEN YET' | 'CANNOT TEST HERE' | 'PASS';
-const ORDER: readonly Result[] = ['FAIL', 'NOT WRITTEN YET', 'CANNOT TEST HERE', 'PASS'];
+type Result = 'FAIL' | 'DID NOT RUN' | 'CANNOT TEST HERE' | 'PASS';
+const ORDER: readonly Result[] = ['FAIL', 'DID NOT RUN', 'CANNOT TEST HERE', 'PASS'];
 
 interface Line {
   readonly id: string;
@@ -69,10 +69,10 @@ export default class WalkList implements Reporter {
   async onEnd(): Promise<{ status: 'passed' | 'failed' }> {
     const asked = (process.env.WALK_JOBS ?? '').split(',').filter(Boolean);
     const list: Line[] = JOBS.filter((one) => asked.length === 0 || asked.includes(one.id)).map((one) => this.lines.get(one.id) ?? {
-      id: one.id, title: one.title, first: one.first === true, result: 'NOT WRITTEN YET', why: '', shots: [],
+      id: one.id, title: one.title, first: one.first === true, result: 'DID NOT RUN', why: '', shots: [],
     });
     list.sort((a, b) => ORDER.indexOf(a.result) - ORDER.indexOf(b.result) || Number(b.first) - Number(a.first));
-    const walked = list.filter((line) => line.result !== 'NOT WRITTEN YET' && IS_ONE_OF_THE_37(line.id)).length;
+    const walked = list.filter((line) => line.result !== 'DID NOT RUN' && IS_ONE_OF_THE_37(line.id)).length;
     const count = (result: Result) => list.filter((line) => line.result === result).length;
     const heading = `WALK LIST ${gymDay()}: ${walked} of 37`;
     const totals = ORDER.map((result) => `${count(result)} ${result}`).join(', ');
@@ -92,6 +92,6 @@ export default class WalkList implements Reporter {
       ...list.map((line) => `| ${line.result} | ${line.id}${line.first ? ' *' : ''} | ${cell(line.title)} | ${cell(line.why)} | ${line.shots.join('<br>')} |`),
       ...this.outside.map((problem) => `\nOutside any job: ${cell(problem)}`), '',
     ].join('\n'));
-    return { status: count('FAIL') > 0 || this.outside.length > 0 ? 'failed' : 'passed' };
+    return { status: count('FAIL') + count('DID NOT RUN') + this.outside.length > 0 ? 'failed' : 'passed' };
   }
 }

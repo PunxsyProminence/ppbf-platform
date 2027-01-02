@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test as base, type Browser, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
+import { expect, test as base, type Browser, type BrowserContext, type Page, type Request, type TestInfo } from '@playwright/test';
 import { CANNOT, JOBS, NOTE, SHOT } from './jobs';
 import { appUrl, closeDatabase, OUT_DIR, sql } from './offlineCopy';
 import { makeAdmin, microsoftSession, PASSWORD, PIN, type Person } from './people';
@@ -22,6 +22,8 @@ interface Window {
   readonly label: string;
   readonly context: BrowserContext;
   readonly page: Page;
+  /** What the page has asked the app and has no answer to yet. */
+  readonly asked: ReadonlySet<Request>;
 }
 
 export class Walk {
@@ -35,6 +37,12 @@ export class Walk {
   async openWindow(label: string, size = PHONE): Promise<Page> {
     const context = await this.browser.newContext({ viewport: size, timezoneId: 'America/New_York', locale: 'en-US' });
     const page = await context.newPage();
+    const asked = new Set<Request>();
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname.startsWith('/api/')) asked.add(request);
+    });
+    page.on('requestfinished', (request) => asked.delete(request));
+    page.on('requestfailed', (request) => asked.delete(request));
     page.on('crash', () => this.broken.push(`${label}: the browser page crashed`));
     page.on('response', (response) => {
       const { pathname } = new URL(response.url());
@@ -42,8 +50,22 @@ export class Walk {
       this.note(`${label}: the server answered ${response.status()} to ${response.request().method()} ${pathname}`);
     });
     page.on('pageerror', (error) => this.note(`${label}: an error in the page: ${error.message.split('\n')[0]}`));
-    this.windows.push({ label, context, page });
+    this.windows.push({ label, context, page, asked });
     return page;
+  }
+
+  /** Waits until the app has answered everything the page asked and the page says nothing of loading, and it stays so for a moment. After a tap
+      `networkidle` is no help: it is true already, before the tap's own questions go out. */
+  async answered(page: Page): Promise<void> {
+    const asked = this.windows.find((one) => one.page === page)?.asked;
+    if (!asked) throw new Error('this page was not opened by the walk');
+    const busy = page.locator('.working').or(page.getByText(/^(loading|checking|reading)\b.*(…|\.{3})$/i));
+    const until = Date.now() + 30_000;
+    for (let quiet = 0; quiet < 4;) {
+      if (Date.now() > until) throw new Error(`still loading after 30 seconds: ${[...asked].map((one) => new URL(one.url()).pathname).join(', ') || await busy.first().innerText()}`);
+      await page.waitForTimeout(200);
+      quiet = asked.size === 0 && await busy.count() === 0 ? quiet + 1 : 0;
+    }
   }
 
   /** A new window with this person signed in through the real sign-in page. */

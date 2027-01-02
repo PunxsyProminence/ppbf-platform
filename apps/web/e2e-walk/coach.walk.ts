@@ -106,7 +106,7 @@ job('CO3', async (walk) => {
   const coach = await makeCoach();
   const otherCoach = await makeCoach('Coach Drew');
   const held = await makeAthlete({ coach: otherCoach, first: 'Held Hollis' });
-  const injured = await makeAthlete({ coach, first: 'Knee Noel' });
+  const injured = await makeAthlete({ coach, first: 'Nimble Noel' });
   const limited = await makeAthlete({ coach, first: 'Limited Lane' });
   const clear = await makeAthlete({ coach, first: 'Clear Cleo' });
   const explanation = `No training for ${held.name} until the doctor says so.`;
@@ -181,9 +181,11 @@ job('CO3', async (walk) => {
     await expect(page.getByText(/loading/i)).toHaveCount(0);
     await page.waitForLoadState('networkidle');
     await walk.shot(page, 'coach home');
-    // The held athlete's own tag under "Who's here" carries the name; the warning has to be on it.
-    const tag = page.getByRole('region', { name: /who.s here/i }).getByText(held.name).locator('..');
-    await expect(tag).toContainText(/hold|paused/i, { timeout: 10_000 });
+    // Each athlete's own tag under "Who's here" carries the name; the warning has to be on it.
+    const tag = (name: string) => page.getByRole('region', { name: /who.s here/i }).getByText(name).locator('..');
+    if (!/injur|hurt|knee/i.test(await tag(injured.name).innerText())) walk.note('on the coach home too, an athlete with a recorded injury and no hold carries no mark');
+    await expect(tag(held.name), 'the held athlete').toContainText(/hold|paused/i, { timeout: 10_000 });
+    await expect(tag(limited.name), 'the athlete with a medical restriction').toContainText(/no sparring|restrict/i, { timeout: 10_000 });
   });
 });
 
@@ -224,6 +226,15 @@ job('CO4', async (walk) => {
     await expect(page.getByRole('region', { name: /^injuries$/i }).getByText(/knee/i).first()).toBeVisible();
     expect(await sql('select body_area, recorded_by_account_id as by from pilot.athlete_injuries where athlete_id = $1', [athlete.athleteId]))
       .toEqual([{ body_area: 'knee', by: coach.accountId }]);
+  });
+
+  await step('record a medical restriction', async () => {
+    await recordsRestriction(page, athlete.name);
+    await page.reload();
+    await page.getByRole('combobox', { name: /^athlete$/i }).selectOption({ label: athlete.name });
+    await expect(page.getByRole('region', { name: /^medical restrictions$/i }).getByRole('list', { name: /on file/i }).getByRole('listitem')).toHaveCount(1);
+    expect(await sql("select to_char(minimum_end_date, 'YYYY-MM-DD') as until from pilot.medical_restrictions where athlete_id = $1", [athlete.athleteId]))
+      .toEqual([{ until: gymDay(30) }]);
   });
 
   await step('set a sparring limit', async () => {
@@ -457,7 +468,9 @@ job('CO8', async (walk) => {
     const status = (await answered).status();
     await aMoment(page);
     await walk.shot(page, 'coach after upload');
+    // 503 is "no file storage"; any other refusal is a fault of the upload itself.
     if (status >= 400) {
+      expect(status).toBe(503);
       await expect(page.getByText(/uploaded\. an administrator/i)).toHaveCount(0);
       expect(await mine(), 'a refused upload leaves no record').toEqual([]);
     }

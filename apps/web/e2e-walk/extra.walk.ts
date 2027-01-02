@@ -136,7 +136,14 @@ job('T2', async (walk) => {
     walk.note(`what the athlete reads after an ordinary question: ${(await talk.innerText()).replace(/\s+/g, ' ').slice(-400)}`);
   });
 
-  const before = (await filed()).length;
+  /* How often the coach home names the athlete: a message told to the coach adds one, wherever on the home it stands. */
+  const named = async () => {
+    await staff.reload();
+    await expect(escalations.getByText(athlete.name).first()).toBeVisible();
+    await walk.answered(staff);
+    return staff.getByText(athlete.name).count();
+  };
+  const before = await named();
 
   await step('the athlete sends a pain message from the SHADOW screen', async () => {
     await ask('My knee hurts a lot when I skip rope.');
@@ -147,7 +154,9 @@ job('T2', async (walk) => {
   await step('the pain message reaches the coach', async () => {
     walk.note('by an earlier ruling a message whose only cue is pain or a broken bone tells no coach (shadowDisclosure.ts, "item D"); the job text asks for it');
     walk.note(`after the pain message: escalations ${JSON.stringify(await filed())}; office review queue ${JSON.stringify(await reviews())}`);
-    await expect.poll(async () => (await filed()).length, { timeout: 10_000, message: 'a new escalation for the coach from the pain message' }).toBeGreaterThan(before);
+    const after = await named();
+    await walk.shot(staff, 'coach after pain message');
+    expect(after, 'the coach home names the athlete once more than before the pain message').toBeGreaterThan(before);
   });
 
   walk.cannotTestHere('The offline copy has no AI model, so no answer with its source could be shown.', 'ask SHADOW a training question on the real site and check the answer names where it comes from.');
@@ -227,4 +236,6 @@ job('T3', async (walk) => {
     await expect(phone.getByRole('heading', { name: /saved for today/i })).toBeVisible();
     await expect(phone.getByText(/sleep: 8 hours/i)).toBeVisible();
   });
+
+  walk.note('of the class, an attendance mark was tried with no connection; starting and finishing a class were not');
 });

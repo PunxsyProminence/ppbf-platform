@@ -578,4 +578,6 @@ job('AD7', async (walk) => {
     await expect(page.getByRole('heading').first()).toBeVisible();
     await expect(page.getByText(review.summary)).toHaveCount(0);
   });
+
+  walk.note('walked: the four queues the job names (feedback, escalations, safety flags, SHADOW reviews); the video, portrait and safety review pages were not');
 });

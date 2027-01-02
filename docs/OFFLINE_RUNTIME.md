@@ -38,7 +38,7 @@ The dependencies must be installed in this checkout with `npm ci`; a
 fresh offline copy, on the real screens, with real server answers only. A job
 that saves something also reads back what was saved. Each ends as one line of a
 list: PASS, FAIL or CANNOT TEST HERE, with the reason and the names of its
-screenshots. A job in `jobs.ts` that did not run is listed NOT WRITTEN YET, so
+screenshots. A job in `jobs.ts` that did not run is listed DID NOT RUN, so
 none goes missing.
 
 ```text

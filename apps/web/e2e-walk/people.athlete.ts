@@ -124,6 +124,17 @@ export async function coachSeesPain(page: Page, athlete: Person, words: string):
   });
 }
 
+/** The sparring log, filled in and sent. Training has to be started first. */
+export async function logsSparring(page: Page, contact: RegExp, notes: string): Promise<void> {
+  await page.goto('/athlete/dashboard/sparring');
+  await page.getByRole('spinbutton', { name: /rounds you finished/i }).fill('3');
+  await page.getByRole('radio', { name: contact }).check();
+  await page.getByRole('spinbutton', { name: /thrown|you threw/i }).first().fill('20');
+  await page.getByRole('spinbutton', { name: /landed|you landed/i }).first().fill('8');
+  await page.getByRole('textbox', { name: /recovery|how|notes|feel/i }).last().fill(notes);
+  await page.getByRole('button', { name: /log this session/i }).click();
+}
+
 /** "How I feel today": the four questions, sleep, and the athlete's own words to their coach. */
 export async function checkInWithNote(page: Page, words: string): Promise<void> {
   const corner = page.getByRole('region', { name: 'My Corner' });

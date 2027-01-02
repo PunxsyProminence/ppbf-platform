@@ -1,8 +1,9 @@
-import type { Page } from '@playwright/test';
 import { aMoment, expect, job, step } from './walk';
 import { sql } from './offlineCopy';
 import { makeAthlete, makeClassToday, makeCoach, makeParent } from './people';
-import { athleteRedeemsCodeAndSignsInLater, checkInWithNote, coachSeesPain, doAssignedDrill, makeAssignedDrill, officeAddsAthlete, reportPain } from './people.athlete';
+import { athleteRedeemsCodeAndSignsInLater, checkInWithNote, coachSeesPain, doAssignedDrill, logsSparring, makeAssignedDrill, officeAddsAthlete, reportPain } from './people.athlete';
+import { recordsRestriction } from './people.coach';
+import { makeChildRecords, parentTabs } from './people.office';
 import { savedCheckInWords, savedPainReportWords } from './readBack';
 
 /* MI: an athlete under 18, on a phone. */
@@ -17,14 +18,12 @@ const PARENT_SCREENS = [
   '/parent/dashboard', '/parent/safety', '/parent/progression-visibility', '/parent/locker', '/parent/development-blocks',
   '/parent/mental-skills', '/parent/video', '/parent/consent', '/schedule',
 ];
-const PARENT_TABS = [/^overview$/i, /^parent floor$/i, /^assignments$/i, /^observations$/i, /^family goals$/i, /^messages$/i, /^attendance$/i, /^progress$/i, /^resources$/i];
-
-const settled = (page: Page) => page.waitForLoadState('networkidle');
 
 job('MI3', async (walk) => {
   const coach = await makeCoach();
   const athlete = await makeAthlete({ coach, minor: true });
   const parent = await makeParent({ children: [athlete] });
+  const tabs = parentTabs(athlete, await makeChildRecords({ child: athlete, coach, parent, word: 'amber' }));
   const tag = athlete.athleteId.slice(-6);
   const checkInWords = `I argued with a friend at school ${tag}`;
   const painWords = `It hurts when I raise my arm ${tag}`;
@@ -52,11 +51,20 @@ job('MI3', async (walk) => {
   /* Everything the server sends the parent's window is read as well as what is drawn. Nothing is changed. */
   const sent: Promise<string>[] = [];
   family.on('response', (response) => {
-    if (response.url().includes('/api/')) sent.push(response.text().catch(() => ''));
+    // 204, 304 and a redirect carry nothing to read.
+    if (!['document', 'fetch', 'xhr'].includes(response.request().resourceType()) || response.status() === 204 || (response.status() >= 300 && response.status() < 400)) return;
+    /* The browser drops some answers when the page moves on, before they can be read here. Such a question is asked
+       again, as the same parent; one that cannot be read then either fails the job. */
+    sent.push(response.text().catch(async () => {
+      expect(response.request().method(), `an answer to ${response.url()} that could not be read`).toBe('GET');
+      const again = await family.request.get(response.url(), { headers: response.request().headers() });
+      expect(again.status(), `${response.url()}, asked again`).toBe(response.status());
+      return again.text();
+    }));
   });
   const drawn: string[] = [];
   const read = async () => {
-    await settled(family);
+    await walk.answered(family);
     drawn.push(await family.locator('body').innerText());
   };
 
@@ -65,8 +73,9 @@ job('MI3', async (walk) => {
       await family.goto(screen);
       await read();
       if (screen !== '/parent/dashboard') continue;
-      for (const tab of PARENT_TABS) {
-        await family.getByRole('button', { name: tab }).first().click();
+      for (const [tab, texts] of Object.entries(tabs)) {
+        await family.getByRole('button', { name: new RegExp(`^${tab}$`, 'i') }).and(family.locator('[aria-pressed]')).click();
+        for (const text of texts) await expect(family.locator('body'), `the ${tab} tab`).toContainText(text);
         await read();
       }
     }
@@ -145,6 +154,29 @@ job('MI4', async (walk) => {
     await expect(page.getByText(staffOnly)).toHaveCount(0);
     const rows = await sql('select status from pilot.scheduler_registrations where athlete_id = $1', [athlete.athleteId]);
     expect(rows).toEqual([]);
+  });
+
+  const limited = await makeAthlete({ coach, minor: true, first: 'Limited Lane' });
+  await step('the coach records a medical restriction for another child', async () => {
+    await recordsRestriction(coachPage, limited.name);
+  });
+
+  const theirs = await walk.signIn(limited);
+  await step('that child sees at home, before tapping anything, that they may not spar, until when, and what they may do', async () => {
+    await expect(theirs.getByRole('heading', { name: /medical restriction on file/i })).toBeVisible();
+    await expect(theirs.getByText(/^no sparring until .*\d{4} has passed.* training below sparring is fine\.$/i)).toBeVisible();
+    await expect(theirs.getByRole('heading', { name: /training is paused/i })).toHaveCount(0);
+    await walk.shot(theirs, 'restriction at home');
+  });
+
+  await step('sparring that child logs is refused, and they read why', async () => {
+    await theirs.getByRole('button', { name: /^start training$/i }).click();
+    await expect(theirs.getByRole('button', { name: /^end training$/i })).toBeVisible();
+    await logsSparring(theirs, /^light$/i, `Light rounds ${tag}`);
+    await expect(theirs.getByText(/contact numbers were not saved: a usa boxing medical restriction is on file/i).first()).toBeVisible();
+    await walk.shot(theirs, 'sparring refused');
+    expect(await sql("select 1 from pilot.shadow_formula_observations where athlete_id = $1 and observation_kind = 'contact_rounds'", [limited.athleteId])).toEqual([]);
+    walk.note('a medical restriction stops sparring, not the class, so Register was not tried for the child who has one');
   });
 });
 
@@ -233,15 +265,6 @@ job('MI5', async (walk) => {
   });
 
   const page = await walk.signIn(athlete);
-  const logSparring = async (contact: RegExp, notes: string) => {
-    await page.goto('/athlete/dashboard/sparring');
-    await page.getByRole('spinbutton', { name: /rounds you finished/i }).fill('3');
-    await page.getByRole('radio', { name: contact }).check();
-    await page.getByRole('spinbutton', { name: /thrown|you threw/i }).first().fill('20');
-    await page.getByRole('spinbutton', { name: /landed|you landed/i }).first().fill('8');
-    await page.getByRole('textbox', { name: /recovery|how|notes|feel/i }).last().fill(notes);
-    await page.getByRole('button', { name: /log this session/i }).click();
-  };
 
   await step('the athlete starts training', async () => {
     await page.getByRole('button', { name: /^start training$/i }).click();
@@ -249,7 +272,7 @@ job('MI5', async (walk) => {
   });
 
   await step('the athlete logs the sparring, inside the limit', async () => {
-    await logSparring(/^light$/i, `Light rounds ${tag}`);
+    await logsSparring(page, /^light$/i, `Light rounds ${tag}`);
     await expect(page.getByText(/^saved( to your training record)?\./i).first()).toBeVisible();
     await walk.shot(page, 'sparring saved');
     const rows = await sql<{ n: number }>(
@@ -282,7 +305,7 @@ job('MI5', async (walk) => {
   });
 
   await step("sparring logged over the coach's limit: the athlete is shown the limit or warned", async () => {
-    await logSparring(/^heavy$/i, `Heavy rounds ${tag}`);
+    await logsSparring(page, /^heavy$/i, `Heavy rounds ${tag}`);
     await expect(page.getByText(/^saved( to your training record)?\./i).first()).toBeVisible();
     await walk.shot(page, 'over the limit');
     await expect(page.getByText(/above .*cap|over .*(cap|limit)|coach.?s? limit|sparring (cap|limit)/i).first()).toBeVisible({ timeout: 10_000 });

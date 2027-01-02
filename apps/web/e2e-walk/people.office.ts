@@ -78,6 +78,14 @@ export async function makeChildRecords(input: { child: AthletePerson; coach: Per
   return { classTitle, note, goal, task, seen, familyGoal };
 }
 
+/** Every tab of the parent hub, and the words of this child's own that it must show. Three tabs hold none of the
+    records above: there the tab's own words show that it was drawn. */
+export const parentTabs = (child: AthletePerson, records: FamilyRecords): Record<string, readonly string[]> => ({
+  Overview: [child.name], 'Parent Floor': [records.task], Assignments: ['Home Assignments'], Observations: [records.seen],
+  'Family Goals': [records.familyGoal], Messages: [child.name, records.note], Attendance: [records.classTitle, '✓ Present'],
+  Progress: [records.goal, '1 on record'], Resources: ['Parent Support Resources'], 'SHADOW Intel': ['Ask SHADOW how to support your child at home'],
+});
+
 /** A concern already waiting in the escalation queue, as the system would have filed it. */
 export async function makeEscalation(athlete: AthletePerson): Promise<{ id: string; reason: string }> {
   const id = randomUUID();
