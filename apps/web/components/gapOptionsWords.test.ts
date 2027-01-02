@@ -370,7 +370,7 @@ describe('a stop', () => {
   const stop = (over: Row = {}) => ({ ok: true, listed: false, read_by_account_id: 'acct-1', reason: 'limits_not_set', missing: LIMIT_NAMES.map((name) => ({ limit: name, whereSet: WHERE_LIMIT_IS_SET[name] })), unreadable: [], ...over });
   test('says each limit that is missing, with where it is set', () => {
     const drawn = optionsInWords(stop(), READ_AT);
-    expect(drawn).toEqual({ kind: 'stopped', readBy: 'acct-1', line: 'No options yet. A limit is not set for this athlete, who is under 18.', limits: expect.any(Array) });
+    expect(drawn).toEqual({ kind: 'stopped', readBy: 'acct-1', line: 'No options yet. A limit is not set for this athlete, who is under 18.', notRead: false, limits: expect.any(Array) });
     expect((drawn as { limits: unknown[] }).limits).toEqual(LIMIT_NAMES.map((name) => ({ text: expect.stringMatching(/: not set\.$/), href: WHERE_LIMIT_IS_SET[name] })));
   });
   test('and each that could not be read, as that', () => {
@@ -378,7 +378,7 @@ describe('a stop', () => {
     const both = optionsInWords(stop({ missing: [{ limit: 'highest_allowed_stage', whereSet: WHERE_LIMIT_IS_SET.highest_allowed_stage }], unreadable }), READ_AT) as { limits: Array<{ text: string }> };
     expect(both.limits.map((line) => line.text)).toEqual(['Highest stage: not set.', 'Supervision the coach requires: could not be read.']);
     expect(optionsInWords(stop({ reason: 'limits_unavailable', missing: [], unreadable }), READ_AT)).toEqual({
-      kind: 'stopped', readBy: 'acct-1', line: 'No options now. A limit could not be read.', limits: [{ text: 'Supervision the coach requires: could not be read.', href: WHERE_LIMIT_IS_SET.supervision }] });
+      kind: 'stopped', readBy: 'acct-1', line: 'No options now. A limit could not be read.', notRead: true, limits: [{ text: 'Supervision the coach requires: could not be read.', href: WHERE_LIMIT_IS_SET.supervision }] });
   });
   test.each<[string, Row]>([['a new reason', { reason: 'new' }], ['no limit', { missing: [] }], ['a new limit', { missing: [{ limit: 'new', whereSet: '/coach/x' }] }], ['another site', { missing: [{ limit: 'supervision', whereSet: 'https://example.com' }] }], ['another site, short', { missing: [{ limit: 'supervision', whereSet: '//example.com' }] }]])(
     '%s: not drawn', (_name, over) => { expect(optionsInWords(stop(over), READ_AT)).toBeNull(); });
@@ -448,10 +448,10 @@ describe('before an option is chosen', () => {
     expect(Object.entries(now.limitsNow).map(([name, { row }]) => [name, row]).sort()).toEqual(LIMIT_NAMES.map((name) => [name, name === 'supervision' ? 'row-9' : 'not_set']).sort());
   });
   test('a refusal to look first, in words; one this screen does not know is null', () => {
-    const body = { limitRows: { supervision: 'row-9' }, changed: ['supervision'], toAnswer: [], noSevenDayNumber: false, pastLimits: [{ limit: 'max_hard_open_sessions_per_7_days', most: 2 }] };
-    expect(lookFirstInWords(body)).toEqual({ limitRows: { supervision: 'row-9' }, changed: ['supervision'], noSevenDayNumber: false,
+    const body = { limitRows: { supervision: 'row-9' }, changed: ['supervision'], toAnswer: ['supervision'], noSevenDayNumber: false, pastLimits: [{ limit: 'max_hard_open_sessions_per_7_days', most: 2 }] };
+    expect(lookFirstInWords(body)).toEqual({ limitRows: { supervision: 'row-9' }, changed: ['supervision'], toAnswer: ['supervision'], noSevenDayNumber: false,
       past: [{ limit: 'max_hard_open_sessions_per_7_days', words: 'The limit is at most 2 hard or open sessions in any 7 days. With this, there would be more.' }] });
-    for (const over of [{ changed: ['new'] }, { pastLimits: [{ limit: 'new' }] }, { limitRows: null }, { noSevenDayNumber: undefined }]) expect(lookFirstInWords({ ...body, ...over })).toBeNull();
+    for (const over of [{ changed: ['new'] }, { pastLimits: [{ limit: 'new' }] }, { limitRows: null }, { noSevenDayNumber: undefined }, { toAnswer: ['new'] }, { toAnswer: undefined }]) expect(lookFirstInWords({ ...body, ...over })).toBeNull();
   });
 });
 

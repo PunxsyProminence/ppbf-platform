@@ -48,19 +48,21 @@ interface Props { athleteId: string; behaviours: readonly BehaviourChoice[] | 'r
 function useRead<T extends { readBy: string }>(path: string, inWords: (body: Row) => T | null, isReader: (account: string) => boolean, onEnded: CardSide['onEnded']) {
   const [state, setState] = useState<{ phase: 'reading' | 'failed' | 'read'; value: T | null }>({ phase: 'reading', value: null });
   const flight = useRef<AbortController | null>(null);
-  async function send(): Promise<T | null> {
-    flight.current?.abort();
-    const controller = new AbortController();
-    flight.current = controller;
-    const answer = await ask(path, undefined, controller.signal);
-    if (controller.signal.aborted) return null;
+  const settle = (answer: Awaited<ReturnType<typeof ask>>, stopped: boolean): T | null => {
+    if (stopped) return null;
     const end = answer && endOf(answer);
     if (end) { onEnded(end, false); return null; }
     const value = answer?.status === 200 ? inWords(answer.body) : null;
     if (value && !isReader(value.readBy)) { onEnded(ACCOUNT_CHANGED, true); return null; }
     setState((before) => (value ? { phase: 'read', value } : { phase: 'failed', value: before.value }));
     return value;
-  }
+  };
+  const send = () => {
+    flight.current?.abort();
+    const controller = new AbortController();
+    flight.current = controller;
+    return ask(path, undefined, controller.signal).then((answer) => settle(answer, controller.signal.aborted));
+  };
   const start = useEffectEvent(() => { if (state.phase === 'reading') void send(); });
   useEffect(() => { start(); return () => flight.current?.abort(); }, []);
   const read = () => { setState(({ value }) => ({ phase: 'reading', value })); return send(); };
