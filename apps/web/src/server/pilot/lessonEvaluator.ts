@@ -364,10 +364,11 @@ const markOf = (record: ReadRecord): string => (
 const currentOf = (record: ReadRecord): string => JSON.stringify(record.saved.flatMap((each) => each.current.map(({ snapshotId }) => snapshotId)));
 /**
  * Whether anything the judging read is another now. A saved row is of its lesson's current execution, and a lesson that is not judged tonight
- * is in the record by its row alone, so each of those executions has to be there still.
+ * is in the record by its row alone, so each of those executions has to be there still. Its behaviour is the same while its id is: a correction
+ * and a revised plan are rows of their own.
  */
 const hasMoved = (record: ReadRecord, now: ReadRecord): boolean => markOf(now) !== markOf(record) || !record.saved.every((was) => (
-  now.saved.some((each) => each.executionId === was.executionId && each.onThisBehaviour === was.onThisBehaviour)));
+  now.saved.some((each) => each.executionId === was.executionId)));
 
 /** How high the label is that an evaluation's steps reach; -1 for none. */
 const rankOf = ({ steps }: LessonRowEvaluation): number => steps.map(({ state }) => state).lastIndexOf('reached');
