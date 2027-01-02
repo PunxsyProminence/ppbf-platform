@@ -490,6 +490,50 @@ describe('sessions in a week', () => {
   });
 });
 
+test('a saved day ends the search for the recorded one, and the count is the one the whole search gives (8163720885)', () => {
+  let state = 20270102;
+  const random = () => { // mulberry32
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
+  const upTo = (most: number) => Math.floor(random() * (most + 1));
+  const two = (number: number) => String(number).padStart(2, '0');
+  const time = (day: number) => at(day, `${two(upTo(23))}:${two(upTo(59))}:00`);
+  let [asked, askedWhole, different] = [0, 0, 0];
+  for (let record = 0; record < 1_000; record += 1) {
+    // Up to eight sessions in twenty days, some on the same day and some on two.
+    const dated = Array.from({ length: 1 + upTo(7) }, (_, index) => ({ sessionId: `s${index}`, day: upTo(20) })).flatMap(({ sessionId, day }) => (
+      Array.from({ length: 1 + upTo(2) }, () => ({ sessionId, observedAt: time(random() < 0.2 ? day + 1 : day) }))));
+    const startedAt = time(5 + upTo(16));
+    const firstSavedCutoff = random() < 0.1 ? null : dayEnd(upTo(22));
+    // Reached on some days and not on others, and then not at the end of each of the day's sessions.
+    const days = new Set(Array.from({ length: upTo(6) }, () => dayOf(upTo(21))));
+    const answers = new Map<string, boolean>();
+    for (const readings of [dated, ...timesOnOneDay(dated).map((timeOf) => dated.map((reading) => ({ ...reading, observedAt: timeOf(reading) })))]) {
+      const count = (cutoff: string | null, recorded: boolean) => {
+        let asks = 0;
+        const sessions = sessionsSinceTier({ readings, startedAt, firstSavedCutoff: cutoff, establishedAt: (asOf) => {
+          asks += 1;
+          if (!answers.has(asOf)) answers.set(asOf, days.has(gymDayIso(asOf)!) && random() < 0.7);
+          return recorded && answers.get(asOf)!;
+        } });
+        return { sessions, asks };
+      };
+      const [whole, savedAlone, both] = [count(null, true), count(firstSavedCutoff, false), count(firstSavedCutoff, true)];
+      const larger = [whole.sessions, savedAlone.sessions].filter((sessions) => sessions !== null);
+      expect(both.sessions).toBe(larger.length > 0 ? Math.max(...larger) : null);
+      expect(both.asks).toBeLessThanOrEqual(whole.asks);
+      [asked, askedWhole] = [asked + both.asks, askedWhole + whole.asks];
+      if (larger.length === 2 && larger[0] !== larger[1]) different += 1;
+    }
+  }
+  // The two counts were both there and differed often enough to tell, and the saved day did shorten the search.
+  expect(different).toBeGreaterThan(200);
+  expect(asked).toBeLessThan(askedWhole * 0.8);
+});
+
 describe('the limits', () => {
   const inside = { baselinePoints: 9, afterPoints: 5, sessionsSinceTier: 8, busiestWeek: 2 };
 

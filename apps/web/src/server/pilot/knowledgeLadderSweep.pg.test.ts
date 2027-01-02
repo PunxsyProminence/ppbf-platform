@@ -1,5 +1,7 @@
 // The nightly caller of the knowledge ladder writer (knowledgeLadderSweep.ts, SIA-02) on a real Postgres: every gym, one review
-// point, dry run and apply, failures kept apart, a deleted athlete left out; the read its pairs share; and the script itself.
+// point, dry run and apply, failures kept apart, a deleted athlete left out; the read its pairs share; the script itself; and the
+// lessons: who is on their list, in which order, and when the night is over. What a lesson is answered is lessonEvaluator.pg.test.ts's,
+// and the two together are in scripts/pilot-load-made-up-lesson-history.pg.test.ts.
 //
 // Spins up the disposable local embedded Postgres the other suites use. It NEVER connects to production or staging.
 
@@ -15,6 +17,7 @@ import { pathToFileURL } from 'node:url';
 import { Client } from 'pg';
 
 import { closePool } from './db';
+import { saveLessons, type LessonSave } from './lessonEvaluator';
 import {
   APPROVED_CITATIONS_V1,
   APPROVED_OBSERVER_CALIBRATION_V1,
@@ -22,6 +25,10 @@ import {
 } from './learningPolicyApprovedV1';
 
 jest.setTimeout(300_000);
+jest.mock('./lessonEvaluator', () => {
+  const actual = jest.requireActual<typeof import('./lessonEvaluator')>('./lessonEvaluator');
+  return { ...actual, saveLessons: jest.fn(actual.saveLessons) };
+});
 
 const PG_USER = 'postgres';
 const PG_PASSWORD = 'postgres';
@@ -241,7 +248,7 @@ describe('the nightly save, for every gym', () => {
     // The athlete on two behaviours, the teammate on one, the other gym's athlete on one.
     expect(await run(false)).toEqual({
       mode: 'dry_run', review_date: '2026-07-01', gyms: 4, gyms_without_a_bar: 0, evaluations: 4,
-      outcomes: { ...NONE, would_write: 4 }, failed: 0, failures: {}, elapsed_ms: expect.any(Number),
+      outcomes: { ...NONE, would_write: 4 }, failed: 0, failures: {}, lessons: expect.objectContaining({ pairs: 0, failed: 0 }), elapsed_ms: expect.any(Number),
     });
     expect(await snapshots()).toBe(0);
   });
@@ -443,6 +450,17 @@ describe('scripts/pilot-save-knowledge-ladder.ts, run as the workflow runs it', 
     expect(await snapshots()).toBe(before + written);
   });
 
+  test('a failure among the lessons turns the run red too, and the patterns are answered', async () => {
+    await db.query('alter table pilot.intervention_executions rename to executions_away');
+    try {
+      const result = await script(ON);
+      expect(result).toMatchObject({ status: 1, stderr: '', lines: [{ event: 'knowledge_ladder.save.dry_run', evaluations: 4, failed: 0 }] });
+      expect(result.lines[0].lessons).toMatchObject({ pairs: 0, failed: result.lines[0].gyms, failures: { '42P01': result.lines[0].gyms } });
+    } finally {
+      await db.query('alter table pilot.executions_away rename to intervention_executions');
+    }
+  });
+
   test('a failure turns the run red, as a code', async () => {
     await db.query('alter table pilot.organizations rename to organizations_away');
     try {
@@ -539,4 +557,159 @@ test('an athlete none of whose reports can be read any more: the current snapsho
   expect(await run(true, { now })).toMatchObject({ failed: 0 });
   const [replaced, second, ...more] = await ladder();
   expect([replaced.superseded_by, second.admitted, second.superseded_by, more.length]).toEqual([second.snapshot_id, [], null, 0]);
+});
+
+describe('the lessons, after the last pattern save', () => {
+  /** Read before every other gym, and it has no pattern bar. */
+  const LESSONS = 'org-ls-0';
+  const save = jest.mocked(saveLessons);
+  const SAID: LessonSave = { outcome: 'nothing_to_save', rows: 0, standingUnderReplacedBars: 0, outOfTime: 0, answers: {} };
+  const MINUTE = 60_000;
+  const insert = async (table: string, row: Record<string, unknown>) => {
+    const names = Object.keys(row);
+    await db.query(`insert into pilot.${table} (${names.join(', ')}) values (${names.map((_, index) => `$${index + 1}`).join(', ')})`, Object.values(row));
+  };
+  async function lesson(athlete: string, key: string | null, over: Record<string, unknown> = {}): Promise<string> {
+    const [id, plan] = [randomUUID(), randomUUID()];
+    await insert('intervention_protocols', {
+      organization_id: LESSONS, protocol_id: plan, lineage_id: plan, title: 'A drill', target_problem: 'p', hypothesis: 'h',
+      intervention_description: 'd', expected_outcome: 'o', created_by_account_id: COACH_A, behaviour_key: key,
+    });
+    await insert('intervention_executions', {
+      organization_id: LESSONS, execution_id: id, lineage_id: id, athlete_id: athlete, protocol_id: plan, protocol_version: 1, recorded_by_account_id: COACH_A,
+      actual_start: '2026-06-15T16:00:00.000Z', actual_end: '2026-06-15T16:30:00.000Z', status: 'completed', adherence: 'delivered_as_planned', ...over,
+    });
+    return id;
+  }
+  async function lessonRow(athlete: string, lessonId: string, standing: string): Promise<string> {
+    const id = randomUUID();
+    await insert('knowledge_ladder_snapshots', {
+      snapshot_id: id, organization_id: LESSONS, athlete_id: athlete, behaviour_key: KEY, policy_kind: 'athlete_lesson', policy_id: randomUUID(), policy_version: 1,
+      evidence_cutoff: AS_OF, algorithm_version: 'made-up', admitted_observation_ids: [], intervention_id: lessonId, evaluation: JSON.stringify({ standing }),
+    });
+    return id;
+  }
+  /** The athletes the run asked about, in order, with the behaviour. */
+  const asked = () => save.mock.calls.map(([{ athleteId, behaviourKey }]) => `${athleteId} ${behaviourKey}`);
+  const LIST = ['lesson', 'no-start', 'only-a-row', 'stands', 'two-lessons'].map((athlete) => `${athlete} ${KEY}`).concat(`two-lessons ${OTHER_KEY}`).sort();
+
+  beforeAll(async () => {
+    await db.query("set session_replication_role = 'replica'");
+    await insert('organizations', { organization_id: LESSONS, organization_name: 'Lesson Gym', status: 'active' });
+    for (const [athlete, deleted] of [['lesson'], ['no-start'], ['only-a-row'], ['stands'], ['two-lessons'], ['begun-later'], ['replaced'], ['names-none'], ['deleted', '2026-06-20']]) {
+      await insert('athletes', {
+        organization_id: LESSONS, athlete_id: athlete, full_name: 'Fixture Athlete', dob: '2001-04-03', weight_class: 'open', gym_status: 'active',
+        emergency_contact: 'Made-up', active_flag: true, coach_id: COACH_A, deleted_at: deleted ?? null, created_at: AS_OF, updated_at: AS_OF,
+      });
+    }
+    await lesson('lesson', KEY);
+    await lesson('no-start', KEY, { actual_start: null, actual_end: null, status: 'in_progress', adherence: 'unknown' });
+    await lessonRow('only-a-row', await lesson('only-a-row', KEY, { status: 'superseded' }), 'no_label');
+    await lessonRow('stands', await lesson('stands', KEY), 'standing');
+    await lesson('two-lessons', KEY);
+    await lesson('two-lessons', KEY);
+    await lesson('two-lessons', OTHER_KEY);
+    // In the last millisecond it is that day's, and after it the next night's.
+    await lesson('begun-later', KEY, { actual_start: '2026-07-02T04:00:00.000Z', actual_end: null, status: 'in_progress', adherence: 'unknown' });
+    const replaced = await lessonRow('replaced', await lesson('replaced', KEY, { status: 'superseded' }), 'standing');
+    await insert('knowledge_ladder_supersessions', { organization_id: LESSONS, superseded_snapshot_id: replaced, superseding_snapshot_id: randomUUID() });
+    await lesson('names-none', null);
+    await lesson('deleted', KEY);
+    await db.query("set session_replication_role = 'origin'");
+  });
+  beforeEach(() => { save.mockReset().mockResolvedValue(SAID); });
+
+  test('every athlete with a lesson on a behaviour, or with a current lesson row of it, is asked about once, with the run\'s own day and mode', async () => {
+    save.mockImplementation(async ({ athleteId }): Promise<LessonSave> => (athleteId === 'stands' ? { outcome: 'held', rows: 2, standingUnderReplacedBars: 1, outOfTime: 1, answers: { looked: 2, NO_LOOK_YET: 1 } }
+      : { ...SAID, answers: { NO_LOOK_YET: 1, TOO_MANY_POSSIBLE_LOOKS: 1 } }));
+    const summary = await run(true, { lockTimeoutMs: 321 });
+    expect(asked().sort()).toEqual(LIST);
+    for (const [subject, options] of save.mock.calls) {
+      expect(subject).toMatchObject({ organizationId: LESSONS, reviewPoint: AS_OF });
+      expect(options).toMatchObject({ env: ON, dryRun: false, lockTimeoutMs: 321 });
+    }
+    expect(summary.lessons).toEqual({
+      pairs: 6,
+      outcomes: { written: 0, would_write: 0, held: 1, unchanged: 0, later_review_point_stands: 0, nothing_to_save: 5, no_lesson_bar_in_force: 0, busy: 0 },
+      rows: 2, answers: { looked: 2, NO_LOOK_YET: 6, TOO_MANY_POSSIBLE_LOOKS: 5 }, out_of_time: 1, standing_under_replaced_bars: 1,
+      not_reached: { with_a_standing_label: 0, others: 0 }, failed: 0, failures: {}, elapsed_ms: expect.any(Number),
+    });
+    for (const id of [LESSONS, KEY, ...LIST.map((pair) => pair.split(' ')[0])].filter((text) => text !== 'lesson' && text !== 'stands')) expect(JSON.stringify(summary)).not.toContain(id);
+    save.mockClear();
+    await run(false);
+    expect(save.mock.calls.map(([, options]) => options?.dryRun)).toEqual(Array.from({ length: 6 }, () => true));
+  });
+
+  test('a label that stands goes first, and the others are in another order each night', async () => {
+    const orders = new Set<string>();
+    for (let day = 2; day <= 9; day += 1) {
+      save.mockClear();
+      await run(false, { now: new Date(`2026-07-0${day}T06:50:00.000Z`) });
+      const order = asked().filter((pair) => !pair.startsWith('begun-later'));
+      expect(order[0]).toBe(`stands ${KEY}`);
+      expect([...order].sort()).toEqual(LIST);
+      orders.add(order.join());
+    }
+    expect(orders.size).toBeGreaterThan(5);
+    // The same night asks in the same order.
+    const last = asked();
+    save.mockClear();
+    await run(false, { now: new Date('2026-07-09T06:50:00.000Z') });
+    expect(asked()).toEqual(last);
+  });
+
+  test('none begins after twenty minutes, one under way is stopped after twenty-four, and both are counted and no failure', async () => {
+    let time = 0;
+    const night = (at: number[]) => {
+      time = 5 * MINUTE;
+      save.mockReset().mockImplementation(async (_subject, options) => {
+        time = 5 * MINUTE + at[save.mock.calls.length - 1];
+        options!.mayGoOn!();
+        return SAID;
+      });
+      return sweep.runKnowledgeLadderSweep({ apply: true, now: NOW, env: ON, clock: () => time });
+    };
+    // At twenty minutes one still begins, and at twenty-four it still goes on.
+    expect((await night([20 * MINUTE, 24 * MINUTE])).lessons).toMatchObject({ pairs: 6, outcomes: { nothing_to_save: 2 }, not_reached: { with_a_standing_label: 0, others: 4 }, failed: 0 });
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(await night([20 * MINUTE + 1])).toMatchObject({ failed: 0, lessons: { outcomes: { nothing_to_save: 1 }, not_reached: { others: 5 }, failed: 0, elapsed_ms: 20 * MINUTE + 1 } });
+    expect((await night([24 * MINUTE + 1])).lessons).toMatchObject({ outcomes: { nothing_to_save: 0 }, not_reached: { with_a_standing_label: 1, others: 5 }, failed: 0 });
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  test('one that fails is counted by its code and stops nothing else, and nor does a gym whose list cannot be read', async () => {
+    save.mockImplementationOnce(async () => { throw Object.assign(new Error('some database text'), { code: '40P01' }); });
+    save.mockImplementationOnce(async () => { throw new Error('LESSON_EXECUTION_NOT_IN_ITS_OWN_SNAPSHOT'); });
+    const summary = await run(false);
+    expect(summary).toMatchObject({ failed: 0, lessons: { pairs: 6, outcomes: { nothing_to_save: 4 }, failed: 2, failures: { '40P01': 1, LESSON_EXECUTION_NOT_IN_ITS_OWN_SNAPSHOT: 1 } } });
+    expect(JSON.stringify(summary)).not.toContain('database text');
+    const send = Client.prototype.query as (...args: unknown[]) => unknown;
+    const broken = jest.spyOn(Client.prototype, 'query').mockImplementation(function (this: Client, ...args: unknown[]) {
+      return String(args[0]).startsWith('select l.behaviour_key') && (args[1] as string[])[0] === ORG
+        ? Promise.reject(Object.assign(new Error('some database text'), { code: '53100' })) : send.apply(this, args);
+    } as never);
+    try {
+      expect(await run(false)).toMatchObject({ failed: 0, lessons: { pairs: 6, outcomes: { nothing_to_save: 6 }, failed: 1, failures: { 53100: 1 } } });
+    } finally {
+      broken.mockRestore();
+    }
+  });
+
+  test('the list is read after the last pattern save, so an athlete deleted meanwhile is not on it', async () => {
+    await db.query(`create function pilot.test_delete() returns trigger language plpgsql as $$ begin
+        update pilot.athletes set deleted_at = now() where organization_id = '${LESSONS}' and athlete_id = 'lesson'; return new; end $$`);
+    await db.query('create trigger test_delete after insert on pilot.knowledge_ladder_snapshots for each row execute function pilot.test_delete()');
+    // A pair with no row yet.
+    await report({ athleteId: TEAMMATE, coach: COACH_A, day: '2026-06-20', behaviourKey: OTHER_KEY });
+    try {
+      const summary = await run(true);
+      expect(summary).toMatchObject({ outcomes: { written: 1 }, failed: 0 });
+      expect(summary.lessons.failed).toBe(0);
+      expect(asked()).not.toContain(`lesson ${KEY}`);
+      expect(asked()).toContain(`no-start ${KEY}`);
+    } finally {
+      await db.query('drop trigger test_delete on pilot.knowledge_ladder_snapshots');
+      await db.query('drop function pilot.test_delete()');
+    }
+  });
 });

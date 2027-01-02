@@ -56,7 +56,8 @@ describe('failureCode: only a known name or code reaches the public log', () => 
     expect(migrations.length).toBeGreaterThan(1);
     const names = [
       ...migrations.flatMap((file) => found(read(`../../../infra/azure/${file}`), /raise exception '([A-Z_]+)'/g)),
-      ...['knowledgeLadderWriter', 'knowledgeLadderSweep'].flatMap((file) => found(read(`../src/server/pilot/${file}.ts`), /KnowledgeLadderRefusal\('([A-Z_]+)'\)/g)),
+      ...['knowledgeLadderWriter', 'knowledgeLadderSweep', 'lessonEvaluator', 'lessonJudgement', 'lessonRow', 'lessonRowsHeld']
+        .flatMap((file) => found(read(`../src/server/pilot/${file}.ts`), /(?:KnowledgeLadderRefusal|new Error)\('([A-Z_]+)'\)/g)),
       ...found(read('lib/postgres-write-target.mjs'), /new Error\('([A-Z_]+)'\)/g),
     ];
     expect(names.length).toBeGreaterThan(30);

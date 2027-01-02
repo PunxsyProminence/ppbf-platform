@@ -766,7 +766,7 @@ describe('with both holds out of the way: what is saved, and the next night from
   describe('the saving', () => {
     const ON = { env: { [KNOWLEDGE_LADDER_WRITER_ENV]: 'true' } };
     const saveAt = (of: LessonSubject, day: number, options: LessonSaveOptions = {}) => saveLessons({ ...of, reviewPoint: endOf(day) }, { ...ON, ...options });
-    const saved = (over: Partial<Awaited<ReturnType<typeof saveLessons>>>) => ({ outcome: 'written', rows: 1, standingUnderReplacedBars: 0, outOfTime: 0, ...over });
+    const saved = (over: Partial<Awaited<ReturnType<typeof saveLessons>>>) => ({ outcome: 'written', rows: 1, standingUnderReplacedBars: 0, outOfTime: 0, answers: expect.any(Object), ...over });
     /** The lesson rows of an athlete, oldest first. */
     const rowsOf = async (of: LessonSubject) => (await db.query<{ label: string | null; current: boolean; evaluation: LessonRowEvaluation }>(
       `select lesson_label as label, evaluation, not exists (select 1 from pilot.knowledge_ladder_supersessions x
