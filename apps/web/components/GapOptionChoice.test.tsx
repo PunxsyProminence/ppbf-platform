@@ -668,6 +668,10 @@ describe('closing the list', () => {
     await last().lose();
     expect(buttons().filter((name) => /^Close this list: /.test(name!) || name === AGAIN)).toEqual([AGAIN]);
     expect(screen.getByRole('button', { name: AGAIN })).toBe(pressed);
+    // Nobody knows yet whether the list is closed: nothing else of the card can be used.
+    const sent = asked.length;
+    for (const name of [SHOW, 'Choose this: Able, Standard (B)']) await tap(name);
+    expect([asked.length, screen.queryByLabelText(WORK), screen.getByLabelText('What to work on: Made-up gap').matches(':disabled')]).toEqual([sent, null, true]);
     await tap(AGAIN);
     expect(last().body).toEqual(expect.objectContaining({ closedAs: 'something_else' }));
   });

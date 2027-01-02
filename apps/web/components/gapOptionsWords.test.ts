@@ -518,10 +518,10 @@ describe('a drill that is not on the list', () => {
 
   const at = (scale_level: string, contact_level: string, over: Row = {}): Row => ({ scale_level, contact_level, demand_description: `Asks ${scale_level}.`, authoring_state: 'authored', ...over });
   const detail = (over: Row = {}): Row => ({ drill: {
-    drill_id: 'zig-3', lineage_id: 'zig', version: 3, name: 'Zig', contact_level: 'light_technical', requires_coach_authorization: false, stop_rules: [{ condition_text: 'Stop if they turn away.' }],
+    drill_id: 'zig-3', lineage_id: 'zig', version: 3, superseded_at: null, name: 'Zig', contact_level: 'light_technical', requires_coach_authorization: false, stop_rules: [{ condition_text: 'Stop if they turn away.' }],
     scale_levels: [at('C', 'open_sparring'), at('A', 'light_technical')], field_drafts: { scale_levels: { A: false, C: true } }, ...over,
   } });
-  const words = (over: Row = {}, needsCue = false, rest: Row = {}) => pickedDrillInWords(detail(over), needsCue, listed(rest))!.map((each) => each.option);
+  const words = (over: Row = {}, needsCue = false, rest: Row = {}) => (pickedDrillInWords(detail(over), needsCue, listed(rest)) as Array<{ option: DrawnOption }>).map((each) => each.option);
 
   test('each level, easier first: its contact, what it asks, its stop rules with the gym\'s for that contact, and what is sent', () => {
     const lines = (contact: string, asks: string, mark: string[]) => ['Drill, version 3.', `Contact: ${contact}.`, `At this level: ${asks}`, 'Your gym runs it.', ...mark];
@@ -541,6 +541,10 @@ describe('a drill that is not on the list', () => {
   test('a gym rule for the drill\'s own contact holds at a level that asks for less', () => {
     const rest = { gymStopRules: [{ id: 'light', text: 'Stop if it gets hard.', contactLevels: ['light_technical'] }, { id: 'open', text: 'Not here.', contactLevels: ['open_sparring'] }] };
     expect(words({ scale_levels: [at('A', 'none')] }, false, { ...rest, drills: [{ lineage: 'slip', version: 2, level: 'B', held: held({ gymStopRules: [] }) }] })[0].stopRules).toEqual(['Stop if they turn away.', 'Stop if it gets hard.']);
+  });
+
+  test('one that is not the current version by now, which still answers by its id: said so', () => {
+    expect(pickedDrillInWords(detail({ superseded_at: '2026-11-02T10:00:00.000Z' }), false, listed())).toBe('moved_on');
   });
 
   test('no cue, authorization, a text nobody checked, no stop rule written', () => {
@@ -565,7 +569,7 @@ describe('a drill that is not on the list', () => {
   });
 
   test.each<[string, Row]>([['no drill', { drill: null }], ['a new contact level', detail({ contact_level: 'new' })], ['a new one at a level', detail({ scale_levels: [at('A', 'new')] })], ['a new level', detail({ scale_levels: [at('D', 'none')] })],
-    ['no stop rules', detail({ stop_rules: null })], ['no levels', detail({ scale_levels: undefined })], ['no word on authorization', detail({ requires_coach_authorization: null })]])('%s: not read', (_, body) => {
+    ['no word on whether it is current', detail({ superseded_at: undefined })], ['no stop rules', detail({ stop_rules: null })], ['no levels', detail({ scale_levels: undefined })], ['no word on authorization', detail({ requires_coach_authorization: null })]])('%s: not read', (_, body) => {
     expect(pickedDrillInWords(body, false, listed())).toBeNull();
   });
 });

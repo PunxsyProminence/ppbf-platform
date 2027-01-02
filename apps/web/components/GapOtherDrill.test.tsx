@@ -35,7 +35,7 @@ const LIBRARY: Row = {
 };
 const GYM: Row = { items: [['g-zig', 'zig-3'], ['g-able', 'able-1'], ['g-old', 'old-1']].map(([drill_id, reference_drill_id]) => ({ drill_id, reference_drill_id, name: 'x', active: true })) };
 const detail = (lineage: string, name: string, levels = ['A', 'C']): Row => ({ drill: {
-  drill_id: `${lineage}-3`, lineage_id: lineage, version: 3, name, contact_level: 'none', requires_coach_authorization: false, stop_rules: [{ condition_text: `Stop rule of ${name}.` }], field_drafts: { scale_levels: { A: false, B: false, C: false } },
+  drill_id: `${lineage}-3`, lineage_id: lineage, version: 3, superseded_at: null, name, contact_level: 'none', requires_coach_authorization: false, stop_rules: [{ condition_text: `Stop rule of ${name}.` }], field_drafts: { scale_levels: { A: false, B: false, C: false } },
   scale_levels: levels.map((scale_level) => ({ scale_level, contact_level: 'none', demand_description: `${name} asks ${scale_level}.`, authoring_state: 'authored' })),
 } });
 const SAVED = { ok: true, created: true, acceptanceId: 'a', acceptedOn: '2026-11-03' };
@@ -194,16 +194,48 @@ test.each<[string, (sent: Asked) => Promise<void>]>([['no answer', (sent) => sen
     expect([lines(), screen.getByLabelText('Drill')]).toEqual([expect.arrayContaining(['This drill could not be loaded. Close this and open it again to try again.']), expect.anything()]);
   });
 
-test('the sign-in ended, at either read: the whole list goes', async () => {
-  for (const at of ['drills', 'drill'] as const) {
-    if (at === 'drills') { await withPicker(); await from('drill-library').reply(200, LIBRARY); } else { await withDrills(); await choose('Drill', 'zig-3'); }
-    await last().reply(401, {});
-    expect([lines(), screen.queryByText(/This list was made/)]).toEqual([['Your sign-in has ended. Sign in again, then reload.'], null]);
-    cleanup();
-  }
+test('a page hidden while the drills, or a drill\'s levels, are read: they are read when it is shown again', async () => {
+  const page = (mode: 'visible' | 'hidden') => <Activity mode={mode}>{card}</Activity>;
+  const { rerender } = await withPicker({}, page('visible'));
+  const again = async () => {
+    asked = [];
+    await act(async () => { rerender(page('hidden')); });
+    await act(async () => { rerender(page('visible')); });
+  };
+  await again();
+  expect(asked.map(({ path }) => path)).toEqual(['drill-library', 'drills']);
+  await from('drill-library').reply(200, LIBRARY);
+  await from('drills').reply(200, GYM);
+  await choose('Drill', 'zig-3');
+  await again();
+  expect(asked.map(({ path }) => path)).toEqual(['drill-library?drill_id=zig-3']);
+  await last().reply(200, detail('zig', 'Zig'));
+  expect(namesIn('Level')).toEqual(['Pick one', 'Easier (A)', 'Harder (C)']);
 });
 
-test('while nobody knows if it was saved: the drill cannot be changed, and a page hidden and shown keeps the request, also when nothing can be read then', async () => {
+test('the library moved on while this was open: refused, and the drill picked again says what to do', async () => {
+  await withLevel();
+  await tap('Save this choice: Zig, Harder (C)');
+  await last().reply(409, { error: 'This is not the version of the drill that the library has. Nothing was saved. Pick it again.', code: 'IMPROVEMENT_OPTION_NOT_CURRENT' });
+  await choose('Drill', '');
+  await choose('Drill', 'zig-3');
+  await last().reply(200, { drill: { ...(detail('zig', 'Zig').drill as Row), superseded_at: '2026-11-02T10:00:00.000Z' } });
+  expect([lines(), screen.queryByLabelText('Level')]).toEqual([expect.arrayContaining(['The library has a newer version of this drill by now. Close this and open it again.']), null]);
+});
+
+test.each<[number, string]>([[401, 'Your sign-in has ended. Sign in again, then reload.'], [403, 'This athlete could not be found, or your access to their work has ended. Reload to check.']])(
+  '%i at any of the three reads: the whole list goes', async (status, words) => {
+    for (const at of ['drill-library', 'drills', 'drill-library?drill_id=zig-3']) {
+      await (at.includes('?') ? withDrills() : withPicker());
+      if (at.includes('?')) await choose('Drill', 'zig-3');
+      for (const each of [...asked].filter(({ path }) => path !== at && !at.includes('?'))) await each.reply(200, each.path === 'drills' ? GYM : LIBRARY);
+      await from(at).reply(status, { error: 'x' });
+      expect([at, lines(), screen.queryByText(/This list was made/)]).toEqual([at, [words], null]);
+      cleanup();
+    }
+  });
+
+test('while nobody knows if it was saved: the drill cannot be changed, and a page hidden and shown keeps the request: nothing is read again under it', async () => {
   const page = (mode: 'visible' | 'hidden') => <Activity mode={mode}>{card}</Activity>;
   const { rerender } = await withLevel({}, page('visible'));
   await tap('Save this choice: Zig, Harder (C)');
@@ -213,8 +245,7 @@ test('while nobody knows if it was saved: the drill cannot be changed, and a pag
   asked = [];
   await act(async () => { rerender(page('hidden')); });
   await act(async () => { rerender(page('visible')); });
-  for (const each of [...asked]) await each.lose();
-  expect(asked).toHaveLength(3);
+  expect(asked).toEqual([]);
   await tap('Send it again');
   expect(last().body).toEqual(sent);
   await last().reply(200, { ...SAVED, created: false });

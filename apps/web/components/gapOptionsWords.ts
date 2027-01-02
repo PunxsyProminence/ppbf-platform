@@ -418,10 +418,11 @@ export function gymDrillsInWords(library: Row, gym: Row): GymDrills | null {
   }
 }
 
-/** One of those drills at each of its levels, in the words an option has; null for an answer this screen does not know. */
-export function pickedDrillInWords(body: Row, needsCue: boolean, list: Listed): Array<{ level: string; option: DrawnOption }> | null {
+/** One of those drills at each of its levels, in the words an option has; null for an answer this screen does not know. An older version still answers by its id. */
+export function pickedDrillInWords(body: Row, needsCue: boolean, list: Listed): Array<{ level: string; option: DrawnOption }> | 'moved_on' | null {
   try {
     const drill = row(body.drill);
+    if (drill.superseded_at !== null) return typeof drill.superseded_at === 'string' ? 'moved_on' : null;
     const [lineage, version, contact] = [text(drill.lineage_id), whole(drill.version), wordOf(CONTACT, drill.contact_level)];
     const marks = drill.field_drafts === undefined ? {} : row(row(drill.field_drafts).scale_levels ?? {});
     const own = rows(drill.stop_rules).map((rule) => written(rule.condition_text)).filter(Boolean);
