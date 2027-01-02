@@ -697,6 +697,14 @@ describe('a workout', () => {
     return [['jab', 'A'], [`${name}-new`, 'B'], [`${name}-behind-v2`, 'B']];
   }
 
+  test('past a limit the list showed: not asked again', async () => {
+    await addWorkout('t-past', [['jab', 'B', 'conditioned']]);
+    const athlete = await addAthlete('ath-is-t-past');
+    await setCap(athlete, 'light_technical', null);
+    const of = await accepted(athlete, { option: workoutAt('t-past') });
+    expect(await give(of)).toEqual(workoutIssued(of, 1));
+  });
+
   test('a drill the gym has not adopted, and one it runs at the version before, are brought in as today\'s button does, and the answer names them', async () => {
     const { of, athlete } = await ofWorkout('brings', await toBringIn('w'));
     expect(await give(of)).toEqual(workoutIssued(of, 3, { adopted_drills: ['w-new'], updated_drills: ['w-behind'] }));
