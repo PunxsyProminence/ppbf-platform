@@ -214,6 +214,9 @@ export function classifyRequest(
   const quickThreshold = QUICK_ROUND_COMPLEXITY_THRESHOLD;
   const heavyThreshold = HEAVY_BAG_COMPLEXITY_THRESHOLD;
 
+  // OD-2026-11-21-004, Q-CHAT-1: an athlete or a parent is not moved up by itself.
+  const mayMoveUp = role !== 'athlete' && role !== 'parent';
+
   let tier: ShadowTier;
   let confidence: number;
   let requiresManualOverride: boolean;
@@ -222,7 +225,7 @@ export function classifyRequest(
     tier = 'quick_round';
     confidence = Math.max(1 - complexity, 0.8);
     requiresManualOverride = false;
-  } else if (complexity >= heavyThreshold) {
+  } else if (complexity >= heavyThreshold && mayMoveUp) {
     tier = 'heavy_bag';
     confidence = Math.min(complexity, 1.0);
     requiresManualOverride = false;
@@ -238,8 +241,10 @@ export function classifyRequest(
   let reasoning = `Complexity score: ${complexity.toFixed(2)}. `;
   if (complexity < quickThreshold) {
     reasoning += 'Straightforward query, lightweight context sufficient.';
-  } else if (complexity >= heavyThreshold) {
+  } else if (tier === 'heavy_bag') {
     reasoning += 'Complex query requiring full context and deep reasoning.';
+  } else if (complexity >= heavyThreshold) {
+    reasoning += 'An athlete or a parent stays on Quick Round.';
   } else {
     reasoning += 'Boundary case. Quick Round default with escalation available.';
   }

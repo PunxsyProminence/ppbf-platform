@@ -14,7 +14,7 @@ import {
 
 describe('response length budget', () => {
   test.each(['quick_round', 'recovery_round'])('%s carries the 150-word budget', (sessionType) => {
-    const prompt = buildResponseLengthPrompt(sessionType);
+    const prompt = buildResponseLengthPrompt(sessionType, 'coach');
     expect(prompt).toContain('150 words');
     expect(prompt).toContain('Lead with the answer');
   });
@@ -22,7 +22,7 @@ describe('response length budget', () => {
   test.each(['heavy_bag', 'film_study', 'scout_report', 'board_summary'])(
     '%s stays long-form and is never capped at 150 words',
     (sessionType) => {
-      const prompt = buildResponseLengthPrompt(sessionType);
+      const prompt = buildResponseLengthPrompt(sessionType, 'coach');
       expect(prompt).not.toContain('150 words');
       expect(prompt).toContain('Long-form');
     },
@@ -31,9 +31,31 @@ describe('response length budget', () => {
   test('the budget explicitly subordinates itself to safety text', () => {
     // A model told to be brief trims the deferral first unless told not to.
     // If this line disappears, brevity starts competing with doctrine.
-    const prompt = buildResponseLengthPrompt('quick_round');
+    const prompt = buildResponseLengthPrompt('quick_round', 'coach');
     expect(prompt).toContain('Safety text always wins');
     expect(prompt).toMatch(/Never shorten or drop a required medical deferral/);
+  });
+});
+
+// OD-2026-11-21-004, Q-CHAT-1: nobody is told to offer a Heavy Bag Session to somebody who
+// cannot choose one.
+const HEAVY_BAG_OFFER = '\n- If the topic genuinely needs depth, give the short answer and offer a Heavy Bag Session for the deep dive.';
+
+describe('the Heavy Bag offer, by role', () => {
+  const full = buildResponseLengthPrompt('quick_round', 'coach');
+
+  test.each(['coach', 'admin', 'organization_admin', 'platform_owner'])('%s is still offered it', (role) => {
+    expect(buildResponseLengthPrompt('quick_round', role)).toBe(full);
+    expect(full.endsWith(HEAVY_BAG_OFFER)).toBe(true);
+  });
+
+  test.each(['athlete', 'parent', 'staff', 'volunteer', 'board'])('%s is not, and the rest is word for word', (role) => {
+    expect(buildResponseLengthPrompt('quick_round', role)).toBe(full.replace(HEAVY_BAG_OFFER, ''));
+    expect(composeShadowSystemPrompt({ role, sessionType: 'quick_round', gym: null })).not.toContain('Heavy Bag');
+  });
+
+  test('the composed prompt carries it for a coach', () => {
+    expect(composeShadowSystemPrompt({ role: 'coach', sessionType: 'quick_round', gym: null })).toContain(HEAVY_BAG_OFFER);
   });
 });
 

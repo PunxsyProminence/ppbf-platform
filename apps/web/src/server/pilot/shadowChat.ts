@@ -6,6 +6,7 @@ import { getCurrentContactCap, isCapSet } from './athleteContactCaps';
 import { MINOR_LIMIT_TYPES, readAthleteMinorLimits } from './athleteMinorLimits';
 import type { PilotRole } from './contracts';
 import { ForbiddenError } from './errors';
+import { canUseShadowSessionType } from './shadowChatCapabilities';
 import { buildAthleteLimitsSection, type ShadowAthleteLimits } from './shadowContextBuilder';
 import { listRecentNearMisses } from './shadowNearMisses';
 import { LIBRARY_HAS_NOTHING_YET } from './shadowNoAnswer';
@@ -1744,13 +1745,16 @@ Want a rep count to build that into this week's rounds?"`;
  * The budget must never outrank doctrine: the prompt says so explicitly,
  * because a model told to be brief will otherwise trim the deferral first.
  */
-export function buildResponseLengthPrompt(sessionType: string): string {
+export function buildResponseLengthPrompt(sessionType: string, role: string): string {
   if (sessionType === 'quick_round' || sessionType === 'recovery_round') {
+    // Only offered to someone who can choose it (shadowChatCapabilities.ts).
+    const offer = canUseShadowSessionType(role as PilotRole, 'heavy_bag')
+      ? '\n- If the topic genuinely needs depth, give the short answer and offer a Heavy Bag Session for the deep dive.'
+      : '';
     return `## RESPONSE LENGTH
 - Keep the entire reply under about 150 words.
 - Lead with the answer: one direct observation, one practical next step, then stop.
-- Safety text always wins over the budget. Never shorten or drop a required medical deferral, handoff, or RESEARCH NEEDED label to save words.
-- If the topic genuinely needs depth, give the short answer and offer a Heavy Bag Session for the deep dive.`;
+- Safety text always wins over the budget. Never shorten or drop a required medical deferral, handoff, or RESEARCH NEEDED label to save words.${offer}`;
   }
 
   return `## RESPONSE LENGTH
@@ -1823,7 +1827,7 @@ export function composeShadowSystemPrompt(input: {
 
 ${SHADOW_SYSTEM_PROMPT}
 
-${buildResponseLengthPrompt(input.sessionType)}
+${buildResponseLengthPrompt(input.sessionType, input.role)}
 
 ${buildRegisterPrompt(input.role)}`;
 }

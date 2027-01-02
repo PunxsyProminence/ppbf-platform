@@ -96,7 +96,8 @@ User Query
   (`FALLBACK_RESPONSES`) never queues
   (`app/api/pilot/shadow/chat/route.ts`, the background Heavy Bag branch).
 - High-risk medical/psychological patterns force Heavy Bag regardless of the
-  complexity score. Safety escalation is never latency-optimized away.
+  complexity score. Safety escalation is never latency-optimized away. An
+  athlete and a parent stay on Quick Round (OD-2026-11-21-004, Q-CHAT-1).
 - All timeouts stay under 240s because that is the Azure Container Apps ingress
   limit; a longer provider wait would be cut off by the platform.
 - All paths are deterministic and explainable (routing rationale and
@@ -200,7 +201,8 @@ complexity score:
    conditional-logic patterns, +0.05 each, capped at +0.3
 3. **High-risk patterns** — concussion, medical clearance, return-to-play,
    surgery, prescription, weight cutting, self-harm/mental-health: **+0.6**,
-   which forces Heavy Bag regardless of everything else
+   which forces Heavy Bag regardless of everything else, except for an
+   athlete or a parent
 4. **Role baseline** — coach +0.15, admin/org-admin +0.1, platform owner/staff
    +0.05, parent/board 0, athlete/volunteer −0.05
 
@@ -213,12 +215,12 @@ earlier drafts of this section described both, but they were never built.
 
 **Routing Decision (thresholds in code):**
 - **complexity < 0.4:** Quick Round
-- **complexity ≥ 0.6:** Heavy Bag
+- **complexity ≥ 0.6:** Heavy Bag; Quick Round for an athlete or a parent
 - **0.4 ≤ complexity < 0.6 (boundary):** Quick Round, with a manual-override
   flag offered to authorized roles
 
 **Known limitation:** as a pure heuristic it will misroute nuanced language in
-both directions (high-risk patterns excepted — those always escalate). The
+both directions (high-risk patterns excepted — for the other roles those always escalate). The
 planned evolution is to log (query, tier, override, outcome) and calibrate or
 augment with a small classifier once labeled volume exists — not before
 (capability build plan, Track S8).
