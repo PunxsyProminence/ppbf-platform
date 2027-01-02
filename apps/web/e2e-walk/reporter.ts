@@ -66,7 +66,7 @@ export default class WalkList implements Reporter {
     this.outside.push(plain(error.message ?? 'unknown error').slice(0, 400));
   }
 
-  onEnd(): { status: 'passed' | 'failed' } {
+  async onEnd(): Promise<{ status: 'passed' | 'failed' }> {
     const asked = (process.env.WALK_JOBS ?? '').split(',').filter(Boolean);
     const list: Line[] = JOBS.filter((one) => asked.length === 0 || asked.includes(one.id)).map((one) => this.lines.get(one.id) ?? {
       id: one.id, title: one.title, first: one.first === true, result: 'NOT WRITTEN YET', why: '', shots: [],
