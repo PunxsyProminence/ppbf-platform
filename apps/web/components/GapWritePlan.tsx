@@ -65,7 +65,7 @@ export function WritePlan({ athleteId, choice, about, cards, onEnded, onWriting 
     }, controller.signal);
     if (controller.signal.aborted) return;
     if (answer === null || answer.status >= 500) { setState({ phase: 'maybe', line: MAYBE }); return; }
-    if (answer.status === 200) { setState({ phase: 'written', line: 'The plan is written. Log the work under it.' }); return; }
+    if (answer.status === 200) { setState({ phase: 'written', line: `The plan is written: ${now.title.trim()}.` }); return; }
     const end = endOf(answer);
     if (end) { onEnded(`The plan was not written. ${end}`); return; }
     setState({ phase: 'open', line: `The plan was not written. ${refusalWords({ status: answer.status, error: answer.body.error })}` });

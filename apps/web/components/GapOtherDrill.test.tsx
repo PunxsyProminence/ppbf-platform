@@ -6,9 +6,15 @@ import { Activity } from 'react';
 import { ACCEPT_REASONS } from '@/src/server/pilot/improvementReasons';
 import { LIMIT_NAMES, WHERE_LIMIT_IS_SET } from '@/src/server/pilot/improvementLimits';
 
-import { GapOptions } from './GapOptions';
+import { GapOptions as Card } from './GapOptions';
+import { useOptionCards } from './optionCards';
 
 jest.mock('@/src/server/pilot/db', () => ({}));
+
+/** The card as the page draws it, with what the cards of one page share. */
+function GapOptions(props: Omit<ComponentProps<typeof Card>, 'cards'>) {
+  return <Card {...props} cards={useOptionCards(props.athleteId)} />;
+}
 
 type Row = Record<string, unknown>;
 interface Asked { path: string; body: Row; signal: AbortSignal; reply: (status: number, body: unknown) => Promise<void>; lose: () => Promise<void> }

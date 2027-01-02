@@ -22,12 +22,14 @@ export interface DrawnChoice {
   record: string;
 }
 export interface ToGive extends DrawnChoice {
+  /** Its title, with when it was chosen where two on this list have the same one: no two presses have one name. */
+  named: string;
   /** The list it was chosen from, which answers with the limits as they are now. */
   draftId: string;
   /** Each limit's row as the coach who chose it was shown it. */
   limitRows: Record<LimitName, string>;
   /** Why it cannot be given out today; null when it can. */
-  not: { head: string; why: string; link: { href: string; words: string } | null } | null;
+  not: { head: string; why: string; link: Way | null } | null;
   untested: string;
 }
 export interface OpenInWords { athleteId: string; readBy: string; toGive: ToGive[]; given: DrawnChoice[] }
@@ -37,11 +39,13 @@ const NOT_CHECKED = 'Whether every step can be given out, and which drills have 
 const untestedLine = (names: readonly string[]) => (names.length === 0 ? '' : names.length === 1
   ? `This drill has not been floor-tested by a coach of this gym: ${names[0]}.` : `These drills have not been floor-tested by a coach of this gym: ${names.join(', ')}.`);
 
+interface Way { href: string; words: string; then: string }
 /** Where a coach sees to it: most of it in the gym's own drills. */
-const DRILLS = { href: '/coach/drills', words: 'Open the Drill Library' };
-const WHERE: Readonly<Record<string, { href: string; words: string }>> = { IMPROVEMENT_ISSUE_GYM_RUNS_NEWER: { href: '/coach/workout-templates', words: 'Open Workout Templates' } };
+const DRILLS: Way = { href: '/coach/drills', words: 'Open the Drill Library', then: 'Then come back and press “Read this list again”.' };
+// Only the press on this card ties work to a choice.
+const WHERE: Readonly<Record<string, Way>> = { IMPROVEMENT_ISSUE_GYM_RUNS_NEWER: { href: '/coach/workout-templates', words: 'Open Workout Templates', then: 'This list cannot tell what is given out there. It stays here as not given out.' } };
 
-function choiceInWords(from: Row): DrawnChoice {
+function choiceInWords(from: Row): DrawnChoice & { chosen: string } {
   const option = row(from.option);
   const kind = wordOf({ drill: 'Drill', workout: 'Workout' }, option.kind);
   const name = from.name === null ? null : text(from.name);
@@ -51,28 +55,32 @@ function choiceInWords(from: Row): DrawnChoice {
   const texts = decision && { work: text(decision.text), expects: text(decision.expectedOutcome) };
   const when = decision && (formatGymDateTimeShort(text(decision.decidedAt)) ?? unknown());
   const mine = yesOrNo(from.byThisAccount);
-  const picks = [when && `the decision of ${when}`, name && `the ${kind.toLowerCase()} ${name}`, level && `the level ${level}`].filter(Boolean) as string[];
+  // As the log asks for it: its picker opens on the newest version, which need not be this one.
+  const picks = [when && `the decision of ${when}`, name && `the ${kind.toLowerCase()} ${name}, version ${whole(option.version)}`, level && `the level ${level}`].filter(Boolean).join('; ');
+  const day = formatGymDay(text(from.acceptedOn)) ?? unknown();
   return {
-    id: text(from.acceptanceId),
+    id: text(from.acceptanceId), chosen: when ?? day,
     title: `${name ?? `A ${kind.toLowerCase()} your gym no longer has`}${level ? `, ${level}` : ''}`,
     target: target.kind === 'energy' ? 'energy' : target.kind === 'behaviour' ? { behaviourKey: text(target.behaviourKey) } : unknown(),
     lines: [
       `${kind}, version ${whole(option.version)}.`,
       // The decision goes when the account that made it is removed; the choice and its day stay.
-      when ? `Chosen on ${when} by ${mine ? 'you' : 'someone else on the staff'}.` : `Chosen on ${formatGymDay(text(from.acceptedOn)) ?? unknown()}. The time and the words of that decision are not kept any more.`,
+      when ? `Chosen on ${when} by ${mine ? 'you' : 'someone else on the staff'}.` : `Chosen on ${day}. The time and the words of that decision are not kept any more.`,
       ...(texts ? [`What to work on: ${ended(texts.work)}`, `What is expected from it: ${ended(texts.expects)}`] : []),
     ],
     texts,
-    record: `When you log this work, pick ${picks.length > 1 ? `${picks.slice(0, -1).join(', ')} and ${picks.at(-1)}` : picks[0] ?? 'what was done'}.${when ? '' : ' Its decision is not kept any more, so the log cannot name it.'}`,
+    record: `When you log this work, pick ${picks || 'what was done'}.${when ? '' : ' Its decision is not kept any more, so the log cannot name it.'}${name ? '' : ` This version of the ${kind.toLowerCase()} is not in the library any more, so the log cannot name that either.`}`,
   };
 }
 
-function toGiveInWords(from: Row): ToGive {
+function toGiveInWords(from: Row, at: number, all: Row[]): ToGive {
+  const choice = choiceInWords(from);
+  const twin = all.some((other, where) => where !== at && choiceInWords(other).title === choice.title);
   const not = from.not === null ? null : row(from.not);
   const over = not !== null && yesOrNo(not.over);
   const rowsThen = Object.entries(row(from.limitRows)).map(([limit, then]) => [limitOf(limit), text(then)] as const);
   return {
-    ...choiceInWords(from), draftId: text(from.draftId),
+    ...choice, named: twin ? `${choice.title}, chosen on ${choice.chosen}` : choice.title, draftId: text(from.draftId),
     limitRows: Object.fromEntries(rowsThen) as Record<LimitName, string>,
     not: not && {
       head: over ? 'This can no longer be given out' : 'This cannot be given out as things stand',
@@ -92,7 +100,8 @@ export function openChoicesInWords(body: Row): OpenInWords | null {
       given: rows(body.givenOut).map((from) => {
         const choice = choiceInWords(from);
         const steps = from.steps === null ? '' : `, in ${whole(from.steps)} ${from.steps === 1 ? 'step' : 'steps'}`;
-        return { ...choice, lines: [...choice.lines, `Given out on ${formatGymDay(text(from.givenOutOn)) ?? unknown()}${steps}.`] };
+        return { ...choice, lines: [...choice.lines, `Given out on ${formatGymDay(text(from.givenOutOn)) ?? unknown()}${steps}.`,
+          from.decision === null ? 'Its decision is gone, so this list cannot tell whether a coach has logged the work.' : 'No coach has logged work under this decision yet.'] };
       }),
     };
   } catch {

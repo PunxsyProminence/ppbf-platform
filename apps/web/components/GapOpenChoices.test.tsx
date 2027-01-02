@@ -67,7 +67,8 @@ const sent = () => asked.map(({ path, method }) => `${method} ${path}`);
 const tap = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
 const tick = (label: string) => act(async () => { fireEvent.click(screen.getByLabelText(label)); });
 const text = () => screen.getByTestId('gap-open-choices').textContent;
-const said = () => screen.getAllByRole('status').map((each) => each.textContent).at(-1);
+/** What a screen reader was told last, wherever on the card it stands. */
+const said = () => screen.getAllByRole('status').map((each) => each.textContent).filter(Boolean).at(-1) ?? '';
 const buttons = () => screen.getAllByRole('button').map((each) => each.getAttribute('aria-label') ?? each.textContent);
 const TITLE = 'Able, Standard (B)';
 const OPEN = `Give this out: ${TITLE}`;
@@ -77,7 +78,9 @@ const RELOAD = 'Read this list again';
 const SEEN = 'I have seen this';
 const NOT_KNOWN = 'No clear answer came back, so it is not known whether this was given out. Press “Send it again” to find out. It is given out once. If that never answers, reload the page. It may have been given out.';
 const LOOK_FIRST = 'Nothing was given out yet. This athlete’s limits were read again. Look at them and at anything asked here, then press again.';
-const RECORD = 'When you log this work, pick the decision of Nov 3, 2026, 5:12 PM, the drill Able and the level Standard (B).';
+const RECORD = 'When you log this work, pick the decision of Nov 3, 2026, 5:12 PM; the drill Able, version 3; the level Standard (B).';
+const LOG_IT = 'Work is logged under a plan. It may be written already, so look there first. Open the plansThen log it on the page “The Work”. There a decision shows its day and its words. Open The Work';
+const NOT_LOGGED = 'No coach has logged work under this decision yet.';
 
 async function drawn(body: Row = open()) {
   const view = render(<GapOpenChoices {...props()} />);
@@ -129,6 +132,19 @@ describe('the list', () => {
     expect(screen.getByText(words)).toBeVisible();
   });
 
+  test('the same one chosen twice: each press says which', async () => {
+    await drawn(open([choice(), choice({ acceptanceId: 'acc-2', draftId: 'd/2 &', decision: { decidedAt: '2026-11-04T22:12:00.000Z', ...MINE } }), choice({ acceptanceId: 'acc-3', name: 'Zig' })]));
+    expect(buttons()).toEqual([`${OPEN}, chosen on Nov 3, 2026, 5:12 PM`, `${OPEN}, chosen on Nov 4, 2026, 5:12 PM`, 'Give this out: Zig, Standard (B)', RELOAD]);
+    await tap(`${OPEN}, chosen on Nov 4, 2026, 5:12 PM`);
+    expect(last().path).toBe('?draftId=d%2F2%20%26');
+    await last().reply(200, list({}, { draftId: 'd/2 &' }));
+    expect(buttons()).toContain(`${PRESS}, chosen on Nov 4, 2026, 5:12 PM`);
+    // Read again, the form goes with the list it was on.
+    await tap(RELOAD);
+    await last().reply(200, open());
+    expect(buttons()).toEqual([OPEN, RELOAD]);
+  });
+
   test('none is said as none; what could not be read is not', async () => {
     await drawn(open([]));
     expect([said(), buttons()]).toEqual(['Nothing is waiting to be given out.', [RELOAD]]);
@@ -163,7 +179,8 @@ describe('the list', () => {
     expect(buttons()).toEqual([RELOAD]);
     for (const words of [head, why]) expect(screen.getByText(words)).toBeVisible();
     expect(screen.queryAllByRole('link').map((each) => [each.getAttribute('href'), each.textContent])).toEqual(link ? [link] : []);
-    expect(text()?.includes('Then come back and press “Read this list again”.')).toBe(link !== null);
+    // What is given out on that page is not tied to this choice, so coming back shows nothing new.
+    expect([text()?.includes('Then come back and press “Read this list again”.'), text()?.includes('This list cannot tell what is given out there. It stays here as not given out.')]).toEqual([link?.[0] === '/coach/drills', link?.[0] === '/coach/workout-templates']);
   });
 
   test.each([
@@ -181,14 +198,13 @@ describe('the list', () => {
       given({ acceptanceId: 'e', decision: null, name: null, option: { kind: 'workout', lineage: 'w', version: 2, demandLevel: null } }),
     ]));
     expect([said(), buttons()]).toEqual(['Nothing is waiting to be given out.', [RELOAD]]);
-    expect(screen.getByText('No coach has logged work under these decisions yet.')).toBeVisible();
     const cards = screen.getAllByRole('article').map((each) => each.textContent);
-    expect(cards[0]).toContain(`Given out on November 4, 2026.${RECORD}Work is logged under a plan. It may be written already, so look there first. Open the plans`);
-    expect(cards[1]).toContain('Given out on November 4, 2026, in 3 steps.When you log this work, pick the decision of Nov 3, 2026, 5:12 PM and the workout Circuit.');
+    expect(cards[0]).toContain(`Given out on November 4, 2026.${NOT_LOGGED}${RECORD}${LOG_IT}`);
+    expect(cards[1]).toContain(`Given out on November 4, 2026, in 3 steps.${NOT_LOGGED}When you log this work, pick the decision of Nov 3, 2026, 5:12 PM; the workout Circuit, version 2.Work is`);
     expect(cards[2]).toContain('in 1 step.');
-    expect(cards[3]).toContain('When you log this work, pick the drill Able and the level Standard (B). Its decision is not kept any more, so the log cannot name it.');
-    expect(cards[4]).toContain('When you log this work, pick what was done. Its decision is not kept any more');
-    expect(screen.getAllByRole('link').map((each) => each.getAttribute('href'))).toEqual(Array(5).fill('/coach/intervention-protocols'));
+    expect(cards[3]).toContain('Its decision is gone, so this list cannot tell whether a coach has logged the work.When you log this work, pick the drill Able, version 3; the level Standard (B). Its decision is not kept any more, so the log cannot name it.Work is');
+    expect(cards[4]).toContain('When you log this work, pick what was done. Its decision is not kept any more, so the log cannot name it. This version of the workout is not in the library any more, so the log cannot name that either.');
+    expect(screen.getAllByRole('link').map((each) => each.getAttribute('href'))).toEqual(Array(5).fill(['/coach/intervention-protocols', '/coach/intervention-executions']).flat());
   });
 });
 
@@ -282,6 +298,45 @@ describe('the press', () => {
     expect((last().body.confirmations as unknown[]).length).toBe(3);
   });
 
+  test('what was asked about a limit is not asked of the next one that is set', async () => {
+    const rows = { [STAGE]: 'row-1' };
+    await giving(list(rows, { athleteIsMinor: true }), { limitRows: rowsOf(rows) });
+    await tap(PRESS);
+    await last().reply(409, toConfirm({ limitRows: rowsOf(rows), pastLimits: [{ limit: STAGE, highestAllowedStage: 'conditioned', optionLevel: 'open_sparring' }], noSevenDayNumber: true }));
+    await last().reply(200, list(rows, { athleteIsMinor: true }));
+    await tick(SEEN);
+    await tick('Go on without that number');
+    await tap(PRESS);
+    // Both were set again meanwhile, and this goes over neither.
+    const now = { [STAGE]: 'row-2', [DAYS]: 'row-2' };
+    await last().reply(409, toConfirm({ limitRows: rowsOf(now), changed: [STAGE, DAYS] }));
+    await last().reply(200, list(now, { athleteIsMinor: true }));
+    expect([screen.queryByText('It goes over a limit a coach set'), screen.queryByLabelText('Go on without that number'), screen.getAllByText('Not as it was when this was chosen').length]).toEqual([null, null, 2]);
+    const boxes = screen.getAllByLabelText(SEEN);
+    expect(boxes.map((box) => document.getElementById(box.getAttribute('aria-describedby')!)?.textContent)).toEqual([expect.stringMatching(/^Highest stage: /), expect.stringMatching(/^Hard or open sessions/)]);
+  });
+
+  test('the keyboard keeps its place when what was pressed goes', async () => {
+    await drawn();
+    await tap(OPEN);
+    expect(screen.getByRole('button', { name: OPEN })).toHaveAttribute('aria-expanded', 'true');
+    await last().lose();
+    const again = () => screen.getByRole('button', { name: `Read the limits again: ${TITLE}` });
+    again().focus();
+    await tap(`Read the limits again: ${TITLE}`);
+    await last().lose();
+    expect(document.activeElement).toHaveTextContent('Nothing was given out. This athlete’s limits could not be read.');
+    again().focus();
+    await tap(`Read the limits again: ${TITLE}`);
+    await last().reply(200, list());
+    expect(document.activeElement).toHaveTextContent('This athlete’s limits now');
+    screen.getByRole('button', { name: PRESS }).focus();
+    await tap(PRESS);
+    await last().reply(409, { error: 'No.', code: 'IMPROVEMENT_LIMITS_STOP', reason: 'limits_not_set', missing: [], unreadable: [] });
+    await last().reply(200, { ok: true, listed: false, read_by_account_id: 'acct-1', reason: 'limits_not_set', missing: [{ limit: HEAT, whereSet: '/coach/athlete-limits' }], unreadable: [] });
+    expect(document.activeElement).toHaveTextContent('Nothing was given out. A limit is not set for this athlete, who is under 18.');
+  });
+
   test('a limit that was set and ended again is asked about again', async () => {
     await giving(list({}, { athleteIsMinor: true }), { limitRows: rowsOf({ [DAYS]: 'd1' }) });
     await tick('Go on without that number');
@@ -367,6 +422,7 @@ describe('what becomes of it', () => {
       await tap(asked.length === 0 ? PRESS : AGAIN);
       await lose();
       expect([said(), buttons()]).toEqual([NOT_KNOWN, [OPEN, AGAIN, RELOAD]]);
+      expect(screen.getByText('Press “Send it again” above first. Until it is known what became of that one, nothing else on this list can be pressed.')).toBeVisible();
       // Its form is the only way to find out, so it cannot be put away.
       await tap(OPEN);
       await tap(RELOAD);
@@ -476,7 +532,7 @@ describe('what becomes of it', () => {
       await last().reply(201, { ok: true, created: true, acceptanceId: 'acc-1', workoutIssueId: 'i', steps: 2, status: 'given_out', adopted_drills: [], updated_drills: [], untested_drills: [], ...over });
       return [...screen.getByRole('article').querySelectorAll('[tabindex="-1"] ~ p')].map((each) => each.textContent);
     };
-    const log = ['When you log this work, pick the decision of Nov 3, 2026, 5:12 PM and the workout Circuit.', expect.stringMatching(/^Work is logged under a plan/)];
+    const log = ['When you log this work, pick the decision of Nov 3, 2026, 5:12 PM; the workout Circuit, version 2.', expect.stringMatching(/^Work is logged under a plan/), expect.stringMatching(/^Then log it on the page “The Work”/)];
     expect(await give({})).toEqual(log);
     expect(await give({ adopted_drills: [{ name: 'Able' }], updated_drills: [{ name: 'Zig' }, { name: 'Zag' }], untested_drills: [{ name: 'Able' }], hold_warning: { scope: 'all_training' } })).toEqual([
       'New in your gym’s drills: Able.', 'Brought up to the version in this workout: Zig, Zag.', 'This drill has not been floor-tested by a coach of this gym: Able.',
@@ -507,6 +563,31 @@ test('the page hidden and shown again: a read that was stopped is made again, an
   expect([said(), buttons()]).toEqual([NOT_KNOWN, [OPEN, AGAIN, RELOAD]]);
   // And nothing that is read already is read again.
   expect(asked).toHaveLength(5);
+});
+
+test('a second read that hiding the page stopped is made again too, of the list and of the limits', async () => {
+  const at = (mode: 'visible' | 'hidden') => <Activity mode={mode}><GapOpenChoices {...props()} /></Activity>;
+  const view = render(at('visible'));
+  const away = async () => { await act(async () => { view.rerender(at('hidden')); }); await act(async () => { view.rerender(at('visible')); }); };
+  await last().reply(200, open());
+  await tap(RELOAD);
+  await away();
+  expect(sent()).toEqual(Array(3).fill('GET ?athleteId=ath-1'));
+  await last().reply(200, open());
+  expect(screen.getByRole('button', { name: OPEN })).toHaveAttribute('aria-disabled', 'false');
+  asked = [];
+  await tap(OPEN);
+  await last().lose();
+  await tap(`Read the limits again: ${TITLE}`);
+  await away();
+  expect(sent()).toEqual(Array(3).fill('GET ?draftId=draft-1'));
+  await last().reply(200, list());
+  await tap(PRESS);
+  await last().reply(201, GIVEN);
+  // Looked at again later, the line does not take the keyboard a second time.
+  screen.getByRole('button', { name: RELOAD }).focus();
+  await away();
+  expect(screen.getByRole('button', { name: RELOAD })).toHaveFocus();
 });
 
 test('another athlete is another card, and none is no card', async () => {

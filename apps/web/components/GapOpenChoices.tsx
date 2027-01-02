@@ -26,6 +26,7 @@ import type { LimitName } from '@/src/server/pilot/improvementLimits';
 
 type Row = Record<string, unknown>;
 const ROUTE = '/api/pilot/shadow/options';
+const THE_WORK = '/coach/intervention-executions';
 const SEVEN_DAYS = 'max_hard_open_sessions_per_7_days';
 const A_COACH_SAYS: readonly LimitName[] = ['heat_exposure_minutes_per_session', 'supervision'];
 const HEAD = 't-body mt-[var(--s3)] font-semibold text-[color:var(--bone-100)]';
@@ -127,32 +128,44 @@ function Choices({ athleteId, behaviours, cards, onEnded }: Readonly<Props & { o
   return (
     <>
       <h3 className={HEAD}>Chosen, not given out yet</h3>
-      <p role="status" className={SMALL}>
-        {phase === 'reading' ? 'Loading what was chosen...' : phase === 'failed' ? `What was chosen for this athlete could not be read. ${open ? 'This is what was read before.' : 'Do not read this as “none”.'}`
-          : open?.toGive.length === 0 ? 'Nothing is waiting to be given out.' : ''}
-      </p>
+      <p role="status" className={SMALL}>{phase === 'read' && open?.toGive.length === 0 ? 'Nothing is waiting to be given out.' : ''}</p>
       {open?.toGive.map((choice) => drawn(choice, done[choice.id] ? <GivenOut choice={choice} done={done[choice.id]!} plan={plan(choice)} /> : choice.not ? (
         <>
           <p className={STRONG}>{choice.not.head}</p>
           <p className={SMALL}>{choice.not.why}</p>
-          {choice.not.link ? <p className={SMALL}><Link className="underline" href={choice.not.link.href} aria-label={`${choice.not.link.words}: ${choice.title}`}>{choice.not.link.words}</Link> Then come back and press “Read this list again”.</p> : null}
+          {choice.not.link ? <p className={SMALL}><Link className="underline" href={choice.not.link.href} aria-label={`${choice.not.link.words}: ${choice.named}`}>{choice.not.link.words}</Link> {choice.not.link.then}</p> : null}
         </>
       ) : (
         <>
           {choice.untested ? <p className={SMALL}>{choice.untested}</p> : null}
-          <button type="button" className="btn btn--ghost" aria-expanded={opened === choice.id} aria-disabled={locked} aria-label={`Give this out: ${choice.title}`} onClick={() => { if (!locked) setOpened(opened === choice.id ? null : choice.id); }}>Give this out</button>
+          <button type="button" className="btn btn--ghost" aria-expanded={opened === choice.id} aria-disabled={locked} aria-label={`Give this out: ${choice.named}`} onClick={() => { if (!locked) setOpened(opened === choice.id ? null : choice.id); }}>Give this out</button>
           {opened === choice.id ? <GiveOut choice={choice} athleteId={athleteId} readBy={open.readBy} isReader={isReader} onEnded={onEnded} onPhase={setHeld} onDone={(how) => setDone((before) => ({ ...before, [choice.id]: how }))} /> : null}
         </>
       )))}
       {open && open.given.length > 0 ? (
         <>
           <h3 className={HEAD}>Given out, and still to do</h3>
-          <p className={SMALL}>No coach has logged work under these decisions yet.</p>
-          {open.given.map((choice) => drawn(choice, <><p className={STRONG}>{choice.record}</p>{plan(choice)}</>))}
+          {open.given.map((choice) => drawn(choice, <ToRecord choice={choice} plan={plan(choice)} />))}
         </>
       ) : null}
       <button type="button" className="btn btn--ghost mt-[var(--s2)]" aria-disabled={!free} onClick={() => { if (free) { setOpened(null); void read(); } }}>Read this list again</button>
+      {/* By the button: on a phone the top of a long list is out of sight. */}
+      <p role="status" className={SMALL}>
+        {phase === 'reading' ? 'Loading what was chosen...' : phase === 'failed' ? `What was chosen for this athlete could not be read. ${open ? 'This is what was read before.' : 'Do not read this as “none”.'}` : ''}
+      </p>
+      {held === 'unanswered' ? <p className={SMALL}>Press “Send it again” above first. Until it is known what became of that one, nothing else on this list can be pressed.</p> : null}
       {writing ? <p className={SMALL}>Save the plan, or press “Write the plan” again to put it away, before you read this list again.</p> : null}
+    </>
+  );
+}
+
+/** What a coach needs when the work is logged, said again here because a reload takes the first line away. */
+function ToRecord({ choice, plan }: Readonly<{ choice: DrawnChoice; plan: ReactNode }>) {
+  return (
+    <>
+      <p className={STRONG}>{choice.record}</p>
+      {plan}
+      <p className={SMALL}>Then log it on the page “The Work”. There a decision shows its day and its words. <Link className="underline" href={THE_WORK} aria-label={`Open The Work: ${choice.title}`}>Open The Work</Link></p>
     </>
   );
 }
@@ -176,6 +189,15 @@ function GiveOut({ choice, athleteId, readBy, isReader, onEnded, onPhase, onDone
   // Of an adult the list answers although a limit could not be read. That is not "changed", and the route gives nothing out on it.
   const notRead = limits.value?.kind === 'listed' && Object.values(limits.value.limitsNow).some(({ row }) => row === 'not_read');
   const list = limits.value?.kind === 'listed' && !notRead ? limits.value : null;
+  // What was pressed here can go with the part of the form it was in. Then the keyboard goes to what stands there instead.
+  const here = useRef<HTMLParagraphElement>(null);
+  const pressed = useRef(false);
+  const reading = limits.phase === 'reading';
+  useEffect(() => {
+    if (reading || !pressed.current) return;
+    pressed.current = false;
+    if (document.activeElement === null || document.activeElement === document.body) here.current?.focus();
+  }, [reading]);
   const at = (limit: LimitName) => JSON.stringify([limit, list?.limitsNow[limit].row]);
   const questions = list ? questionsNow(choice, list, look) : [];
 
@@ -200,6 +222,7 @@ function GiveOut({ choice, athleteId, readBy, isReader, onEnded, onPhase, onDone
   async function give() {
     if (!list) return;
     if (questions.some(({ limit }) => answers[at(limit)] === undefined)) { save.say('Answer each limit above first. Nothing was sent.'); return; }
+    pressed.current = true;
     settle(await save.send({
       limitRows: Object.fromEntries(Object.entries(list.limitsNow).map(([limit, { row }]) => [limit, row])),
       confirmations: questions.map(({ limit }) => ({ limit, answer: answers[at(limit)] })),
@@ -210,20 +233,20 @@ function GiveOut({ choice, athleteId, readBy, isReader, onEnded, onPhase, onDone
   if (!list) {
     return (
       <>
-        <p role="status" className={SMALL}>
-          {limits.phase === 'reading' ? 'Reading this athlete’s limits...' : limits.phase === 'failed' && limits.value ? 'Nothing was given out. This athlete’s limits could not be read again. This is what was read before.'
+        <p ref={here} tabIndex={-1} role="status" className={SMALL}>
+          {reading ? 'Reading this athlete’s limits...' : limits.phase === 'failed' && limits.value ? 'Nothing was given out. This athlete’s limits could not be read again. This is what was read before.'
             : notRead ? 'Nothing was given out. A limit could not be read.' : limits.value?.kind === 'stopped' ? `Nothing was given out. ${limits.value.notRead ? 'A limit could not be read.' : 'A limit is not set for this athlete, who is under 18.'}`
               : 'Nothing was given out. This athlete’s limits could not be read.'}
         </p>
-        {limits.phase !== 'reading' && limits.value ? (limits.value.kind === 'stopped' ? limits.value.limits : Object.values(limits.value.limitsNow)).map(asLine) : null}
-        {limits.phase === 'reading' ? null : <button type="button" className="btn btn--ghost" aria-label={`Read the limits again: ${choice.title}`} onClick={() => void limits.read()}>Read the limits again</button>}
+        {!reading && limits.value ? (limits.value.kind === 'stopped' ? limits.value.limits : Object.values(limits.value.limitsNow)).map(asLine) : null}
+        {reading ? null : <button type="button" className="btn btn--ghost" aria-label={`Read the limits again: ${choice.named}`} onClick={() => { pressed.current = true; void limits.read(); }}>Read the limits again</button>}
       </>
     );
   }
   return (
-    <Form save={{ ...save, send: async (fields) => settle(await save.send(fields)) }} presses={[{ words: 'Give it out now', label: `Give it out now: ${choice.title}`, onPress: () => void give() }]}>
+    <Form save={{ ...save, send: async (fields) => settle(await save.send(fields)) }} presses={[{ words: 'Give it out now', label: `Give it out now: ${choice.named}`, onPress: () => void give() }]}>
       {list.warnings.map((words) => <p key={words} className={STRONG}>{words}</p>)}
-      <p className={STRONG}>This athlete’s limits now</p>
+      <p ref={here} tabIndex={-1} className={STRONG}>This athlete’s limits now</p>
       {Object.values(list.limitsNow).map(asLine)}
       {questions.map((question) => <Asked key={question.limit} question={question} now={list.limitsNow[question.limit]} answer={answers[at(question.limit)]} onAnswer={(answer) => setAnswers((given) => ({ ...given, [at(question.limit)]: answer }))} />)}
     </Form>
@@ -284,7 +307,7 @@ function GivenOut({ choice, done, plan }: Readonly<{ choice: ToGive; done: Done;
     <div className="space-y-[var(--s2)]">
       <p ref={here} tabIndex={-1} className={STRONG}>{'line' in done ? done.line : given?.head}</p>
       {given?.lines.map((words) => <p key={words} className={SMALL}>{words}</p>)}
-      {given ? <><p className={STRONG}>{choice.record}</p>{plan}</> : null}
+      {given ? <ToRecord choice={choice} plan={plan} /> : null}
       {given?.notes ? <AppNotesList answer={given.notes} /> : null}
     </div>
   );

@@ -18,6 +18,7 @@ import CoachInstructionPanel from '@/components/drills/CoachInstructionPanel';
 import { readAssignmentInstruction, readReferenceInstruction } from '@/components/drills/drillInstructionRead';
 import { useDrillOpener } from '@/components/drills/useDrillOpener';
 import { apiBase } from '@/lib/apiBase';
+import { scaleLevelName } from '@/src/lib/drillPresentation';
 import { formatGymDay, formatGymStamp } from '@/src/lib/gymTime';
 import WorkAxis from '@/components/WorkAxis';
 import type { CoachRosterAthlete } from '@/src/server/pilot/contracts';

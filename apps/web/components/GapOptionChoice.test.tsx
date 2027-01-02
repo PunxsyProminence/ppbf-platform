@@ -11,10 +11,16 @@ import { Activity, type ComponentProps } from 'react';
 import { LIMIT_NAMES, type LimitName, WHERE_LIMIT_IS_SET } from '@/src/server/pilot/improvementLimits';
 import { ACCEPT_REASONS, CLOSE_REASONS } from '@/src/server/pilot/improvementReasons';
 
-import { GapOptions } from './GapOptions';
+import { GapOptions as Card } from './GapOptions';
+import { useOptionCards } from './optionCards';
 
 // The limits' names are read from their module; its database client is not.
 jest.mock('@/src/server/pilot/db', () => ({}));
+
+/** The card as the page draws it, with what the cards of one page share. */
+function GapOptions(props: Omit<ComponentProps<typeof Card>, 'cards'>) {
+  return <Card {...props} cards={useOptionCards(props.athleteId)} />;
+}
 
 type Row = Record<string, unknown>;
 const HEAT = 'heat_exposure_minutes_per_session';
