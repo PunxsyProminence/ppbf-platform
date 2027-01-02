@@ -89,12 +89,13 @@ const tick = (label: string) => act(async () => { fireEvent.click(screen.getByLa
 const SEEN = 'I have seen this';
 const said = () => screen.getAllByRole('status').map((each) => each.textContent).at(-1);
 const buttons = () => screen.getAllByRole('button').map((each) => each.getAttribute('aria-label') ?? each.textContent);
-const NOT_KNOWN = 'No answer came back, so it is not known whether this was saved. Press “Send it again” to find out. It is saved once.';
+const NOT_KNOWN = 'No clear answer came back, so it is not known whether this was saved. Press “Send it again” to find out. It is saved once.';
 const LOOK_FIRST = 'Nothing was saved yet. This athlete’s limits were read again. Look at what is asked here, then press again.';
 
 test('one option: the words filled in, no reason picked, and everything the list showed goes with it', async () => {
   await withList();
   expect(buttons()).toEqual([SHOW, CHOOSE, 'Choose this: Zig, Standard (B)', OTHER, CLOSE]);
+  expect(screen.getAllByRole('button').map((each) => each.textContent)).toEqual(['Show options', 'Choose this', 'Choose this', 'Pick another drill', 'Close this list']);
   expect(screen.queryByLabelText(WORK)).toBeNull();
   await tap(CHOOSE);
   expect([screen.getByLabelText(WORK), screen.getByLabelText(EXPECT)].map((each) => (each as HTMLTextAreaElement).value)).toEqual(['Work on Slips the jab with Able, Standard (B).', 'Better readings on Slips the jab.']);
@@ -185,6 +186,7 @@ describe('what only the coach can answer', () => {
     await tap(SAVE);
     expect([said(), asked]).toEqual(['Answer each limit above first. Nothing was sent.', []]);
     await fits('Supervision', 'It does not fit');
+    expect(screen.getAllByRole('radio').map((each) => (each as HTMLInputElement).checked)).toEqual([true, false, false, true]);
     await tap(SAVE);
     expect(last().body).toEqual(expect.objectContaining({ limitRows: rowsOf(SETS), confirmations: [{ limit: HEAT, answer: 'fits' }, { limit: SUPERVISION, answer: 'does_not_fit' }] }));
   });
@@ -196,6 +198,10 @@ describe('what only the coach can answer', () => {
     expect(form.getByText(/^Heat exposure — minutes per session: 20 /)).toBeVisible();
     await tap(SAVE);
     expect(last().body).toEqual(expect.objectContaining({ limitRows: rowsOf(SETS), confirmations: [] }));
+  });
+  test('a heat limit that could not be read is not shown as one to fit', async () => {
+    await choosing({ limits: limitsOf({ [HEAT]: 'not_read' }) });
+    expect(within(screen.getAllByRole('article')[0]).queryByText(/Heat exposure/)).toBeNull();
   });
   test('a limit the option goes over, the 7-day count too: seen first, for an adult as well', async () => {
     const rows = { [STAGE]: 'cap-1', [DAYS]: 'cap-1' };
@@ -257,6 +263,16 @@ describe('look first', () => {
     expect(screen.getByText(/^Chosen on November 3, 2026/)).toBeVisible();
   });
 
+  test('a limit the form asks nothing about changed: it is still named', async () => {
+    const CUT = 'weight_cut_max_percent_body_weight';
+    await choosing();
+    await tap(SAVE);
+    await last().reply(409, toConfirm({ limitRows: rowsOf({ [CUT]: 'w-1' }), changed: [CUT] }));
+    await last().reply(200, list({ limits: limitsOf({ [CUT]: 'w-1' }, { [CUT]: 2 }), changed: [CUT] }));
+    const form = within(screen.getAllByRole('article')[0]);
+    expect([form.getByText('Changed since you looked'), form.getByText(/: 2 \(set October 30, 2026\)$/)]).toHaveLength(2);
+  });
+
   test('it changes once more: the answer about the first change is gone, and it is asked again', async () => {
     await choosing();
     for (const row of ['cap-2', 'cap-3']) {
@@ -315,6 +331,47 @@ describe('look first', () => {
     expect(screen.getByRole('group', { name: /^Heat exposure — minutes per session: 5 / })).toBeVisible();
   });
 
+  test('two limits, one after the other: both stay asked, with the answer each has, and both go', async () => {
+    const rows = { [STAGE]: 'cap-2', [DAYS]: 'cap-2' };
+    await choosing();
+    await tap(SAVE);
+    await last().reply(409, toConfirm({ limitRows: rowsOf(rows), changed: [STAGE, DAYS], pastLimits: [PAST_STAGE] }));
+    await last().reply(200, list({ limits: limitsOf(rows), changed: [STAGE, DAYS] }));
+    await tick(SEEN);
+    await tap(SAVE);
+    // Sessions were logged meanwhile. The refusal names only what was not answered.
+    await last().reply(409, toConfirm({ limitRows: rowsOf(rows), pastLimits: [PAST_DAYS] }));
+    await last().reply(200, list({ limits: limitsOf(rows), changed: [STAGE, DAYS] }));
+    expect(screen.getAllByLabelText(SEEN).map((each) => [(each as HTMLInputElement).checked, document.getElementById(each.getAttribute('aria-describedby')!)?.textContent])).toEqual([
+      [true, 'The highest stage set is “Conditioned contact”. This is “Open sparring”.'], [false, DAYS_WORDS]]);
+    await act(async () => { fireEvent.click(screen.getAllByLabelText(SEEN)[1]); });
+    await tap(SAVE);
+    expect(last().body.confirmations).toEqual([{ limit: STAGE, answer: 'confirmed' }, { limit: DAYS, answer: 'confirmed' }]);
+    // And when that limit is another one by now, what was said of the old one is gone.
+    await last().reply(409, toConfirm({ limitRows: rowsOf({ ...rows, [STAGE]: 'cap-3' }), changed: [STAGE], pastLimits: [] }));
+    await last().reply(200, list({ limits: limitsOf({ ...rows, [STAGE]: 'cap-3' }), changed: [STAGE, DAYS] }));
+    expect(screen.getAllByLabelText(SEEN)).toHaveLength(1);
+  });
+
+  test('a 7-day number set and ended again: going on without one is asked again, not remembered', async () => {
+    const WITHOUT = 'Go on without that number';
+    const option1 = option('Able', { spars: true, ...limited({ notOrdered: [{ reason: 'no_7_day_number' }] }) });
+    const minor = (rows: Partial<Record<LimitName, string>> = {}, over: Row = {}) => ({ options: [option1], athleteIsMinor: true, limits: limitsOf(rows), ...over });
+    await choosing(minor());
+    await tick(WITHOUT);
+    await tap(SAVE);
+    await last().reply(409, toConfirm({ limitRows: rowsOf({ [DAYS]: 'cap-9' }), changed: [DAYS] }));
+    await last().reply(200, list(minor({ [DAYS]: 'cap-9' }, { changed: [DAYS] })));
+    expect(screen.queryByLabelText(WITHOUT)).toBeNull();
+    await tap(SAVE);
+    await last().reply(409, toConfirm({ changed: [DAYS], noSevenDayNumber: true }));
+    await last().reply(200, list(minor()));
+    expect(screen.getByLabelText(WITHOUT)).not.toBeChecked();
+    const before = asked.length;
+    await tap(SAVE);
+    expect(asked).toHaveLength(before);
+  });
+
   test('a minor whose 7-day number ended since: asked then', async () => {
     await choosing({ athleteIsMinor: true, limits: limitsOf({ [DAYS]: 'cap-1' }) });
     await tap(SAVE);
@@ -348,19 +405,26 @@ describe('look first', () => {
 });
 
 describe('one save', () => {
-  test.each<[string, (sent: Asked) => Promise<void>]>([['no answer', (sent) => sent.lose()], ['the server failed', (sent) => sent.reply(503, {})]])(
+  test.each<[string, (sent: Asked) => Promise<void>]>([
+    ['no answer', (sent) => sent.lose()], ['the server failed', (sent) => sent.reply(500, {})], ['another failure', (sent) => sent.reply(503, {})], ['an answer that does not say it was saved', (sent) => sent.reply(200, {})],
+  ])(
     '%s: nobody knows, the words are locked, and the very same request goes again until there is an answer', async (_name, lost) => {
       await choosing();
+      screen.getByRole('button', { name: SAVE }).focus();
       await tap(SAVE);
       const sent = last().body;
       await lost(last());
+      // The button that was pressed is the one that sends it again, so the keyboard is still on it.
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: AGAIN }));
       expect([said(), buttons()]).toEqual([NOT_KNOWN, [SHOW, CHOOSE, ...Object.values(ACCEPT_REASONS), AGAIN, 'Choose this: Zig, Standard (B)', OTHER, CLOSE]]);
       expect([WORK, EXPECT].map((label) => screen.getByLabelText(label).matches(':disabled'))).toEqual([true, true]);
-      // Nor is it put away, or another opened, while nobody knows.
-      for (const name of [CHOOSE, 'Choose this: Zig, Standard (B)', OTHER, CLOSE]) await tap(name);
+      // Nor is it put away, or another opened or asked for, while nobody knows: its request would be gone, and a second choice could be saved beside it.
+      const before = asked.length;
+      for (const name of [CHOOSE, 'Choose this: Zig, Standard (B)', OTHER, CLOSE, SHOW]) await tap(name);
+      expect([asked.length, screen.getByLabelText('What to work on: Made-up gap').matches(':disabled')]).toEqual([before, true]);
       expect(screen.getByLabelText(WORK)).toHaveValue(String(sent.recommendationText));
       // The first one may be at work still: a refusal for that, or for too many requests, is no answer about it.
-      for (const [status, body] of [[409, { error: 'Try again.', code: 'IMPROVEMENT_DRAFT_TRY_AGAIN' }], [429, { error: 'Too many.' }]] as const) {
+      for (const [status, body] of [[409, { error: 'Try again.', code: 'IMPROVEMENT_DRAFT_TRY_AGAIN' }], [429, { error: 'Too many.' }], [409, {}]] as const) {
         await tap(AGAIN);
         expect(last().body).toEqual(sent);
         await last().reply(status, body);
@@ -381,6 +445,11 @@ describe('one save', () => {
     await type(WORK, 'Changed.');
     await tap(SAVE);
     expect([last().body.recommendationText, last().body.requestKey === requestKey]).toEqual(['Changed.', false]);
+    for (const [status, error] of [[429, 'Too many.'], [400, 'Made-up refusal.']] as const) {
+      await last().reply(status, { error });
+      expect([said(), screen.queryByText(/^Chosen|^Saved/), screen.getByLabelText(WORK).matches(':disabled')]).toEqual([expect.not.stringMatching(/saved\.$|^Saving|not known/i), null, false]);
+      await tap(SAVE);
+    }
   });
 
   test('a lost answer, and then a refusal to look first: the next request is a new one', async () => {
@@ -402,6 +471,8 @@ describe('one save', () => {
     expect([new Set(asked.map(({ body }) => body.requestKey)).size, asked.filter(({ signal }) => !signal.aborted).length]).toEqual([1, 1]);
     const sent = asked.length;
     for (const name of [SAVE, SHOW, CLOSE]) await tap(name);
+    expect([WORK, EXPECT].map((label) => screen.getByLabelText(label).matches(':disabled'))).toEqual([true, true]);
+    expect(screen.getByLabelText('Look for something harder than a drill the athlete does now: Made-up gap')).toBeDisabled();
     expect([asked.length, screen.getByLabelText('What to work on: Made-up gap').matches(':disabled'), document.activeElement === screen.getByRole('button', { name: SAVE }), said()]).toEqual([sent, true, true, 'Saving...']);
     await last().reply(200, SAVED);
     expect(screen.getByLabelText('What to work on: Made-up gap')).toBeEnabled();
@@ -419,9 +490,20 @@ describe('one save', () => {
     await act(async () => { rerender(page('hidden')); });
     expect(sent.signal.aborted).toBe(true);
     await act(async () => { rerender(page('visible')); });
-    expect(said()).toBe(NOT_KNOWN);
+    expect([said(), screen.getByLabelText(WORK).matches(':disabled')]).toEqual([NOT_KNOWN, true]);
+    // Hidden and shown while nobody knows, it is as it was.
+    await act(async () => { rerender(page('hidden')); });
+    await act(async () => { rerender(page('visible')); });
+    expect([said(), screen.getByLabelText(WORK).matches(':disabled')]).toEqual([NOT_KNOWN, true]);
     await tap(AGAIN);
     expect(last().body).toEqual(sent.body);
+    // Saved, and shown again later: the keyboard is not taken a second time.
+    await last().reply(200, SAVED);
+    expect(document.activeElement?.textContent).toMatch(/^Chosen on/);
+    screen.getByRole('button', { name: SHOW }).focus();
+    await act(async () => { rerender(page('hidden')); });
+    await act(async () => { rerender(page('visible')); });
+    expect(document.activeElement?.textContent).not.toMatch(/^Chosen on/);
   });
 
   test('a page hidden while the limits are read again: nothing was saved, and the form can be used', async () => {
@@ -442,7 +524,7 @@ describe('one save', () => {
     await choosing();
     await tap(SAVE);
     await last().reply(409, { error: 'An option on this list was already accepted (00000000-0000-0000-0000-000000000000).', code: 'IMPROVEMENT_DRAFT_ALREADY_ANSWERED' });
-    expect([screen.getByText('This list was answered before, so this was not saved. For another choice, ask for a new list.') === document.activeElement, buttons()]).toEqual([true, [SHOW]]);
+    expect([screen.getByText('This list has its answer already, so this press saved nothing. For another choice, ask for a new list.') === document.activeElement, buttons()]).toEqual([true, [SHOW]]);
     expect(document.body.textContent).not.toContain('00000000');
     // A new list is a new one to answer.
     await tap(SHOW);
@@ -479,6 +561,14 @@ describe('who is signed in', () => {
     await last().reply(409, { error: 'x', code: 'SAVE_MADE_BY_ANOTHER_ACCOUNT' });
     expect([said(), ...nothingLeft()]).toEqual([`${GONE} It is not known whether your answer to the list was saved.`, [], null, []]);
   });
+  test('the sign-in ended after a lost answer: nor is it said then', async () => {
+    await choosing();
+    await tap(SAVE);
+    await last().lose();
+    await tap(AGAIN);
+    await last().reply(401, {});
+    expect([said(), screen.queryAllByRole('article')]).toEqual(['Your sign-in has ended. Sign in again, then reload. It is not known whether your answer to the list was saved.', []]);
+  });
   test('another account between the refusal and the second press: the list read again names it, and everything goes', async () => {
     await choosing();
     await tap(SAVE);
@@ -513,6 +603,19 @@ describe('who is signed in', () => {
 });
 
 describe('closing the list', () => {
+  test('a refused close is not a closed list: what was refused is said, and both ways to close stay', async () => {
+    await withList();
+    await tap(CLOSE);
+    await tap('Close this list: something else');
+    await last().reply(400, { error: 'Made-up refusal.', code: 'IMPROVEMENT_DRAFT_REASON_INVALID' });
+    expect([said(), screen.queryByText(/This list was closed/)]).toEqual([expect.any(String), null]);
+    expect(buttons()).toEqual(expect.arrayContaining(['Close this list: none of these', 'Close this list: something else']));
+    await tap('Close this list: something else');
+    await last().lose();
+    expect(buttons().filter((name) => /^Close this list: /.test(name!) || name === AGAIN)).toEqual([AGAIN]);
+    await tap(AGAIN);
+    expect(last().body).toEqual(expect.objectContaining({ closedAs: 'something_else' }));
+  });
   test.each<[string, string, string]>([['none', 'none of these', 'None of these'], ['something_else', 'something else', 'Something else']])('%s: one press, a key of its own, and a reason only if one is tapped', async (closedAs, words, button) => {
     await withList();
     await tap(CLOSE);

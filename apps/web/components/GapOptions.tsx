@@ -130,14 +130,15 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
   const ready = target !== '' && (!harder || harderThan !== '');
   const asking = asked.phase === 'asking';
   const answer = asked.phase === 'done' ? asked.answer : null;
-  const sending = held === 'sending';
+  // While a save is on its way, and while nobody knows what became of it: its form is the only way to find out.
+  const locked = held !== 'open';
   if (asked.phase === 'said' && asked.over) return <div data-surface="kiosk" data-testid="gap-options"><p role="status" className={SMALL}>{asked.line}</p></div>;
   return (
     <div data-surface="kiosk" data-testid="gap-options">
       <h3 className={HEAD}>Options to work on</h3>
       <div className="field mt-[var(--s2)]">
         <label className="t-label" style={LABEL} htmlFor={`${id}-target`}>What to work on</label>
-        <select id={`${id}-target`} className="select" style={TAP} disabled={sending} value={target} aria-label={`What to work on: ${gapName}`} aria-describedby={`${id}-names`}
+        <select id={`${id}-target`} className="select" style={TAP} disabled={locked} value={target} aria-label={`What to work on: ${gapName}`} aria-describedby={`${id}-names`}
           onChange={(event) => { anotherQuestion(); setDrills([]); setHarder(false); setHarderThan(''); setTarget(event.target.value); }}>
           <option value="">Pick one</option>
           <option value={ENERGY}>Energy</option>
@@ -151,13 +152,13 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
       {canPickHarder ? (
         <div className="field">
           <label className={`${SMALL} flex min-h-[var(--tap)] items-center gap-[var(--s2)]`}>
-            <input type="checkbox" aria-label={`Look for something harder than a drill the athlete does now: ${gapName}`} disabled={sending} checked={harder} onChange={(event) => { anotherQuestion(); setHarderThan(''); setHarder(event.target.checked); }} />
+            <input type="checkbox" aria-label={`Look for something harder than a drill the athlete does now: ${gapName}`} disabled={locked} checked={harder} onChange={(event) => { anotherQuestion(); setHarderThan(''); setHarder(event.target.checked); }} />
             Look for something harder than a drill the athlete does now
           </label>
           {harder ? (
             <>
               <label className="t-label" style={LABEL} htmlFor={`${id}-harder`}>The drill and level now</label>
-              <select id={`${id}-harder`} className="select" style={TAP} disabled={sending} value={harderThan} aria-label={`The drill and level now: ${gapName}`} onChange={(event) => { anotherQuestion(); setHarderThan(event.target.value); }}>
+              <select id={`${id}-harder`} className="select" style={TAP} disabled={locked} value={harderThan} aria-label={`The drill and level now: ${gapName}`} onChange={(event) => { anotherQuestion(); setHarderThan(event.target.value); }}>
                 <option value="">Pick one</option>
                 {drills.map((each) => <option key={each.sent} value={each.sent}>{each.words}</option>)}
               </select>
@@ -166,7 +167,7 @@ function OptionsCard({ athleteId, gapId, gapName, behaviours }: Props) {
         </div>
       ) : null}
       {/* Not `disabled` while it asks: the keyboard would lose its place on the page. */}
-      <button type="button" className="btn btn--ghost mt-[var(--s2)]" disabled={!ready} aria-disabled={asking || sending} aria-label={`Show options: ${gapName}`} onClick={() => { if (!asking && !sending) void show(); }}>
+      <button type="button" className="btn btn--ghost mt-[var(--s2)]" disabled={!ready} aria-disabled={asking || locked} aria-label={`Show options: ${gapName}`} onClick={() => { if (!asking && !locked) void show(); }}>
         Show options
       </button>
       {/* On the card from the start, so a screen reader is already listening when a line is written into it. */}
