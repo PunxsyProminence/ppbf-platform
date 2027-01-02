@@ -349,6 +349,32 @@ describe('what becomes of it', () => {
     for (const words of [RECORD, 'Made-up restriction.', 'The notes could not be checked for this save. That does not mean there are none.']) expect(screen.getByText(words)).toBeVisible();
   });
 
+  test('the next one can be given out after it, and the first keeps its words until the list is read again', async () => {
+    await drawn(open([choice(), choice({ acceptanceId: 'acc-2', draftId: 'draft-2', name: 'Zig' })]));
+    const ZIG = 'Zig, Standard (B)';
+    await tap(OPEN);
+    await last().reply(200, list());
+    await tap(PRESS);
+    await last().reply(201, GIVEN);
+    // What was given out here has no press of its own any more.
+    expect([buttons(), screen.getByRole('button', { name: RELOAD }).getAttribute('aria-disabled')]).toEqual([[`Give this out: ${ZIG}`, RELOAD], 'false']);
+    await tap(`Give this out: ${ZIG}`);
+    expect(last().path).toBe('?draftId=draft-2');
+    await last().reply(200, list({}, { draftId: 'draft-2' }));
+    await tap(`Give it out now: ${ZIG}`);
+    expect(last().body.acceptanceId).toBe('acc-2');
+    await last().reply(201, { ...GIVEN, acceptanceId: 'acc-2' });
+    for (const name of [TITLE, ZIG]) expect(screen.getByText(`Given out: ${name}.`)).toBeVisible();
+    expect(screen.getByText(`Given out: ${ZIG}.`)).toHaveFocus();
+    // A read that fails takes none of it away, and one that is answered has both on the other list.
+    await tap(RELOAD);
+    await last().lose();
+    for (const name of [TITLE, ZIG]) expect(screen.getByText(`Given out: ${name}.`)).toBeVisible();
+    await tap(RELOAD);
+    await last().reply(200, open([], [given({ acceptanceId: 'acc-1' }), given({ acceptanceId: 'acc-2', name: 'Zig' })]));
+    expect([said(), screen.queryByText(/^Given out: /), screen.getAllByRole('article').length]).toEqual(['Nothing is waiting to be given out.', null, 2]);
+  });
+
   test('work that was cancelled since is not given out again', async () => {
     await giving();
     await tap(PRESS);

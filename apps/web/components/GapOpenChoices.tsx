@@ -91,6 +91,8 @@ function Choices({ athleteId, behaviours, onEnded }: Readonly<Props & { onEnded:
     return words?.athleteId === athleteId ? words : null;
   }, isReader, onEnded);
   const [opened, setOpened] = useState<string | null>(null);
+  // What was given out here stands in place of its press, whatever is opened or read after it.
+  const [done, setDone] = useState<Readonly<Record<string, Done | undefined>>>({});
   // While one is being given out, and while nobody knows whether it was: its form is the only way to find out.
   const [held, setHeld] = useState<Phase>('open');
   const locked = held !== 'open' || phase === 'reading';
@@ -115,7 +117,7 @@ function Choices({ athleteId, behaviours, onEnded }: Readonly<Props & { onEnded:
         {phase === 'reading' ? 'Loading what was chosen...' : phase === 'failed' ? `What was chosen for this athlete could not be read. ${open ? 'This is what was read before.' : 'Do not read this as “none”.'}`
           : open?.toGive.length === 0 ? 'Nothing is waiting to be given out.' : ''}
       </p>
-      {open?.toGive.map((choice) => drawn(choice, choice.not ? (
+      {open?.toGive.map((choice) => drawn(choice, done[choice.id] ? <GivenOut choice={choice} done={done[choice.id]!} /> : choice.not ? (
         <>
           <p className={STRONG}>{choice.not.head}</p>
           <p className={SMALL}>{choice.not.why}</p>
@@ -125,7 +127,7 @@ function Choices({ athleteId, behaviours, onEnded }: Readonly<Props & { onEnded:
         <>
           {choice.untested ? <p className={SMALL}>{choice.untested}</p> : null}
           <button type="button" className="btn btn--ghost" aria-expanded={opened === choice.id} aria-disabled={locked} aria-label={`Give this out: ${choice.title}`} onClick={() => { if (!locked) setOpened(opened === choice.id ? null : choice.id); }}>Give this out</button>
-          {opened === choice.id ? <GiveOut choice={choice} athleteId={athleteId} readBy={open.readBy} isReader={isReader} onEnded={onEnded} onPhase={setHeld} /> : null}
+          {opened === choice.id ? <GiveOut choice={choice} athleteId={athleteId} readBy={open.readBy} isReader={isReader} onEnded={onEnded} onPhase={setHeld} onDone={(how) => setDone((before) => ({ ...before, [choice.id]: how }))} /> : null}
         </>
       )))}
       {open && open.given.length > 0 ? (
@@ -150,10 +152,11 @@ function ToRecord({ choice }: Readonly<{ choice: DrawnChoice }>) {
   );
 }
 
-type GiveProps = Readonly<{ choice: ToGive; athleteId: string; readBy: string; isReader: (account: string) => boolean } & Pick<CardSide, 'onPhase'> & { onEnded: (line: string) => void }>;
+/** How it ended: what the route answered, or the one line there is to say. */
+type Done = { body: Row } | { line: string };
+type GiveProps = Readonly<{ choice: ToGive; athleteId: string; readBy: string; isReader: (account: string) => boolean; onDone: (how: Done) => void } & Pick<CardSide, 'onPhase'> & { onEnded: (line: string) => void }>;
 /** The athlete's limits as they are now, what has to be answered about them, and the press. */
-function GiveOut({ choice, athleteId, readBy, isReader, onEnded, onPhase }: GiveProps) {
-  const [done, setDone] = useState<{ body: Row } | { line: string } | null>(null);
+function GiveOut({ choice, athleteId, readBy, isReader, onEnded, onPhase, onDone }: GiveProps) {
   const limits = useRead<DrawnAnswer>(`${ROUTE}?draftId=${encodeURIComponent(choice.draftId)}`, (body) => {
     const words = optionsInWords(body, new Date());
     return words?.kind === 'listed' && words.athleteId !== athleteId ? null : words;
@@ -164,13 +167,13 @@ function GiveOut({ choice, athleteId, readBy, isReader, onEnded, onPhase }: Give
     route: `${ROUTE}/issue`, carries: () => ({ acceptanceId: choice.id, made_by_account_id: readBy }),
     lookFirst: 'IMPROVEMENT_ISSUE_TO_CONFIRM', settled: { code: 'IMPROVEMENT_ISSUE_WORK_CANCELLED', line: CANCELLED }, words: WORDS,
   };
-  const save = useOneSave(giving, { onAnswered: (line) => setDone({ line }), onEnded, onPhase, readAgain: async () => (await limits.read()) !== null });
+  const save = useOneSave(giving, { onAnswered: (line) => onDone({ line }), onEnded, onPhase, readAgain: async () => (await limits.read()) !== null });
   const list = limits.value?.kind === 'listed' ? limits.value : null;
   const at = (limit: LimitName) => JSON.stringify([limit, list?.limitsNow[limit].row]);
   const questions = list ? questionsNow(choice, list, look) : [];
 
   function settle(answer: Awaited<ReturnType<typeof save.send>>) {
-    if (answer?.status === 200) { setDone({ body: answer.body }); return; }
+    if (answer?.status === 200) { onDone({ body: answer.body }); return; }
     const now = answer?.lookedAgain ? lookFirstInWords(answer.body) : null;
     if (!now) return;
     // The refusal leaves out what was answered. It is still asked about, with its answer, while the limit is the same one.
@@ -195,7 +198,6 @@ function GiveOut({ choice, athleteId, readBy, isReader, onEnded, onPhase }: Give
     }));
   }
 
-  if (done) return <GivenOut choice={choice} done={done} />;
   if (!list) {
     return (
       <>
@@ -263,7 +265,7 @@ function Asked({ question: { limit, asks, words }, now, answer, onAnswer }: Read
 }
 
 /** In place of the form that had the keyboard, so it gets the keyboard, once. */
-function GivenOut({ choice, done }: Readonly<{ choice: ToGive; done: { body: Row } | { line: string } }>) {
+function GivenOut({ choice, done }: Readonly<{ choice: ToGive; done: Done }>) {
   const here = useRef<HTMLParagraphElement>(null);
   const said = useRef(false);
   useEffect(() => { if (!said.current) here.current?.focus(); said.current = true; }, []);
