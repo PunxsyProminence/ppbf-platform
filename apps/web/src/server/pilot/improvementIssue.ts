@@ -120,6 +120,8 @@ const NOT_RUN: Readonly<Record<Exclude<GymStanding, 'runs_this_version' | 'canno
   retired_by_gym: 'The gym has retired this drill. To give it out, bring it back in the Drill Library first, with Restore, and then press Update to newer version if that is there.',
 };
 
+const GYM_IS_PAST_IT = 'The gym runs a newer version of one of these drills than this workout names, so it cannot be given out from a list of options. Give it out from the workouts page.';
+
 /** The gym's own drill to assign; throws when the option is not what was accepted any more, or the gym does not run it. */
 function drillToGiveOut(list: StoredList, option: OptionIdentity, today: OptionToday | null): { drillId: string; listedPast: LimitName[] } {
   const key = gatherOptionKey(option);
@@ -153,6 +155,13 @@ function workoutToGiveOut(list: StoredList, option: OptionIdentity, today: Optio
 }
 /** The steps' drills, and those whose own drill an issue may bring up to a newer version: what to lock. */
 const toLock = (facts: OptionToday | null) => ({ lineages: lineagesOf(facts), bringUp: (facts?.standing ?? []).filter((drill) => drill.gym === 'runs_another_version').map((drill) => drill.lineage).sort() });
+
+/**
+ * A step's level that nobody has picked counts for the limits, where the coach decides, and not for the medical refusal or the
+ * notes (design section 6): with none picked, the drill's own level is what there is, as for today's button.
+ */
+const asPicked = (contact: OptionToday['contact']): OptionToday['contact'] => (contact.kind !== 'workout' ? contact
+  : { ...contact, items: contact.items.map((step) => (step.scaleLevel === null ? { ...step, demandLevels: {} } : step)) });
 
 /** Gives the accepted option out, once. The same acceptance again returns the work it has, and writes nothing. */
 export async function issueImprovementOption(actor: ActorIdentity, request: IssueOptionRequest): Promise<IssueAnswer> {
@@ -212,7 +221,7 @@ export async function issueImprovementOption(actor: ActorIdentity, request: Issu
     const { listedPast } = toGive;
     const demandLevel = option.demandLevel as ScaleLevel;
     // The highest of every step's drill, level and own contact, or of the drill and its level.
-    const atSparringLevel = isGatedContactLevel(optionContactLevel((today as OptionToday).contact));
+    const atSparringLevel = isGatedContactLevel(optionContactLevel(asPicked((today as OptionToday).contact)));
     // Before anything is asked about a limit: no answer changes either. The writers below ask all of it again.
     if (toGive.kind === 'drill') {
       await assertNewAssignmentMeetsCueRule(org, toGive.drillId, client);
@@ -265,6 +274,8 @@ export async function issueImprovementOption(actor: ActorIdentity, request: Issu
         throw refused(`This workout cannot be given out as it stands. ${made.drills.map((drill) => `${drill.name}: ${drill.reason}`).join(' ')}`, 'IMPROVEMENT_ISSUE_WORKOUT_REFUSED');
       }
       if (made.outcome !== 'issued') throw new Error('improvement_issue_workout_not_issued');
+      // Not brought up: the gym is past the version the step names, and the writer gives out the gym's. The limits were asked about the step's.
+      if (made.updated.length !== new Set(planned.bringUp).size) throw refused(GYM_IS_PAST_IT, 'IMPROVEMENT_ISSUE_GYM_RUNS_NEWER');
       await client.query(`set local lock_timeout = '2s'`);
       return {
         work: { kind: 'workout', workoutIssueId: made.issue_id, steps: made.steps.length, status: 'given_out' },

@@ -104,8 +104,8 @@ async function addDrill(lineage: string, over: { version?: number; org?: string;
 const addGymDrill = (id: string, reference: string, active = true, org = GYM) => sql(
   `insert into pilot.drills (organization_id, drill_id, name, category, focus, difficulty, active, cues, reference_drill_id)
    values ($1, $2, $2, 'technical', 'focus', 'intermediate', $3, '{"Hands home"}', $4)`, [org, id, active, reference]);
-/** A workout whose steps are drills at a level, each with the contact level stored on the step (none), or words. */
-async function addWorkout(lineage: string, steps: Array<[string, string, string?] | string>, version = 1, on: Db = db): Promise<void> {
+/** A workout whose steps are drills at a level or at none, each with the contact level stored on the step (none), or words. */
+async function addWorkout(lineage: string, steps: Array<[string, string | null, string?] | string>, version = 1, on: Db = db): Promise<void> {
   const id = version === 1 ? lineage : `${lineage}-v${version}`;
   if (version > 1) await sql('update pilot.workout_templates set superseded_at = now(), active = false where organization_id = $1 and lineage_id = $2 and superseded_at is null', [GYM, lineage], on);
   await sql(
@@ -187,7 +187,7 @@ const written = async (athlete: string, draftId: string) => ({
   outcomes: await sql(`select * from pilot.improvement_drafts where draft_id = $1::uuid and row_kind = 'outcome'`, [draftId]),
   audit: await sql(`select * from pilot.audit_events where entity_type = 'improvement_draft' and entity_id = $1 and event_type = 'update'`, [draftId]),
   // The log names a recommendation or a decision by its id; one that was undone has none, so these are read by what they say.
-  log: await sql(`select entity_type, action from pilot.shadow_audit_entries e where organization_id = $1 and (
+  log: await sql(`select entity_type, action, actor_account_id, actor_role from pilot.shadow_audit_entries e where organization_id = $1 and (
       entity_id in (select recommendation_id::text from pilot.shadow_recommendations where athlete_id = $2 union all select decision_id::text from pilot.shadow_decisions where athlete_id = $2)
       or not exists (select 1 from pilot.shadow_recommendations where recommendation_id::text = e.entity_id union all select 1 from pilot.shadow_decisions where decision_id::text = e.entity_id))`, [GYM, athlete]),
 });
@@ -220,6 +220,20 @@ async function changedMeanwhile(waitsOn: string, change: (on: Db) => Promise<unk
   } finally {
     await other.end();
   }
+}
+
+/** Sends the acceptance while `change` is under way: it is told to try again at once, and writes nothing. */
+async function tryAgainDuring(athlete: string, list: Pick<List, 'id'>, change: (on: Db) => Promise<unknown>, run: () => Promise<AcceptAnswer>): Promise<void> {
+  const other = await connect();
+  try {
+    await other.query('begin');
+    await change(other);
+    expect(await atOnce(answer(run()))).toEqual(TRY_AGAIN);
+    await other.query('commit');
+  } finally {
+    await other.end();
+  }
+  expect(await written(athlete, list.id)).toEqual(NOTHING);
 }
 
 const deletedLongAgo = (athlete: string, on: Db = db) => sql(
@@ -370,6 +384,7 @@ describe('what an acceptance stores', () => {
     const kept = JSON.stringify(audit);
     for (const text of [athlete, decision.decision_id, recommendation.recommendation_id, outcome.row_id, sent.requestKey]) expect(kept).not.toContain(text);
     expect(stored.log.map((entry) => `${entry.entity_type} ${entry.action}`).sort()).toEqual(['decision recorded', 'recommendation created_provisional', 'recommendation decided_accepted']);
+    expect(stored.log.map((entry) => `${entry.actor_account_id} ${entry.actor_role}`)).toEqual(Array(3).fill(`${ADMIN} organization_admin`));
   });
 
   test.each(['done_it_before', 'fits_what_we_work_on', 'right_level_now'] as const)('accepted with the reason %s: its code is on the row and in the answer, and nowhere else', async (reason) => {
@@ -416,9 +431,12 @@ describe('what an acceptance stores', () => {
     await addWorkout('t-own-high', [['low', 'B'], ['own-high', 'A']]);
     await addWorkout('t-step-high', [['low', 'A', 'conditioned'], ['low', 'B']]);
     await addWorkout('t-level-high', [['low', 'B'], ['low', 'A']]);
+    // No level picked for the step: it can be given at any the drill has, so the highest of them counts.
+    await addWorkout('t-no-level', [['low', null]]);
     for (const [option, level] of [
       [drillAt('own-high', 'A'), 'controlled_sparring'], [drillAt('low', 'B'), 'light_technical'],
       [workout('t-own-high'), 'controlled_sparring'], [workout('t-step-high'), 'conditioned'], [workout('t-level-high'), 'light_technical'],
+      [workout('t-no-level'), 'light_technical'],
     ] as const) {
       const list = await listFor(athlete);
       expect([option.lineage, await accept(list, { option })]).toEqual([option.lineage, expect.objectContaining({ kind: 'accepted', option: expect.objectContaining({ contactLevel: level }) })]);
@@ -470,6 +488,9 @@ describe('what an acceptance stores', () => {
       giveBack();
       await Promise.all([...holders, accepting]);
     }
+    // The short wait for a lock was for this acceptance only: no connection goes back to the app with it.
+    const waits = await Promise.all(Array.from({ length: 10 }, () => pilotDb.withTransaction(async (client) => (await client.query('show lock_timeout')).rows[0].lock_timeout)));
+    expect(waits).toEqual(Array(10).fill('0'));
   });
 });
 
@@ -692,6 +713,23 @@ describe('the limits, read again', () => {
     expect((await written(athlete, list.id)).outcomes).toEqual([expect.objectContaining({ limit_rows: today })]);
   });
 
+  // The two contact limits are one row, so one that is set again brings both.
+  test.each<[string, LimitName[], (athlete: string) => Promise<string>]>([
+    ['heat', ['heat_exposure_minutes_per_session'], (athlete) => setHeat(athlete, 10)],
+    ['weight cut', ['weight_cut_max_percent_body_weight'], (athlete) => setLimit(athlete, 'weight_cut_max_percent_body_weight', 1, null, 'percent_body_weight')],
+    ['supervision', ['supervision'], (athlete) => setLimit(athlete, 'supervision', null, 'Other made-up words', 'text')],
+    ['the contact limits', ['highest_allowed_stage', 'max_hard_open_sessions_per_7_days'], (athlete) => setCap(athlete, 'open_sparring', 4)],
+  ])('each limit set again since comes back by name: %s', async (what, names, again) => {
+    const athlete = `ath-ac-again-${what.replaceAll(' ', '-')}`;
+    const rows = await addMinor(athlete, 'open_sparring', 3);
+    const list = await listFor(athlete);
+    const row = await again(athlete);
+    const answered = await answer(accept(list, { confirmations: FITS }));
+    expect(answered).toEqual({ value: expect.objectContaining({ kind: 'to_confirm', limitRows: { ...rows, ...Object.fromEntries(names.map((name) => [name, row])) } }) });
+    expect([...(answered.value as unknown as { changed: LimitName[] }).changed].sort()).toEqual([...names].sort());
+    expect(await written(athlete, list.id)).toEqual(NOTHING);
+  });
+
   test('a limit set since, on an adult who had none, comes back by name', async () => {
     const athlete = await addAthlete('ath-ac-set-since');
     const list = await listFor(athlete);
@@ -825,7 +863,7 @@ describe('the locks of 7.2, in its order', () => {
       gym: `pilot.drills where drill_id = 'g-lk-order'`, athlete: `pilot.athletes where athlete_id = '${athlete}'`, restriction: `pilot.medical_restrictions where athlete_id = '${athlete}'`,
     };
     const ORDER = Object.keys(LOCKS) as Array<keyof typeof LOCKS>;
-    for (const [at, waitsOn] of [['first', ON.library], ['second', ON.library], ['workout', ON.workouts], ['athlete', ON.athlete], ['restriction', ON.restrictions]] as const) {
+    for (const [at, waitsOn] of [['first', ON.library], ['second', ON.library], ['workout', ON.workouts], ['restriction', ON.restrictions]] as const) {
       const list = await listFor(athlete);
       const looker = await connect();
       const held: string[] = [];
@@ -840,6 +878,10 @@ describe('the locks of 7.2, in its order', () => {
       }
       expect([at, held]).toEqual([at, ORDER.slice(0, ORDER.indexOf(at))]);
     }
+    // The athlete is not waited for: today's assign holds them while it waits for a drill, which this would hold.
+    const another = await addAthlete('ath-ac-lk-order-2');
+    const list = await listFor(another);
+    await tryAgainDuring(another, list, (on) => sql('select 1 from pilot.athletes where athlete_id = $1 for key share', [another], on), () => accept(list, { option: workout('t-lk-order') }));
   });
 
   // A change that was under way when the acceptance came is waited for, and then seen.
@@ -853,8 +895,9 @@ describe('the locks of 7.2, in its order', () => {
   test('a drill that comes into the library meanwhile was not locked: try again, and then it is accepted', async () => {
     const athlete = await addAthlete('ath-ac-lk-late');
     const list = await listFor(athlete);
-    expect(await changedMeanwhile(ON.athlete, async (on) => {
-      await sql('select 1 from pilot.athletes where athlete_id = $1 for update', [athlete], on);
+    await restrict(athlete);
+    expect(await changedMeanwhile(ON.restrictions, async (on) => {
+      await sql('select 1 from pilot.medical_restrictions where athlete_id = $1 for update', [athlete], on);
       await addDrill('lk-late', {}, on);
     }, () => accept(list, { option: drillAt('lk-late') }))).toEqual(TRY_AGAIN);
     expect(await written(athlete, list.id)).toEqual(NOTHING);
@@ -910,7 +953,8 @@ describe('the locks of 7.2, in its order', () => {
   test('a limit set meanwhile comes back by name', async () => {
     const athlete = await addAthlete('ath-ac-lk-limit');
     const list = await listFor(athlete);
-    expect(await changedMeanwhile(ON.athlete, (on) => setCap(athlete, 'light_technical', null, on), () => accept(list)))
+    await tryAgainDuring(athlete, list, (on) => setCap(athlete, 'light_technical', null, on), () => accept(list));
+    expect(await answer(accept(list)))
       .toEqual({ value: expect.objectContaining({ kind: 'to_confirm', changed: ['highest_allowed_stage'], pastLimits: [expect.objectContaining({ limit: 'highest_allowed_stage' })] }) });
     expect(await written(athlete, list.id)).toEqual(NOTHING);
   });
@@ -919,7 +963,8 @@ describe('the locks of 7.2, in its order', () => {
     const athlete = await addAthlete('ath-ac-lk-day');
     await setCap(athlete, 'open_sparring', 1);
     const list = await listFor(athlete);
-    expect(await changedMeanwhile(ON.athlete, (on) => addHardDay(athlete, on), () => accept(list, { option: drillAt('jab', 'C') })))
+    await tryAgainDuring(athlete, list, (on) => addHardDay(athlete, on), () => accept(list, { option: drillAt('jab', 'C') }));
+    expect(await answer(accept(list, { option: drillAt('jab', 'C') })))
       .toEqual({ value: expect.objectContaining({ kind: 'to_confirm', changed: [], pastLimits: [expect.objectContaining({ limit: 'max_hard_open_sessions_per_7_days' })] }) });
   });
 
@@ -931,14 +976,19 @@ describe('the locks of 7.2, in its order', () => {
     expect(await changedMeanwhile(ON.restrictions, (on) => sql('update pilot.medical_restrictions set updated_at = now() where athlete_id = $1', [athlete], on), () => accept(list))).toEqual(ACCEPTED);
   });
 
-  test.each<[string, (athlete: string, on: Db) => Promise<unknown>]>([
-    ['an athlete deleted meanwhile', (athlete, on) => sql('update pilot.athletes set deleted_at = now() where athlete_id = $1', [athlete], on)],
-    ['an athlete who was being deleted for good', (athlete, on) => sql('delete from pilot.athletes where athlete_id = $1', [athlete], on)],
-  ])('%s: not found, and nothing is written', async (_name, change) => {
+  test('an athlete deleted meanwhile: try again, then not found, and nothing is written', async () => {
     const athlete = await addAthlete(`ath-ac-gone-${randomUUID()}`);
     const list = await listFor(athlete);
-    // A direct delete takes the drafts first, so that one is waited for at the draft.
-    expect(await changedMeanwhile(_name.includes('for good') ? ON_THE_DRAFT : ON.athlete, (on) => change(athlete, on), () => accept(list))).toEqual(HIDDEN);
+    await tryAgainDuring(athlete, list, (on) => sql('update pilot.athletes set deleted_at = now() where athlete_id = $1', [athlete], on), () => accept(list));
+    expect(await answer(accept(list))).toEqual(HIDDEN);
+    expect(await written(athlete, list.id)).toEqual(NOTHING);
+  });
+
+  // A direct delete takes the drafts first, so that one is waited for at the draft.
+  test('an athlete who was being deleted for good: not found, and nothing is written', async () => {
+    const athlete = await addAthlete(`ath-ac-gone-${randomUUID()}`);
+    const list = await listFor(athlete);
+    expect(await changedMeanwhile(ON_THE_DRAFT, (on) => sql('delete from pilot.athletes where athlete_id = $1', [athlete], on), () => accept(list))).toEqual(HIDDEN);
     expect(await written(athlete, list.id)).toEqual(NOTHING);
   });
 
@@ -959,7 +1009,7 @@ describe('the locks of 7.2, in its order', () => {
     const other = await connect();
     try {
       await other.query('begin');
-      await other.query('select 1 from pilot.athletes where athlete_id = $1 for update', [athlete]);
+      await other.query(`select 1 from pilot.drill_library where drill_id = 'jab' for update`);
       expect(await answer(accept(list))).toEqual(TRY_AGAIN);
     } finally {
       await other.end();
