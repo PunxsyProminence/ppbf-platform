@@ -99,8 +99,8 @@ async function addMinor(athlete: string): Promise<{ athlete: string; heat: strin
   return { athlete, heat: await setHeat(athlete, 20), cut: await setLimit(athlete, 'weight_cut_max_percent_body_weight', 2, null, 'percent_body_weight'),
     supervision: await setLimit(athlete, 'supervision', null, 'Made-up supervision words', 'text'), cap: await setCap(athlete, 'conditioned', 2) };
 }
-const withdraw = (athlete: string, type: string) => sql(
-  `update pilot.athlete_minor_limits set voided_at = now(), voided_by_account_id = $3, void_reason = 'Made-up reason' where athlete_id = $1 and limit_type = $2 and voided_at is null`, [athlete, type, COACH]);
+/** Takes it away, as the coach's page does: a newer row with nothing in it. */
+const clearHeat = (athlete: string) => setLimit(athlete, HEAT, null, null, 'minutes');
 async function addGap(athlete: string, status = 'identified'): Promise<string> {
   const gap = `gap-${randomUUID()}`;
   await sql(`insert into pilot.progression_gaps (gap_id, organization_id, athlete_id, coach_account_id, gap_type, gap_description, detected_from, status)
@@ -392,9 +392,16 @@ describe('the answer', () => {
       ...before, created: false, hold: expect.objectContaining({ scope: 'contact_only', athlete_explanation: 'Made-up reason.' }),
       restriction: { on_file: true, minimum_end_date: expect.any(String), release_needed: true, message: expect.stringContaining('No sparring until') },
     });
-    const restrictions = await import('./medicalRestrictions');
-    jest.spyOn(restrictions, 'medicalRestrictionNote').mockRejectedValue(new Error('made up'));
-    const notRead = await whileAway('training_holds', () => open('coach', before.draftId));
+    // A table that is there and cannot be read: a column of another kind than the read expects.
+    await sql('alter table pilot.medical_restrictions rename column minimum_end_date to minimum_end_date_away');
+    await sql(`alter table pilot.medical_restrictions add column minimum_end_date boolean`);
+    await sql('alter table pilot.training_holds rename column status to status_away');
+    await sql('alter table pilot.training_holds add column status integer');
+    const notRead = await open('coach', before.draftId);
+    await sql('alter table pilot.medical_restrictions drop column minimum_end_date');
+    await sql('alter table pilot.medical_restrictions rename column minimum_end_date_away to minimum_end_date');
+    await sql('alter table pilot.training_holds drop column status');
+    await sql('alter table pilot.training_holds rename column status_away to status');
     expect([notRead.status, notRead.body.hold, notRead.body.restriction]).toEqual([200, 'unreadable', 'unreadable']);
   });
 
@@ -431,7 +438,7 @@ describe('the limits come first, every time', () => {
     const { athlete } = await addMinor('ath-op-cleared');
     const request = ask(athlete);
     const first = await listed('coach', request);
-    await withdraw(athlete, HEAT);
+    await clearHeat(athlete);
     const missing = stopped('limits_not_set', [HEAT]);
     expect(await nothingWritten(() => post('next coach', request))).toEqual(missing);
     expect(await nothingWritten(() => open('coach', first.draftId))).toEqual(missing);
@@ -523,7 +530,7 @@ describe('what it may be asked for', () => {
     await sql(`insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id) values ($1, 'bk_op_old', 'Old key', 'SK-OP-01', $2)`, [GYM, COACH]);
     const request = ask(ATHLETE, { target: { kind: 'behaviour', behaviourKey: 'bk_op_old' } });
     const first = await listed('coach', request);
-    await sql(`update pilot.behaviour_keys set status = 'retired', retired_at = now(), retired_by_account_id = $1 where behaviour_key = 'bk_op_old'`, [COACH]);
+    await sql(`update pilot.behaviour_keys set status = 'retired' where behaviour_key = 'bk_op_old'`);
     expect(await nothingWritten(() => post('coach', { ...request, requestKey: `new-${randomUUID()}` }))).toEqual(refused(409, 'IMPROVEMENT_DRAFT_BEHAVIOUR_RETIRED', 'That behaviour name is retired. Nothing was saved. Pick an active one.'));
     expect(await nothingWritten(() => post('coach', request))).toEqual({ status: 200, cache: NO_STORE, body: { ...first, created: false } });
   });
