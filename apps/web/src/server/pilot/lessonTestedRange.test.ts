@@ -22,6 +22,16 @@ const dayEnd = (day: number): string => new Date(Date.parse(at(day + 1, '00:00:0
 const session = (sessionId: string, ...times: string[]): CodedReading[] => times.map((observedAt) => ({ sessionId, observedAt }));
 /** One session on each day, named for it. */
 const on = (...days: number[]): CodedReading[] => days.flatMap((day) => session(`day-${day}`, at(day), at(day, '18:30:00')));
+/** Numbers from 0 up to 1, the same ones at every run (mulberry32). */
+const randomFrom = (seed: number) => {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
+};
 /** The one window of a record whose dates leave no doubt. */
 const lessonBaselineWindow = (readings: readonly CodedReading[], startedAt: string) => {
   const windows = lessonBaselineWindows(readings, startedAt);
@@ -212,6 +222,25 @@ describe('the baseline window', () => {
       // Of day 10 or day 14; before the first lesson only on day 10, and then perhaps.
       expect(together(readings, [at(12), at(16)])).toEqual([[10, 10], [5, 10], [5, 14]]);
       expect(together(readings, [at(12)])).toEqual([[10], [5]]);
+    });
+
+    test('on 400 made-up records of three lessons, each lesson has in some way every day it can be judged on alone, and no other (R3155-C10)', () => {
+      const random = randomFrom(3155);
+      const pick = (among: number) => Math.floor(random() * among);
+      let uncertain = 0;
+      for (let record = 0; record < 400; record += 1) {
+        // Sessions of two to five readings, now and then with one dated up to four days off.
+        const readings = Array.from({ length: 8 }, (_, each) => 2 + each * 3 + pick(3)).flatMap((day, each) => session(`s-${each}`,
+          ...Array.from({ length: 2 + pick(4) }, (_reading, chance) => at(day + (pick(5) === 0 ? pick(9) - 4 : 0), `18:0${chance}:00`))));
+        const starts = [9, 17, 25].map((day) => at(day + pick(3), pick(2) === 0 ? '12:00:00' : '18:02:30'));
+        const ways = lastDaysTogether(readings, starts, 10_000)!;
+        starts.forEach((startedAt, lesson) => {
+          const alone = lessonBaselineWindows(readings, startedAt).map(({ lastDay }) => lastDay);
+          if (alone.length > 1) uncertain += 1;
+          if (alone.length > 0) expect([...new Set(ways.map((way) => way[lesson]))].sort()).toEqual([...alone].sort());
+        });
+      }
+      expect(uncertain).toBeGreaterThan(100);
     });
 
     test('past the most it is given it says so', () => {
@@ -491,13 +520,7 @@ describe('sessions in a week', () => {
 });
 
 test('a saved day ends the search for the recorded one, and the count is the one the whole search gives (8163720885)', () => {
-  let state = 20270102;
-  const random = () => { // mulberry32
-    state = (state + 0x6d2b79f5) | 0;
-    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
-    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
-  };
+  const random = randomFrom(20270102);
   const upTo = (most: number) => Math.floor(random() * (most + 1));
   const two = (number: number) => String(number).padStart(2, '0');
   const time = (day: number) => at(day, `${two(upTo(23))}:${two(upTo(59))}:00`);
