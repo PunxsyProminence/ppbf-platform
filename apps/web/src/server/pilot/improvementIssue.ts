@@ -120,7 +120,7 @@ const NOT_RUN: Readonly<Record<Exclude<GymStanding, 'runs_this_version' | 'canno
   retired_by_gym: 'The gym has retired this drill. To give it out, bring it back in the Drill Library first, with Restore, and then press Update to newer version if that is there.',
 };
 
-const GYM_IS_PAST_IT = 'The gym runs a newer version of one of these drills than this workout names, so it cannot be given out from a list of options. Give it out from the workouts page.';
+const GYM_IS_PAST_IT = 'The gym runs a newer version of one of these drills than this workout names, and the limits were not checked for that one, so it cannot be given out from a list of options. It can be given out from Workout Templates.';
 
 /** The gym's own drill to assign; throws when the option is not what was accepted any more, or the gym does not run it. */
 function drillToGiveOut(list: StoredList, option: OptionIdentity, today: OptionToday | null): { drillId: string; listedPast: LimitName[] } {
