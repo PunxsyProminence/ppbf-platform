@@ -274,7 +274,7 @@ For one athlete and one behaviour, the record 8d judges, read in one REPEATABLE 
 
 ## 9. The screen where a coach sees the lesson answer (design only)
 
-Nothing shows a lesson's answer today: `lessonEvaluator.ts` has no caller (`shadowChainWiring.test.ts` holds it). These are AI calls under OD-2026-12-20-003, for the owner's end-of-build review. Every state below is one the judging or the label step already returns, but for a lesson with no saved answer.
+Nothing shows a lesson's answer today: `lessonEvaluator.ts` has no caller (`shadowChainWiring.test.ts` holds it). These are AI calls under OD-2026-12-20-003, for the owner's end-of-build review. Every state below is one the judging or the label step already returns, but for two: no saved answer, and a bar replaced since the label was given.
 
 **Where it sits.** On "What We Learned" (`/coach/intervention-review`), on that lesson's own card, as one line under "Learned", named **"What the readings show"**.
 
@@ -285,35 +285,38 @@ Nothing shows a lesson's answer today: `lessonEvaluator.ts` has no caller (`shad
 
 **The coach reviews first.** Once the readings are in, and until a review counts, the line says only that there is none. An answer shown before it could steer the review that the judging then counts.
 
-**What it says.** One sentence. The first row that fits is the one shown.
+**What it says.** One sentence. The first row that fits is the one shown. The first four rows are for a lesson with no saved answer; the first three of them are read from the gym's bars and the behaviour's direction.
 
 | State | Words |
 | --- | --- |
-| No saved answer, or the lesson names no behaviour | "Not judged yet." or "Not judged. The record does not name a behaviour." |
 | `NO_LESSON_BAR_IN_FORCE` | "Lessons are not being judged yet. No standard for them is switched on." (U5, section 6) |
 | `LESSON_BAR_REFUSED` | "Lessons are not being judged. The standard that is switched on cannot be used." |
 | `BETTER_IS_NOT_LESS_OFTEN`, direction set or not set | "Lessons on a behaviour we want to see more often are not judged yet." or "Not judged. Nobody has said which way is better for this behaviour." |
+| No saved answer, or the lesson names no behaviour | "Not judged yet." or "Not judged. The record does not name a behaviour." |
 | The record lacks something the judging needs | "Not judged. The record does not say {what}." {what} is the setting trained, the start, the linked decision, or whether the lesson was given. An end that cannot be read: "Not judged. The lesson's end time cannot be read." |
 | The record says the lesson was not delivered | "Not judged. The record says this lesson was not given." |
-| `NO_SESSION_BEFORE_LESSON` | "Not judged. There is no session with readings before the lesson." |
+| `review_missing` | "The readings are in. No review was standing on {day}." A review counts from the next judging on, and a reopened lesson needs a new one, so the line names the day. |
+| `datesMoved`, or dates that contradict each other, and no label stands | "Not judged. A session has readings on more than one day." No reason or day from that answer is shown (8d). |
+| `NO_SESSION_BEFORE_LESSON` | "Not judged. There is no whole session with readings before the lesson." |
 | `NO_LOOK_YET` | "Not enough to judge yet. It needs {n} sessions after the lesson with readings that count." The server gives the number; the screen holds no threshold. |
 | `TOO_MANY_POSSIBLE_LOOKS` | "Not judged. The days of too many sessions are uncertain." |
-| `review_missing` | "The readings are in. No review had been recorded by {day}." A review counts from the next judging on, so the line names the day. |
-| `datesMoved`, or dates that contradict each other, and no label stands | "Not judged. A session has readings on more than one day." No reason or day from that answer is shown (8d). |
 | Outside the tested range | "Not judged. This record is outside what the rule was tested on." |
-| The label step refuses: a reading behind this lesson, or behind another one, no longer counts or cannot be checked | "No answer right now. Some readings behind it can no longer be checked." |
+| `SAVED_TAKE_BACK_UNREADABLE`, for this lesson | "No answer right now. Something saved about this lesson cannot be read." |
+| The label step refuses for this lesson's own readings | "No answer right now. Some readings behind it can no longer be checked, or no longer count." |
+| The label step refuses for another lesson only (`about`) | "No answer right now. An earlier lesson like this one cannot be checked." |
 | Looked at, and no label for any other reason | "Not enough evidence that it helped. That does not mean it did not help." |
 | A label stands, and its lesson, pattern or calibration bar has been replaced since | "{Label}, at the check on {day}. It was judged by an earlier standard, which has been replaced since." Never as current (8162507533). The row names the lesson and calibration bars itself; the pattern's bar is the one its pattern snapshot names, so the screen has to look there too (8300849594). |
 | A label stands, all three bars in force | The label the owner chose (OD-2026-10-17-027, ruling 2), with its delivery words (section 4, `lessonLabelText`). Under it: "The readings were better at the check on {day}. This does not show that the lesson was the cause." |
 | A label was taken back | "{Label}, at the check on {day}. Taken back on {day}, after later readings." It does not say that the gain is gone: a label stays off however good the later readings are, and the rule also takes back some that still hold (8c). |
 | `watch_ended`, `WATCH_ENDED_BY_NEXT_LESSON` | "{Label}, at the check on {day}. No longer checked, because another lesson on this behaviour started or was still open." |
-| `watch_ended`, `OTHER_LESSON_START_UNKNOWN` | "{Label}, at the check on {day}. No longer checked, because another lesson's record is incomplete." The label is the last one saved, not the one in `decision` (8c). |
+| `watch_ended`, `OTHER_LESSON_START_UNKNOWN` | "{Label}, at the check on {day}. No longer checked, because another lesson's record is incomplete." The label is the last one saved, not the one in `decision` (8a). With none saved: "Not judged. Another lesson's record is incomplete." |
 | A reason code the screen does not know | "Not judged." and nothing else |
 
 - **Read `standing` before `decision`** (8a). A label that stands is shown with `datesMoved` too, without its day.
-- **When the answer changes,** the line adds "Judged again on {day}." It adds "after a correction" only when the lesson's record was corrected, because an answer can also change when a coach's readings stop counting. The older answer moves to a closed list, "Earlier answers", and is never shown as current. A withdrawn answer goes there too.
-- **Near the labels, once:** "In our test with made-up athletes nobody earned 'Likely worked', so expect to see it almost never. 'Worked, replicated' cannot be reached under today's rules. This says nothing about your lesson." (`SHADOW_REPEAT_LESSON_DESIGN.md`, section 6)
-- **Left out on purpose:** the follow-up checks (`followUps`, `stuck`), the earlier lessons that relapsed (`relapsed`) and the prompt to check again (`recheck`). Each would need its own words and its own look at what it asks of a coach.
+- **When the answer changes,** the line adds "Judged again on {day}." It adds "after a correction" only when the lesson's record was corrected, because an answer can also change when a coach's readings stop counting. The older answer moves to a closed list, "Earlier answers", and is never shown as current. A withdrawn answer goes there too. The list is not shown while no review stands, so an old label cannot steer a new review.
+- **Near the labels, once:** "Under today's rules, nobody in our test with made-up athletes earned 'Likely worked', so expect to see it almost never. 'Worked, replicated' cannot be reached under them. This says nothing about your lesson." (`SHADOW_REPEAT_LESSON_DESIGN.md`, section 6)
+- **When `DELAYED_PROBE_RESTS_ON_ONE_TIME` is why the label is no stronger,** the line under it adds 8d's own sentence: "One recorded time decides which class was the later check, so the app does not say more than 'Improved after lesson'."
+- **Left out on purpose:** the other answers in `alsoWithheld`, because one line says one thing, the follow-up checks (`followUps`, `stuck`), the earlier lessons that relapsed (`relapsed`) and the prompt to check again (`recheck`). Each would need its own words and its own look at what it asks of a coach.
 
 **What it never says.**
 
