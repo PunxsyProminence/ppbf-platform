@@ -994,9 +994,24 @@ describe('with both holds out of the way: what is saved, and the next night from
       expect(rows[1].evaluation.takeBacks.map(({ sessionId }) => sessionId)).toEqual(expect.arrayContaining([49, 59].map((day) => `day:${dayOf(day)}`)));
     });
 
+    /** Ends the connection that is in a transaction and asks nothing at this moment. */
+    const cut = async () => { await db.query("select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and state = 'idle in transaction'"); };
+    test('a connection lost between two statements of the first read fails that one save, and the next one is whole', async () => {
+      const { of } = await worked();
+      listPolicies.mockImplementationOnce(async (organizationId) => {
+        const rows = await readPolicies(organizationId);
+        await cut();
+        // Node hears of it while nothing is asked: with nobody listening this ends the process.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return rows;
+      });
+      await expect(saveAt(of, 50)).rejects.toThrow(/terminating connection|connection error|Connection terminated/);
+      expect(await rowsOf(of)).toEqual([]);
+      expect(await saveAt(of, 50)).toEqual(saved({}));
+    });
+
     test('a connection lost while the rows are being saved fails that one save, and the next one is whole', async () => {
       const { of } = await worked();
-      const cut = async () => { await db.query("select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and state = 'idle in transaction'"); };
       // The server's own words, or the client's when it has already closed.
       await expect(saveAt(of, 50, { beforeLastRead: cut })).rejects.toThrow(/terminating connection|connection error|Connection terminated/);
       expect(await rowsOf(of)).toEqual([]);
