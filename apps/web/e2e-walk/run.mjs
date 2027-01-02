@@ -41,24 +41,25 @@ for (const file of fs.readdirSync(here).filter((name) => name.endsWith('.ts'))) 
 }
 
 const answers = async (url) => fetch(url, { redirect: 'manual' }).then((response) => response.status === 200, () => false);
-const runningUrl = () => {
+const state = () => {
   try {
-    return `http://127.0.0.1:${JSON.parse(fs.readFileSync(stateFile, 'utf8')).appPort}/login`;
+    return JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   } catch {
     return null;
   }
 };
+const isUp = async () => state() !== null && answers(`http://127.0.0.1:${state().appPort}/login`);
+
+/** The copy this run started, to be stopped by this run. Null when it found one running. */
+let copy = null;
 
 async function start() {
   fs.mkdirSync(path.join(repo, '.ppbf-offline'), { recursive: true });
   const logFile = path.join(repo, '.ppbf-offline.walk.log');
   const log = fs.openSync(logFile, 'w');
-  const copy = spawn(process.execPath, [launcher, '--reset', '--port', port], { cwd: web, stdio: ['ignore', log, log], detached: keep });
-  let ended = false;
-  copy.once('exit', () => { ended = true; });
-  for (let second = 0; second < 180; second += 1) {
-    if (ended) break;
-    if (runningUrl() && await answers(runningUrl())) {
+  copy = spawn(process.execPath, [launcher, '--reset', '--port', port], { cwd: web, stdio: ['ignore', log, log], detached: keep });
+  for (let second = 0; second < 180 && copy.exitCode === null; second += 1) {
+    if (await isUp()) {
       console.log(`The offline copy is ready after ${second} s on port ${port}. Its log: ${logFile}`);
       if (keep) copy.unref();
       return;
@@ -66,17 +67,28 @@ async function start() {
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   console.error(`The offline copy did not start. The end of its log:\n${fs.readFileSync(logFile, 'utf8').split('\n').slice(-40).join('\n')}`);
-  copy.kill();
+  await stop();
   process.exit(1);
 }
 
-const reuse = keep && runningUrl() !== null && await answers(runningUrl());
-if (!reuse) await start();
+/* Ends the app this run started. Its launcher sees that, stops the database, puts back the files Next changed, and
+   ends too; a signal to the launcher itself would end it before it has put them back. */
+async function stop() {
+  if (copy === null || copy.exitCode !== null) return;
+  const gone = new Promise((resolve) => copy.once('exit', () => resolve(true)));
+  const app = state()?.nextPid;
+  if (app) process.kill(app);
+  else copy.kill();
+  const late = new Promise((resolve) => setTimeout(() => resolve(false), 30_000).unref());
+  if (!await Promise.race([gone, late])) console.error('The offline copy did not stop within 30 s.');
+}
+
+if (!(keep && await isUp())) await start();
 
 const walked = spawnSync(process.execPath, [
   path.join(repo, 'node_modules', '@playwright', 'test', 'cli.js'), 'test', '--config', path.join(here, 'playwright.config.ts'),
   ...(jobs.length ? ['--grep', `\\b(${jobs.join('|')})\\b`] : []),
 ], { cwd: here, stdio: 'inherit', env: { ...process.env, WALK_JOBS: jobs.join(',') } });
 
-if (!keep) spawnSync(process.execPath, [launcher, 'stop'], { cwd: web, stdio: 'inherit' });
+if (!keep) await stop();
 process.exit(walked.status ?? 1);

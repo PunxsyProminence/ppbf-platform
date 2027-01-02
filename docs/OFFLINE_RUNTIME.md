@@ -12,7 +12,49 @@ except `board`: `offline-owner` (platform owner), `offline-admin`
 `offline-coach`, `offline-athlete`, `offline-parent`, `offline-volunteer`, and
 `offline-staff`, plus `offline-coach-2` and `offline-athlete-2`, a second
 coach and athlete so the denied coach-review path can be exercised locally.
-All use the synthetic PIN `246810`.
+
+`offline-admin`, the two coaches and the two athletes sign in with their account
+id and the synthetic PIN `246810`. The other accounts hold that PIN too, but the
+app refuses it (`OFFLINE_LOCAL_PIN_ROLES` in
+`apps/web/src/server/pilot/credentialPolicy.ts`): the platform owner, the legacy
+admin, the parent, the volunteer and the staff account cannot sign in by PIN. A
+parent signs in with an email address and a password, or with an emailed link,
+and sees a child only through a guardian link. The seed writes none of the three
+for `offline-parent`; the walk script below makes parents that have them.
+
+On Linux, PostgreSQL refuses to run as root. In a container that runs as root,
+start the same command under another user number:
+
+```text
+unshare --user --map-user=1000 --map-group=1000 npm --workspace web run offline -- --reset --port 3111
+```
+
+The dependencies must be installed in this checkout with `npm ci`; a
+`node_modules` that is a link to another checkout does not work.
+
+## The walk: does every job still work?
+
+`apps/web/e2e-walk/` walks the jobs that people do in the app (`jobs.ts`), on a
+fresh offline copy, on the real screens, with real server answers only. Each job
+saves, reads back what was saved, and ends as one line of a list: PASS, FAIL or
+CANNOT TEST HERE, with the reason and the names of its screenshots.
+
+```text
+node apps/web/e2e-walk/run.mjs               every job
+node apps/web/e2e-walk/run.mjs AT3 CO2       only these jobs
+node apps/web/e2e-walk/run.mjs --keep AT3    leave the copy running, or use the one that runs
+```
+
+- It starts the copy, walks, and stops the copy. It ends with 1 when a job failed.
+  As root on Linux it changes to another user number by itself.
+- It always starts from `--reset`, so it discards this checkout's offline data,
+  except with `--keep` while a copy is running.
+- The screenshots and the list (`WALK_LIST.md`) are in `.ppbf-offline/walk/`.
+- The people are made up, and each job makes its own (`people.ts`). Every name,
+  address and record exists only in the offline copy's own database.
+- A job that a script cannot show here (an email that arrives, Microsoft sign-in,
+  the real TV) is CANNOT TEST HERE, with what a person should check.
+- Near midnight US Eastern the jobs that need a class today fail and say so.
 
 ## Lifecycle
 
