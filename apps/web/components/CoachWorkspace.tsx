@@ -27,6 +27,7 @@ import { useCardsToVerify } from './useCardsToVerify';
 import { PAIN_READ_FAILED, usePainReports } from './usePainReports';
 import { useCoachBoardSteps } from './useCoachBoardSteps';
 import { useCoachFloorRead } from './useCoachFloorRead';
+import { useGymSafetyTags } from './useSafetyTags';
 import { useRereadOnReturn } from './useRereadOnReturn';
 import AthleteGoalsReadOnly from './AthleteGoalsReadOnly';
 import GoalOverlapPanel from './GoalOverlapPanel';
@@ -2082,6 +2083,13 @@ export default function CoachWorkspace() {
      the schedule reply holds on one of today's classes, not cancelled, with its start: before the start the
      board's tag says "Checked in, class not started" (a family's check-in counts from then). */
   const floorRead = useCoachFloorRead();
+  /* WHO IS ON A HOLD OR A RESTRICTION, for a tag on everyone the board draws: the roster, and whoever the floor
+     read names who is not on it. The server asks about its own roster; this list only says when somebody is new. */
+  const floorNames = floorRead.names.last;
+  const safetyTags = useGymSafetyTags(useMemo(
+    () => [...athletes.map((athlete) => athlete.id), ...(floorNames ?? []).map((athlete) => athlete.athlete_id)],
+    [athletes, floorNames],
+  ));
   const todayPresent = useMemo(() => {
     const starts = new Map(todayClasses.filter((item) => item.status !== 'cancelled').map((item) => [item.class_id, item.start_at]));
     return scheduleMarks.flatMap((row) => {
@@ -3674,6 +3682,7 @@ export default function CoachWorkspace() {
     stepsReading: stepsRead.reading || liveReading,
     register: registerRead,
     floor: floorRead.names,
+    safety: safetyTags,
     todayPresent,
     shownClass,
     day: boardDay,

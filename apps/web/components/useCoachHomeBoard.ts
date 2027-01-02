@@ -11,6 +11,7 @@ import { defaultClassChoice, instantMs } from '@/src/shared/sessionClassChoice';
 import { W, type Away, type ClockFace } from './class-board';
 import type { CoachFloorFocusProps, FocusAthlete } from './CoachFloorFocus';
 import { fetchTieableClasses } from './SessionClassPicker';
+import { TAGS_NOT_READ_YET, tagWords, type TagWord } from './useSafetyTags';
 
 /**
  * WHAT THE COACH HOME'S BOARD SAYS, for the new drawing (CoachHomeBoard.tsx).
@@ -30,7 +31,6 @@ export const HOME = {
   floor: 'The Floor',
   openGym: 'Open gym',
   classRunning: 'Class running',
-  safety: 'Holds and restrictions are not on this board yet.',
   safetyLink: 'See Athlete safety',
   readings: 'Readings',
   seats: 'Seats',
@@ -102,6 +102,8 @@ export interface HomeTag {
   readonly lastKnown: boolean;
   /** Not on this page's roster: a name and nothing else, so no press. */
   readonly extra: boolean;
+  /** A hold, a restriction, or that either could not be read. */
+  readonly safety: readonly TagWord[];
 }
 
 /** "The register, readiness and whether a session is running": one sentence's subject. */
@@ -113,7 +115,7 @@ function sayList(items: readonly string[]): string {
 export function useHomeBoard({
   athletes, athletesState, readinessState, sessionState, sessionLive, classBoard, stepsBoard = null, accountRead = 'loaded',
   register = { state: 'loading', last: null }, floor = { state: 'loading', last: null }, todayPresent = [], shownClass = null,
-  liveRead = null, stepsPlan = null, day = null,
+  liveRead = null, stepsPlan = null, day = null, safety = TAGS_NOT_READ_YET,
 }: CoachFloorFocusProps) {
   // "Starts in 12 minutes" is said at this minute, so the board is drawn again each half minute before a class.
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -156,15 +158,16 @@ export function useHomeBoard({
     if (!marks.covered.has(id)) return { away: 'notYourAthlete', lastKnown };
     return { away: registered ? 'notHereYet' : 'noMarkYet', lastKnown: lastKnown || (registered && scheduleOld) };
   };
+  const safetyOf = (id: string) => tagWords(safety.rowTags(id, true));
   const roster = athletes.map((athlete): HomeTag => {
-    const tag = { id: athlete.id, name: athlete.name, extra: false };
+    const tag = { id: athlete.id, name: athlete.name, extra: false, safety: safetyOf(athlete.id) };
     if (!names) return { ...tag, here: false, away: floor.state === 'loading' ? 'floorLoading' : 'floorUnavailable', lastKnown: false };
     return onFloor.has(athlete.id) ? { ...tag, here: true, away: 'notHereYet', lastKnown: floorOld } : { ...tag, here: false, ...awayOf(athlete) };
   });
   const rosterIds = new Set(athletes.map((athlete) => athlete.id));
   // Someone the floor read counts who is not on this page's roster (added since it opened) is Here too.
   const extras = (names ?? []).filter((athlete) => !rosterRead || !rosterIds.has(athlete.athlete_id))
-    .map((athlete): HomeTag => ({ id: athlete.athlete_id, name: athlete.full_name, here: true, away: 'notHereYet', lastKnown: floorOld, extra: true }));
+    .map((athlete): HomeTag => ({ id: athlete.athlete_id, name: athlete.full_name, here: true, away: 'notHereYet', lastKnown: floorOld, extra: true, safety: safetyOf(athlete.athlete_id) }));
   const away = roster.filter((tag) => !tag.here);
   const tags = rosterRead
     ? [...roster.filter((tag) => tag.here), ...extras, ...away.filter((tag) => isRegistered(tag.id)), ...away.filter((tag) => !isRegistered(tag.id))]
@@ -228,7 +231,7 @@ export function useHomeBoard({
 
   const nowIndex = sessionLive && liveRead?.currentBlockId ? blocks.findIndex((block) => block.block_id === liveRead.currentBlockId) : -1;
   return {
-    tags, hereCount, hereLoading: floor.state === 'loading', failedWords, face, title, sub, seats, dayView,
+    tags, safetyLine: safety.line, hereCount, hereLoading: floor.state === 'loading', failedWords, face, title, sub, seats, dayView,
     daySentence: dayView === 'after' ? BOARD_WORDS.timeOver : face?.kind === 'none' ? face.say ?? W.noClassToday : W.noClassToday,
     nextLine: day?.next ? `${nextClassWords(day.next)}. ${day.next.workout}.` : '',
     readings: { read: readinessRead, note: readingsNote, words: readinessRead ? `${W.dialOf(withReading, athletes.length)} ${readingsNote}` : readingsNote },
