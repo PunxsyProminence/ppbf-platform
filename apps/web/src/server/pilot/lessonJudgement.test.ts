@@ -875,6 +875,10 @@ describe('a lesson that was ever given a label is watched on while no review of 
     expect(reviewed).toMatchObject({ watch: { standing: 'taken_back' }, takeBacks: [{ sessionId: 'athlete-1/53' }, { sessionId: 'athlete-1/56' }] });
     const reopened = (lastEnd: string | null) => judged({ ...night, gymReadings, executions: [lesson({ endedAt: null, review: null })], everLabelled: new Map([['lesson-1', lastEnd]]) })[0];
     expect(reopened(at(36))).toEqual({ ...reopened(null), takeBacks: reviewed.takeBacks });
+    // The label step has that end too: its follow-ups are counted from it, and one of them can take a label back as well.
+    watches.mockClear();
+    reopened(at(36));
+    expect(watches.mock.results.at(-1)!.value.followUps[0]).toMatchObject({ week: 1, state: 'held', reasons: ['TOO_FEW_SESSIONS_SINCE_LOOK'] });
     expect(reopened(null)).toMatchObject({ state: 'review_missing', takeBacks: [] });
   });
 
