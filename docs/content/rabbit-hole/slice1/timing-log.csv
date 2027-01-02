@@ -1,0 +1,77 @@
+event,utc
+clock start: first page writers started,2026-12-15T15:10:28Z
+topic 13 written (writer reported),2026-12-15T15:11:56Z
+topic 6 written (writer reported),2026-12-15T15:12:16Z
+topic 8 written (writer reported),2026-12-15T15:12:28Z
+topic 5 written (writer reported),2026-12-15T15:12:33Z
+level 4 pages 1-5 written (writer reported 15:10:31 to 15:12:51),2026-12-15T15:13:14Z
+topic 1 written (writer reported),2026-12-15T15:13:28Z
+level 4 pages 6-10 written (writer reported finish 15:13:38),2026-12-15T15:14:03Z
+round 1 readings started,2026-12-15T15:14:47Z
+round 1 reader A done (reported 15:15:10 to 15:18:13),2026-12-15T15:20:16Z
+round 1 reader B done (reported 15:15:10 to 15:18:33),2026-12-15T15:21:30Z
+round 1 fixes sent to writers,2026-12-15T15:21:30Z
+round 1 fixes topic 5 done (writer reported),2026-12-15T15:22:19Z
+round 1 fixes topic 6 done (writer reported),2026-12-15T15:22:25Z
+round 1 fixes topic 13 done (writer reported),2026-12-15T15:22:28Z
+round 1 fixes topic 8 done (writer reported),2026-12-15T15:22:33Z
+round 1 fixes topic 1 done (writer reported),2026-12-15T15:22:33Z
+round 1 fixes level 4 pages 1-5 done (writer reported),2026-12-15T15:22:51Z
+round 1 fixes level 4 pages 6-10 done (writer reported),2026-12-15T15:23:05Z
+round 2 readings started,2026-12-15T15:23:05Z
+round 2 reader C done (reported 15:23:18 to 15:28:14),2026-12-15T15:28:55Z
+round 2 reader D done (reported 15:23:19 to 15:29:40),2026-12-15T15:30:08Z
+round 2 fixes sent to writers,2026-12-15T15:30:08Z
+round 2 fixes topic 13 done (writer reported),2026-12-15T15:30:48Z
+round 2 fixes topic 5 done (writer reported),2026-12-15T15:30:51Z
+round 2 fixes topic 1 done (writer reported),2026-12-15T15:30:51Z
+round 2 fixes topic 8 done (writer reported),2026-12-15T15:30:53Z
+round 2 fixes topic 6 done (writer reported),2026-12-15T15:31:02Z
+round 2 fixes level 4 pages 1-5 done (writer reported),2026-12-15T15:31:06Z
+round 2 fixes level 4 pages 6-10 done (writer reported),2026-12-15T15:31:10Z
+round 3 readings started,2026-12-15T15:31:10Z
+round 3 reader E done (reported 15:31:26 to 15:37:29),2026-12-15T15:38:04Z
+round 3 reader F done (reported 15:31:28 to 15:38:06),2026-12-15T15:38:52Z
+round 3 fixes sent to writers,2026-12-15T15:38:52Z
+round 3 fixes topic 5 done (writer reported),2026-12-15T15:39:16Z
+round 3 fixes landmine and shadow done (writer reported),2026-12-15T15:39:23Z
+round 3 fixes topic 8 done (writer reported),2026-12-15T15:39:39Z
+round 3 fixes topic 6 done (writer reported),2026-12-15T15:40:09Z
+round 4 readings started (changed pages only),2026-12-15T15:40:09Z
+round 4 reader G done (reported 15:40:28 to 15:42:39),2026-12-15T15:43:24Z
+round 4 reader H done (reported 15:40:27 to 15:43:18),2026-12-15T15:44:27Z
+round 4 fixes sent to writers,2026-12-15T15:44:28Z
+round 4 fixes topic 8 done (writer reported),2026-12-15T15:44:53Z
+round 4 fixes topic 5 done (writer reported),2026-12-15T15:44:55Z
+round 4 fixes landmine done (writer reported),2026-12-15T15:45:17Z
+round 4 fixes topic 6 done (writer reported),2026-12-15T15:45:26Z
+round 5 readings started (4 changed pages),2026-12-15T15:45:26Z
+round 5 reader I done (reported 15:45:42 to 15:48:11),2026-12-15T15:48:59Z
+round 5 reader J done (reported 15:45:42 to 15:48:32),2026-12-15T15:49:32Z
+round 5 fixes started,2026-12-15T15:49:32Z
+round 5 fixes topic 6 done (writer reported),2026-12-15T15:50:04Z
+round 6 readings started (3 changed pages),2026-12-15T15:50:05Z
+round 6 reader L done (reported 15:50:19 to 15:52:19),2026-12-15T15:53:12Z
+round 6 reader K done (reported 15:50:23 to 15:53:11),2026-12-15T15:54:14Z
+round 6 fixes started,2026-12-15T15:54:14Z
+round 6 fixes topic 6 done (writer reported),2026-12-15T15:55:04Z
+round 7 readings started (topics 6 and 8),2026-12-15T15:55:08Z
+round 7 reader M done (reported 15:55:23 to 15:57:09),2026-12-15T15:57:48Z
+round 7 reader N done (reported 15:55:23 to 15:57:31),2026-12-15T15:58:25Z
+round 7 fixes started,2026-12-15T15:58:25Z
+round 7 fixes topic 6 done (writer reported),2026-12-15T15:59:12Z
+round 8 readings started (topics 6 and 8),2026-12-15T15:59:12Z
+round 8 reader O done (reported 15:59:29 to 16:01:00),2026-12-15T16:01:38Z
+round 8 reader P done (reported 15:59:29 to 16:01:34),2026-12-15T16:02:22Z
+round 8 fixes started,2026-12-15T16:02:23Z
+round 8 fixes done (coordinator),2026-12-15T16:02:28Z
+round 9 readings started (topics 6 and 8),2026-12-15T16:02:29Z
+round 8 notes applied on topic 8 (teenage girls; rear-hand),2026-12-15T16:02:38Z
+research-requests.csv merged,2026-12-15T16:02:55Z
+WHAT-THE-PAGES-NEED.md duplicates and rulings updated,2026-12-15T16:03:32Z
+round 9 reader R done (reported 16:02:54 to 16:04:42),2026-12-15T16:05:19Z
+round 9 reader Q done (reported 16:02:54 to 16:04:51),2026-12-15T16:05:42Z
+CLOCK END: all 15 pages READY,2026-12-15T16:05:42Z
+status lines set to read-by-two (status line only; READY hashes in review/round9-pages.sha256 before and review/READY-pages.sha256 after),2026-12-15T16:05:50Z
+TIMING.md written,2026-12-15T16:06:44Z
+WHAT-THE-PAGES-NEED.md final counts,2026-12-15T16:06:56Z
