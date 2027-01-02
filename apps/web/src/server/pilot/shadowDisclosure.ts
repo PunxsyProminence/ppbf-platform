@@ -464,9 +464,10 @@ async function fileStoppedDisclosure(
  * revision of the CHECK admits: narrower than ruled, never lost.
  *
  * A stopped message is bounded (fileStoppedDisclosure). If that fails it files
- * without the bound: a failure is never "one is already open". If who was
- * named before cannot be read even then, it is held for admins, as
- * painNoteVerdictFor does (painReportNotes.ts).
+ * without the bound: a failure is never "one is already open".
+ *
+ * If who was named before cannot be read, the alert is filed for admins only,
+ * as painNoteVerdictFor does (painReportNotes.ts): never lost.
  */
 export async function fileShadowDisclosureEscalation(
   params: FileShadowDisclosureParams,
@@ -481,10 +482,7 @@ export async function fileShadowDisclosureEscalation(
     }
   }
   const adminOnly = params.disclosure.adminOnly
-    || await conversationAlreadyNamedStaff(withAthlete).catch((error: unknown) => {
-      if (!params.stopped) throw error;
-      return true;
-    });
+    || await conversationAlreadyNamedStaff(withAthlete).catch(() => true);
   const sourceType = shadowDisclosureSourceType({ adminOnly });
   try {
     return await fileEscalation(escalationInput(withAthlete, sourceType));
