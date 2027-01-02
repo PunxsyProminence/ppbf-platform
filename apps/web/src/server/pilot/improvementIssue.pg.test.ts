@@ -6,7 +6,9 @@
 //   - who is refused, and one answer for what is not there and what is not theirs;
 //   - one acceptance, one piece of work, whatever meets it: a repeat, another person, the same moment, cancelled work;
 //   - the drill, the medical check and every limit as they are now, each refusal and each question in its own words;
-//   - the locks of 7.2, each with a second connection, the two other ways work is given out, and the final purge.
+//   - the locks of 7.2, each with a second connection, the two other ways work is given out, and the final purge;
+//   - what was accepted and is not given out or not started, found again by its athlete (slice 15c-3a; GO 8306688496):
+//     improvementOpenChoices.ts through app/api/pilot/shadow/options, and that it says before the press what the press says.
 //
 // Every person has a real session, and the route resolves it. Every id is made up. Spins up the disposable local-only embedded
 // Postgres the other suites use. It NEVER connects to production or staging.
@@ -69,7 +71,7 @@ let outcomes: typeof import('./improvementOutcomes');
 let issues: typeof import('./improvementIssue');
 let templates: typeof import('./workoutTemplates');
 type Handler = (request: NextRequest) => Promise<Response>;
-const routes = {} as Record<'issue' | 'assign' | 'assignments', Handler>;
+const routes = {} as Record<'issue' | 'assign' | 'assignments' | 'choices', Handler>;
 
 const connectionString = (name: string) => `postgres://postgres:postgres@localhost:${port}/${name}`;
 async function connect(name = DB_NAME): Promise<Client> {
@@ -200,6 +202,20 @@ async function call(route: keyof typeof routes, person: Person | null, body: unk
 const ask = (of: Accepted, by: Person = 'coach', over: Body = {}): Body => ({ made_by_account_id: accountOf(by), acceptanceId: of.id, limitRows: of.rows, confirmations: [], shownAsPassed: [], ...over });
 const give = (of: Accepted, over: Body = {}, by: Person = 'coach') => call('issue', by, ask(of, by, over));
 const NO_STORE = 'private, no-store';
+/** What was accepted for this athlete and not given out yet, and what was given out and not started. */
+const choicesFor = (athlete: string, by: Person | null = 'coach') => call('choices', by, undefined, `?athleteId=${encodeURIComponent(athlete)}`);
+interface Choice extends Row { acceptanceId: string; not?: { why: string; code: string; over: boolean } | null; untested?: string[] | null }
+const athleteOf = async (of: Accepted) => (await sql('select athlete_id from pilot.improvement_drafts where row_id = $1::uuid', [of.id]))[0].athlete_id as string;
+/** Gives it out after a look at that list, which has to say before the press what the press then says. */
+async function giveAsListed(of: Accepted): Promise<Answer> {
+  const { body } = await choicesFor(await athleteOf(of));
+  const { not, untested } = (body.notGivenOut as Choice[]).find((choice) => choice.acceptanceId === of.id) as Choice;
+  const answer = await give(of);
+  const said = not ? [`${not.why} Nothing was given out.${not.over ? ' Ask for a new list.' : ''}`, not.code] : 'it can be given out';
+  expect(said).toEqual(answer.status === 201 ? 'it can be given out' : [answer.body.error, answer.body.code]);
+  expect(untested).toEqual(((answer.body.untested_drills ?? []) as Array<{ name: string }>).map((drill) => drill.name));
+  return answer;
+}
 const NOT_FOUND = { status: 404, cache: NO_STORE, body: { error: 'Not found' } };
 const TRY_AGAIN = { status: 409, cache: NO_STORE, body: { error: 'Something else was being saved at the same moment. Nothing was saved. Try again.', code: 'IMPROVEMENT_DRAFT_TRY_AGAIN' } };
 const refused = (status: number, code: string, error: unknown = expect.any(String)) => ({ status, cache: NO_STORE, body: { error, code } });
@@ -378,6 +394,7 @@ beforeAll(async () => {
   issues = await import('./improvementIssue');
   templates = await import('./workoutTemplates');
   routes.issue = (await import('@/app/api/pilot/shadow/options/issue/route')).POST;
+  routes.choices = (await import('@/app/api/pilot/shadow/options/route')).GET;
   const assignments = await import('@/app/api/pilot/progression/assignments/route');
   routes.assign = assignments.POST;
   routes.assignments = assignments.GET;
@@ -408,7 +425,9 @@ async function whileAway<T>(table: string, work: () => Promise<T>): Promise<T> {
 test('while one of its tables is not there it says so', async () => {
   const of = { id: randomUUID(), draftId: '', rows: {} } as unknown as Accepted;
   for (const table of ['improvement_drafts', 'improvement_issues']) {
-    expect([table, await whileAway(table, () => give(of))]).toEqual([table, { status: 503, cache: NO_STORE, body: { error: 'SHADOW is temporarily unavailable. Please try again later.' } }]);
+    for (const ask of [() => give(of), () => choicesFor(ATHLETE)]) {
+      expect([table, await whileAway(table, ask)]).toEqual([table, { status: 503, cache: NO_STORE, body: { error: 'SHADOW is temporarily unavailable. Please try again later.' } }]);
+    }
   }
 });
 
@@ -606,21 +625,21 @@ describe('the drill, as it is now', () => {
   ])('%s since it was accepted: refused, with a new list as the way on', async (_name, lineage, change) => {
     const of = await ofDrill(lineage);
     await change();
-    expect(await nothingWritten(() => give(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_REPLACED', library.REPLACED));
+    expect(await nothingWritten(() => giveAsListed(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_REPLACED', library.REPLACED));
   });
 
   test('one the gym does not run: the words send the coach to adopt it, nothing is adopted here, and then the same acceptance gives it out', async () => {
     const of = await ofDrill('now-none', { gym: false });
-    expect(await nothingWritten(() => give(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_NOT_IN_GYM_DRILLS',
+    expect(await nothingWritten(() => giveAsListed(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_NOT_IN_GYM_DRILLS',
       "This drill is not in the gym's own drills yet. To give it out, adopt it in the Drill Library first, with Promote. Nothing was given out."));
     await addGymDrill('g-now-none', 'now-none');
-    expect(await give(of)).toEqual(issued(of));
+    expect(await giveAsListed(of)).toEqual(issued(of));
   });
 
   test('one the gym has retired: to bring it back first', async () => {
     const of = await ofDrill('now-retired');
     await sql(`update pilot.drills set active = false where drill_id = 'g-now-retired'`);
-    expect(await nothingWritten(() => give(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_NOT_IN_GYM_DRILLS',
+    expect(await nothingWritten(() => giveAsListed(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_NOT_IN_GYM_DRILLS',
       'The gym has retired this drill. To give it out, bring it back in the Drill Library first, with Restore, and then press Update to newer version if that is there. Nothing was given out.'));
   });
 
@@ -631,16 +650,16 @@ describe('the drill, as it is now', () => {
     const athlete = await addAthlete('ath-is-now-behind');
     const earlier = { option: drillAt('now-behind'), listedFromEarlierWork: { currentVersion: 2 } };
     const [newer, older, oldToo] = [await accepted(athlete, { option: drillAt('now-behind', 'B', 2) }), await accepted(athlete, earlier), await accepted(athlete, earlier)];
-    expect(await nothingWritten(() => give(newer))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_NOT_IN_GYM_DRILLS',
+    expect(await nothingWritten(() => giveAsListed(newer))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_NOT_IN_GYM_DRILLS',
       'The gym runs an older version of this drill. To give this one out, press Update to newer version on it in the Drill Library first. Nothing was given out.'));
     // The version the gym runs, which the list showed beside it, goes out as that version.
-    expect(await give(older)).toEqual(issued(older));
+    expect(await giveAsListed(older)).toEqual(issued(older));
     expect((await workOf(athlete)).map((row) => row.drill_id)).toEqual(['g-now-behind']);
     // Once the gym has moved on, that one cannot be adopted again.
     await sql(`update pilot.drills set active = false where drill_id = 'g-now-behind'`);
     await addGymDrill('g-now-behind-v2', 'now-behind-v2');
-    expect(await nothingWritten(() => give(oldToo))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_REPLACED', 'The gym does not run this version of the drill any more. Nothing was given out. Ask for a new list.'));
-    expect(await give(newer)).toEqual(issued(newer));
+    expect(await nothingWritten(() => giveAsListed(oldToo))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_REPLACED', 'The gym does not run this version of the drill any more. Nothing was given out. Ask for a new list.'));
+    expect(await giveAsListed(newer)).toEqual(issued(newer));
   });
 
   test('a hidden drill is said as hidden; one the gym runs is given out, as from the gym\'s own drills today', async () => {
@@ -649,9 +668,9 @@ describe('the drill, as it is now', () => {
     const athlete = await addAthlete('ath-is-hidden');
     const of = await accepted(athlete, { option: drillAt(HIDDEN_DRILL), listedFromEarlierWork: { currentVersion: null } });
     await sql(`update pilot.drills set active = false where drill_id = 'g-hidden'`);
-    expect(await nothingWritten(() => give(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_DRILL_HIDDEN', 'This drill is hidden in the app for now. Nothing was given out. Ask for a new list.'));
+    expect(await nothingWritten(() => giveAsListed(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_DRILL_HIDDEN', 'This drill is hidden in the app for now. Nothing was given out. Ask for a new list.'));
     await sql(`update pilot.drills set active = true where drill_id = 'g-hidden'`);
-    expect(await give(of)).toEqual(issued(of));
+    expect(await giveAsListed(of)).toEqual(issued(of));
     expect((await workOf(athlete)).map((row) => row.drill_id)).toEqual(['g-hidden']);
   });
 
@@ -666,15 +685,15 @@ describe('the drill, as it is now', () => {
     await sql('set session_replication_role = replica');
     await sql(`update pilot.improvement_drafts set list = jsonb_set(list, array['options', (jsonb_array_length(list->'options') - 1)::text, 'currentVersion'], '1') where row_id = any($1::uuid[])`, [[one.draftId, two.draftId]]);
     await sql('set session_replication_role = origin');
-    expect(await give(one)).toEqual(issued(one));
+    expect(await giveAsListed(one)).toEqual(issued(one));
     await addDrill(hiddenLater, { version: 2 });
-    expect(await nothingWritten(() => give(two))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_REPLACED', 'This drill has been changed or withdrawn since it was accepted. Nothing was given out. Ask for a new list.'));
+    expect(await nothingWritten(() => giveAsListed(two))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_REPLACED', 'This drill has been changed or withdrawn since it was accepted. Nothing was given out. Ask for a new list.'));
   });
 
   test('a level that is not there any more, and a drill with no cue', async () => {
     const level = await ofDrill('now-level', { level: 'C' });
     await sql(`delete from pilot.drill_scale_levels where drill_id = 'now-level' and scale_level = 'C'`);
-    expect(await nothingWritten(() => give(level))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_LEVEL_GONE', 'This drill no longer has the level that was accepted. Nothing was given out. Ask for a new list.'));
+    expect(await nothingWritten(() => giveAsListed(level))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_LEVEL_GONE', 'This drill no longer has the level that was accepted. Nothing was given out. Ask for a new list.'));
     const cue = await ofDrill('now-cue');
     await sql(`update pilot.drills set cues = '{}' where drill_id = 'g-now-cue'`);
     const answer = await nothingWritten(() => give(cue));
@@ -746,12 +765,12 @@ describe('a workout', () => {
     const athlete = await addAthlete('ath-is-t-past');
     await setCap(athlete, 'light_technical', null);
     const of = await accepted(athlete, { option: workoutAt('t-past') });
-    expect(await give(of)).toEqual(workoutIssued(of, 1));
+    expect(await giveAsListed(of)).toEqual(workoutIssued(of, 1));
   });
 
   test('a drill the gym has not adopted, and one it runs at the version before, are brought in as today\'s button does, and the answer names them', async () => {
     const { of, athlete } = await ofWorkout('brings', await toBringIn('w'));
-    expect(await give(of)).toEqual(workoutIssued(of, 3, { adopted_drills: [{ name: 'w-new' }], updated_drills: [{ name: 'w-behind' }] }));
+    expect(await giveAsListed(of)).toEqual(workoutIssued(of, 3, { adopted_drills: [{ name: 'w-new' }], updated_drills: [{ name: 'w-behind' }] }));
     expect(await sql(`select l.drill_id, count(*)::int as n from pilot.drill_assignments w join pilot.drills d on d.organization_id = w.organization_id and d.drill_id = w.drill_id
       join pilot.drill_library l on l.organization_id = d.organization_id and l.drill_id = d.reference_drill_id where w.athlete_id = $1 group by 1 order by 1`, [athlete]))
       .toEqual([{ drill_id: 'jab', n: 1 }, { drill_id: 'w-behind-v2', n: 1 }, { drill_id: 'w-new', n: 1 }]);
@@ -763,14 +782,14 @@ describe('a workout', () => {
     await addReady('w-untested');
     await sql(`update pilot.drill_library set field_provenance = 'COACHING-CRAFT DRAFT — no directly relevant research retrieved; REQUIRES FLOOR VALIDATION' where drill_id = 'w-untested'`);
     const { of } = await ofWorkout('untested', [['jab', 'A'], ['w-untested', 'B']]);
-    expect(await give(of)).toEqual(workoutIssued(of, 2, { adopted_drills: [{ name: 'w-untested' }], untested_drills: [{ name: 'w-untested' }] }));
+    expect(await giveAsListed(of)).toEqual(workoutIssued(of, 2, { adopted_drills: [{ name: 'w-untested' }], untested_drills: [{ name: 'w-untested' }] }));
   });
 
   test('one that today\'s button refuses: each drill and why, and nothing is brought in', async () => {
     await addReady('w-fine');
     await addDrill('w-unready');
     const { of } = await ofWorkout('unready', [['jab', 'A'], ['w-fine', 'B'], ['w-unready', 'B']]);
-    expect(await nothingWritten(() => give(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_WORKOUT_REFUSED',
+    expect(await nothingWritten(() => giveAsListed(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_WORKOUT_REFUSED',
       expect.stringMatching(/^This workout cannot be given out as it stands\. w-unready: It has no stop rules\. .* Nothing was given out\.$/)));
   });
 
@@ -799,14 +818,14 @@ describe('a workout', () => {
     if (name === 'fell-back') await addDrill(`s-${name}`, { version: 2 });
     const { of } = await ofWorkout(name, [['jab', 'A'], [`s-${name}`, 'B']]);
     await change();
-    expect(await nothingWritten(() => give(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_REPLACED', REPLACED));
+    expect(await nothingWritten(() => giveAsListed(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_REPLACED', REPLACED));
   });
 
   test('an older version, which the list had from earlier work: only the one in use is given out', async () => {
     await addWorkout('t-older', [['jab', 'A']]);
     await addWorkout('t-older', [['jab', 'B']], 2);
     const of = await accepted(await addAthlete('ath-is-t-older'), { option: workoutAt('t-older'), listedFromEarlierWork: { currentVersion: 2 } });
-    expect(await nothingWritten(() => give(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_REPLACED', 'This is an older version of the workout, and only the one in use can be given out. Nothing was given out. Ask for a new list.'));
+    expect(await nothingWritten(() => giveAsListed(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_REPLACED', 'This is an older version of the workout, and only the one in use can be given out. Nothing was given out. Ask for a new list.'));
   });
 
   test.each<[string, string, Parameters<typeof addDrill>[1], 'A' | 'B' | 'C', string]>([
@@ -894,7 +913,7 @@ describe('a workout', () => {
     const athlete = await addAthlete('ath-is-past-it');
     await setCap(athlete, 'conditioned', null);
     const of = await accepted(athlete, { option: workoutAt('t-past-it') });
-    expect(await nothingWritten(() => give(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_GYM_RUNS_NEWER', expect.stringMatching(/^The gym runs a newer version .* Nothing was given out\.$/)));
+    expect(await nothingWritten(() => giveAsListed(of))).toEqual(refused(409, 'IMPROVEMENT_ISSUE_GYM_RUNS_NEWER', expect.stringMatching(/^The gym runs a newer version .* Nothing was given out\.$/)));
   });
 
   // Design section 6: that counts for the limits, where the coach decides, and never for the medical refusal.
@@ -1515,5 +1534,162 @@ describe('the final purge', () => {
       await holder.end();
     }
     expect(await tablesNaming(athlete)).toEqual([]);
+  });
+});
+
+describe('what was chosen, found again by its athlete', () => {
+  const ids = (choices: unknown) => (choices as Choice[]).map((choice) => choice.acceptanceId);
+  /** Which of these are on each list. */
+  const listed = async (athlete: string) => {
+    const { status, body } = await choicesFor(athlete);
+    return { status, notGivenOut: ids(body.notGivenOut), givenOut: ids(body.givenOut) };
+  };
+  const none = { status: 200, notGivenOut: [], givenOut: [] };
+  const TEXTS = { text: 'Work on the jab with this drill.', expectedOutcome: 'Better readings on the jab.' };
+  const decidedAt = async (of: Accepted) => ((await sql(
+    'select d.decided_at from pilot.improvement_drafts o join pilot.shadow_decisions d on d.decision_id = o.decision_id where o.row_id = $1::uuid', [of.id]))[0].decided_at as Date).toISOString();
+  const today = async () => (await sql(`select to_char(pilot.improvement_drafts_gym_day(now()), 'YYYY-MM-DD') as day`))[0].day as string;
+
+  test('each person the route refuses, and nobody; and one answer for an athlete who is not there, another gym\'s and a deleted one', async () => {
+    const of = await accepted(await addAthlete('ath-is-o-who'));
+    expect((await choicesFor('ath-is-o-who', null)).status).toBe(401);
+    for (const person of ['athlete', 'parent', 'platform owner', 'board member', 'volunteer', 'staff member'] as const) {
+      expect([person, (await choicesFor('ath-is-o-who', person)).status]).toEqual([person, 403]);
+    }
+    for (const person of ['coach', 'next coach', 'organization admin', 'admin'] as const) {
+      const { status, cache, body } = await nothingWritten(() => choicesFor('ath-is-o-who', person));
+      expect([person, status, cache, body.read_by_account_id, ids(body.notGivenOut), (body.notGivenOut as Choice[])[0].byThisAccount]).toEqual([person, 200, NO_STORE, accountOf(person), [of.id], person === 'coach']);
+    }
+    await accepted(await addAthlete('ath-is-o-deleted'));
+    await sql(`update pilot.athletes set active_flag = false, deleted_at = now() where athlete_id = 'ath-is-o-deleted'`);
+    await addAthlete('ath-is-o-theirs', '1990-01-01', OTHER_GYM);
+    for (const athlete of ['ath-is-o-nobody', 'ath-is-o-theirs', 'ath-is-o-deleted', ' ', 'a\u0000b', `${'x'.repeat(5000)}`]) expect([athlete, await choicesFor(athlete)]).toEqual([athlete, NOT_FOUND]);
+    expect(await choicesFor('ath-is-o-who', 'coach of the other gym')).toEqual(NOT_FOUND);
+  });
+
+  test('it asks for a list or for an athlete, one of the two', async () => {
+    const both = `?athleteId=${ATHLETE}&draftId=${randomUUID()}`;
+    for (const query of ['', '?athleteId=', '?draftId=', both]) {
+      expect([query, await call('choices', 'coach', undefined, query)]).toEqual([query, { status: 400, cache: NO_STORE, body: { error: 'Send draftId or athleteId, one of the two.' } }]);
+    }
+  });
+
+  test('two gyms with the same athlete, drill and choice ids: each has its own', async () => {
+    const mine = await accepted(ATHLETE);
+    const theirs = await accepted(ATHLETE, { by: 'coach of the other gym' });
+    // The drill has the same id in both, and another name.
+    await sql(`update pilot.drill_library set name = 'Their jab' where organization_id = $1 and drill_id = 'jab'`, [OTHER_GYM]);
+    const [here, there] = [await choicesFor(ATHLETE), await choicesFor(ATHLETE, 'coach of the other gym')];
+    expect([ids(here.body.notGivenOut).includes(mine.id), ids(here.body.notGivenOut).includes(theirs.id)]).toEqual([true, false]);
+    expect((there.body.notGivenOut as Choice[]).map((choice) => [choice.acceptanceId, choice.name])).toEqual([[theirs.id, 'Their jab']]);
+    expect(new Set((here.body.notGivenOut as Choice[]).map((choice) => choice.name))).toEqual(new Set(['jab']));
+    await give(mine);
+    expect(ids((await choicesFor(ATHLETE, 'coach of the other gym')).body.notGivenOut)).toEqual([theirs.id]);
+  });
+
+  test('field by field: a drill for a gap by another coach, then a workout with no gap; newest first', async () => {
+    const athlete = await addAthlete('ath-is-o-fields');
+    const gap = await addGap(athlete);
+    const drill = await accepted(athlete, { gap, by: 'next coach' });
+    await addWorkout('t-o-fields', [['jab', 'A'], 'Made-up words']);
+    await addWorkout('t-o-fields-2', [['jab', 'A']]);
+    const workout = await accepted(athlete, { option: { kind: 'workout', lineage: 't-o-fields-2', version: 1, demandLevel: null } });
+    const choice = async (of: Accepted, over: Row) => ({
+      acceptanceId: of.id, draftId: of.draftId, gapId: null, target: { kind: 'behaviour', behaviourKey: KEY }, acceptedOn: await today(), byThisAccount: true, limitRows: of.rows,
+      decision: { decidedAt: await decidedAt(of), ...TEXTS }, not: null, untested: [], ...over });
+    expect(await choicesFor(athlete)).toEqual({ status: 200, cache: NO_STORE, body: {
+      ok: true, read_by_account_id: COACH, athleteId: athlete, givenOut: [], notGivenOut: [
+        await choice(workout, { option: { kind: 'workout', lineage: 't-o-fields-2', version: 1, demandLevel: null }, name: 't-o-fields-2' }),
+        await choice(drill, { option: drillAt('jab'), name: 'jab', gapId: gap, byThisAccount: false })] } });
+
+    // Given out, each is on the other list, with the day and, for a workout, how many steps it has.
+    for (const of of [drill, workout]) expect((await give(of)).status).toBe(201);
+    const given = async (of: Accepted, over: Row) => {
+      const { acceptanceId, draftId, gapId, target, acceptedOn, byThisAccount, decision } = await choice(of, over) as Row;
+      return { acceptanceId, draftId, gapId, target, acceptedOn, byThisAccount, decision, givenOutOn: await today(), ...over };
+    };
+    expect((await choicesFor(athlete)).body).toEqual({ ok: true, read_by_account_id: COACH, athleteId: athlete, notGivenOut: [], givenOut: [
+      await given(workout, { option: { kind: 'workout', lineage: 't-o-fields-2', version: 1, demandLevel: null }, name: 't-o-fields-2', steps: 1 }),
+      await given(drill, { option: drillAt('jab'), name: 'jab', gapId: gap, byThisAccount: false, steps: null })] });
+  });
+
+  test('a choice stays when its gap is closed, and when the gap is gone; a list that was closed, or that nobody answered, is none', async () => {
+    const athlete = await addAthlete('ath-is-o-gap');
+    const gap = await addGap(athlete);
+    const of = await accepted(athlete, { gap });
+    const asked = async () => {
+      const list = await drafts.askImprovementDraft(actorOf('coach'), { athleteId: athlete, target: { kind: 'behaviour', behaviourKey: KEY }, harderThan: null, gapId: null, requestKey: `ask-${randomUUID()}` });
+      return list.kind === 'listed' ? list.draft.draftId : '';
+    };
+    await asked();
+    await outcomes.closeImprovementDraft(actorOf('coach'), { draftId: await asked(), requestKey: `close-${randomUUID()}`, closedAs: 'something_else' });
+    await sql(`update pilot.progression_gaps set status = 'completed' where gap_id = $1`, [gap]);
+    expect(await listed(athlete)).toEqual({ ...none, notGivenOut: [of.id] });
+    await sql('delete from pilot.progression_gaps where gap_id = $1', [gap]);
+    expect((await choicesFor(athlete)).body.notGivenOut).toEqual([expect.objectContaining({ acceptanceId: of.id, gapId: null })]);
+  });
+
+  test('a choice whose decision is gone: still there, and it has no time and no words', async () => {
+    const athlete = await addAthlete('ath-is-o-undecided');
+    const [one, two] = [await accepted(athlete), await accepted(athlete)];
+    await give(two);
+    await sql('delete from pilot.shadow_decisions where athlete_id = $1', [athlete]);
+    const { body } = await choicesFor(athlete);
+    expect([body.notGivenOut, body.givenOut]).toEqual([[expect.objectContaining({ acceptanceId: one.id, decision: null })], [expect.objectContaining({ acceptanceId: two.id, decision: null })]]);
+  });
+
+  test.each(['completed', 'incomplete', 'cancelled'])('work that was given out is there while it is open, and not once it is %s', async (status) => {
+    const athlete = await addAthlete(`ath-is-o-${status}`);
+    const drill = await accepted(athlete);
+    await addWorkout(`t-o-${status}`, [['jab', 'A'], ['jab', 'B']]);
+    const workout = await accepted(athlete, { option: { kind: 'workout', lineage: `t-o-${status}`, version: 1, demandLevel: null } });
+    await give(drill);
+    await give(workout);
+    const both = { ...none, givenOut: [workout.id, drill.id] };
+    expect(await listed(athlete)).toEqual(both);
+    await sql(`update pilot.drill_assignments set status = 'in_progress' where athlete_id = $1`, [athlete]);
+    expect(await listed(athlete)).toEqual(both);
+    const [{ assignment_id: own }] = await linkOf(drill);
+    await sql('update pilot.drill_assignments set status = $2 where assignment_id = $1', [own, status]);
+    expect(await listed(athlete)).toEqual({ ...none, givenOut: [workout.id] });
+    // A workout is open while one of its steps is.
+    const steps = (await sql('select s.assignment_id from pilot.workout_issue_steps s join pilot.improvement_issues i on i.workout_issue_id = s.issue_id where i.acceptance_id = $1::uuid order by s.ordinal', [workout.id])).map((row) => row.assignment_id);
+    await sql('update pilot.drill_assignments set status = $2 where assignment_id = $1', [steps[0], status]);
+    expect(await listed(athlete)).toEqual({ ...none, givenOut: [workout.id] });
+    await sql('update pilot.drill_assignments set status = $2 where assignment_id = $1', [steps[1], status]);
+    expect(await listed(athlete)).toEqual(none);
+  });
+
+  test('work on its decision that was started: not there any more; on another decision, or corrected to another, it is', async () => {
+    const athlete = await addAthlete('ath-is-o-started');
+    const [of, other] = [await accepted(athlete), await accepted(athlete)];
+    await give(of);
+    const [{ decision_id: mine }] = await sql('select decision_id::text from pilot.improvement_drafts where row_id = $1::uuid', [of.id]);
+    const [{ decision_id: theirs }] = await sql('select decision_id::text from pilot.improvement_drafts where row_id = $1::uuid', [other.id]);
+    const plan = await (await import('./interventionProtocols')).createProtocol({
+      organizationId: GYM, athleteId: athlete, createdByAccountId: COACH, title: 'Made-up plan', targetProblem: 'P.', hypothesis: 'H.', interventionDescription: 'I.', expectedOutcome: 'O.', behaviourKey: KEY });
+    const start = async (decisionId: unknown) => (await (await import('./interventionExecutions')).startExecution({
+      organizationId: GYM, athleteId: athlete, protocolId: plan!.protocol_id, decisionId: decisionId as string, recordedByAccountId: COACH }))!.execution_id;
+    await start(theirs);
+    expect(await listed(athlete)).toEqual({ ...none, notGivenOut: [other.id], givenOut: [of.id] });
+    const execution = await start(mine);
+    expect(await listed(athlete)).toEqual({ ...none, notGivenOut: [other.id] });
+    // The record that stands says another decision: this one's work is not started.
+    await sql(`update pilot.intervention_executions set status = 'superseded' where execution_id = $1`, [execution]);
+    expect(await listed(athlete)).toEqual({ ...none, notGivenOut: [other.id], givenOut: [of.id] });
+  });
+
+  test('a version the library no longer holds has no name, and one whose workout plan cannot be read is not said to have no untested drill', async () => {
+    const athlete = await addAthlete('ath-is-o-plan');
+    await addWorkout('t-o-plan', [['jab', 'A']]);
+    const of = await accepted(athlete, { option: { kind: 'workout', lineage: 't-o-plan', version: 1, demandLevel: null } });
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const plan = jest.spyOn(templates, 'planTemplateIssue').mockRejectedValue(new Error('made up'));
+    expect((await choicesFor(athlete)).body.notGivenOut).toEqual([expect.objectContaining({ acceptanceId: of.id, not: null, untested: null })]);
+    expect(error).toHaveBeenCalledWith({ event: 'improvement-open-choices-plan-not-read', name: 'Error' });
+    plan.mockRestore();
+    await sql(`delete from pilot.workout_template_items where template_id = 't-o-plan'`);
+    await sql(`delete from pilot.workout_templates where template_id = 't-o-plan'`);
+    expect((await choicesFor(athlete)).body.notGivenOut).toEqual([expect.objectContaining({ acceptanceId: of.id, name: null, not: expect.objectContaining({ code: 'IMPROVEMENT_ISSUE_REPLACED', over: true }) })]);
   });
 });

@@ -228,12 +228,13 @@ describe('what in the app calls these modules', () => {
 
   // The loader (PR 2a) reads the module's rows, the draft writer (slice 12) runs the loader, and the outcomes (slice 13) and
   // the issue (slice 14) use the writer's gate. What a coach is answered (slice 15b) is between the writer and its route.
-  // Then the two routes that end a list (slice 13d) and the one that gives out what was accepted (slice 14b). The coach's
+  // Then the two routes that end a list (slice 13d), the one that gives out what was accepted (slice 14b), and what was
+  // accepted and is not given out yet (slice 15c-3a). The coach's
   // words for a list (slice 15c-1) take its types and nothing that runs. Any other caller is found here.
   it('no non-test source under apps/web imports any of these modules, but each other, the four routes and the words, which take types only', () => {
     expect([...scan.found].sort()).toEqual(['app/api/pilot/shadow/options/accept/route.ts', 'app/api/pilot/shadow/options/close/route.ts', 'app/api/pilot/shadow/options/issue/route.ts', 'app/api/pilot/shadow/options/route.ts',
-      'components/gapOptionsWords.ts', 'src/server/pilot/improvementDrafts.ts', 'src/server/pilot/improvementGatherLoader.ts', 'src/server/pilot/improvementIssue.ts', 'src/server/pilot/improvementOptionsAnswer.ts',
-      'src/server/pilot/improvementOutcomes.ts']);
+      'components/gapOptionsWords.ts', 'src/server/pilot/improvementDrafts.ts', 'src/server/pilot/improvementGatherLoader.ts', 'src/server/pilot/improvementIssue.ts', 'src/server/pilot/improvementOpenChoices.ts',
+      'src/server/pilot/improvementOptionsAnswer.ts', 'src/server/pilot/improvementOutcomes.ts']);
     const words = fs.readFileSync(path.join(WEB_ROOT, 'components/gapOptionsWords.ts'), 'utf8').split('\n').filter((line) => line.includes('/server/'));
     expect(words.filter((line) => !line.startsWith('import type {'))).toEqual([]);
     expect(words).toHaveLength(3);

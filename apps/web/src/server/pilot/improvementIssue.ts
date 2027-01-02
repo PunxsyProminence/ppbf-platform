@@ -3,7 +3,8 @@
  * GO 8302087470 on #3005): one piece of work for one acceptance. The work is what a coach's own button makes: for a drill an
  * assignment (progression.ts assignDrill when the list was asked for a gap, coachCards.ts issueCoachCard when it was not),
  * for a workout the issued workout (workoutTemplates.ts issueWorkoutTemplate). pilot.improvement_issues names it. Called by
- * app/api/pilot/shadow/options/issue, and by no page yet.
+ * app/api/pilot/shadow/options/issue, and by no page yet. Before that press, the list of what was accepted and not given out
+ * asks the same checks here (improvementOpenChoices.ts).
  *
  * ONCE. The acceptance's row is locked first, so two requests for one acceptance come one after the other, and the second
  * gets the work the first one made. That is why the request has no key of its own: the acceptance is one.
@@ -49,7 +50,7 @@ import {
 } from './improvementOutcomes';
 import { assertDrillClearOfMedicalRestriction, assertNoMedicalRestriction, isGatedContactLevel, medicalRestrictionNote, type MedicalRestrictionNote } from './medicalRestrictions';
 import { assertNewAssignmentMeetsCueRule, assignDrill, type DrillAssignment } from './progression';
-import { issueWorkoutTemplate } from './workoutTemplates';
+import { getWorkoutTemplateWithItems, issueWorkoutTemplate, planTemplateIssue } from './workoutTemplates';
 
 type Answer = { limit: LimitName; answer: 'fits' | 'does_not_fit' | 'confirmed' };
 type LimitRows = Record<LimitName, string>;
@@ -110,9 +111,17 @@ const ALLOWED: LimitAnswers = {
 };
 const SEVEN_DAYS = 'max_hard_open_sessions_per_7_days';
 
-const refused = (why: string, code: string) => new ConflictError(`${why} Nothing was given out.`, code);
-const ASK_AGAIN = ' Ask for a new list.';
-const gone = (why: string, code: string) => new ConflictError(`${why} Nothing was given out.${ASK_AGAIN}`, code);
+/** Why an option cannot be given out as it was accepted. `over`: not any more, so the coach asks for a new list; otherwise it can be once the gym's own drills are seen to. */
+class NotToGiveOut extends ConflictError {
+  constructor(readonly why: string, code: string, readonly over: boolean) {
+    super(`${why} Nothing was given out.${over ? ' Ask for a new list.' : ''}`, code);
+  }
+}
+const refused = (why: string, code: string) => new NotToGiveOut(why, code, false);
+const gone = (why: string, code: string) => new NotToGiveOut(why, code, true);
+/** What a workout's own plan refuses (workoutTemplates.ts planTemplateIssue), each drill with its reason. */
+const workoutRefused = (drills: ReadonlyArray<{ name: string; reason: string }>) => refused(
+  `This workout cannot be given out as it stands. ${drills.map((drill) => `${drill.name}: ${drill.reason}`).join(' ')}`, 'IMPROVEMENT_ISSUE_WORKOUT_REFUSED');
 /** The gym does not run this version: where a coach makes it so, by the buttons' own words. */
 const NOT_RUN: Readonly<Record<Exclude<GymStanding, 'runs_this_version' | 'cannot_be_picked'>, string>> = {
   not_in_gym_drills_yet: "This drill is not in the gym's own drills yet. To give it out, adopt it in the Drill Library first, with Promote.",
@@ -120,7 +129,8 @@ const NOT_RUN: Readonly<Record<Exclude<GymStanding, 'runs_this_version' | 'canno
   retired_by_gym: 'The gym has retired this drill. To give it out, bring it back in the Drill Library first, with Restore, and then press Update to newer version if that is there.',
 };
 
-const GYM_IS_PAST_IT = 'The gym runs a newer version of one of these drills than this workout names, and the limits were not checked for that one, so it cannot be given out from a list of options. It can be given out from Workout Templates.';
+/** An issue brings the gym's own drill up to the version a step names, and never down: the gym is past it. */
+const gymIsPastIt = () => refused('The gym runs a newer version of one of these drills than this workout names, and the limits were not checked for that one, so it cannot be given out from a list of options. It can be given out from Workout Templates.', 'IMPROVEMENT_ISSUE_GYM_RUNS_NEWER');
 
 /** The gym's own drill to assign; throws when the option is not what was accepted any more, or the gym does not run it. */
 function drillToGiveOut(list: StoredList, option: OptionIdentity, today: OptionToday | null): { drillId: string; listedPast: LimitName[] } {
@@ -153,6 +163,47 @@ function workoutToGiveOut(list: StoredList, option: OptionIdentity, today: Optio
   if (option.version !== today.currentVersion) throw gone('This is an older version of the workout, and only the one in use can be given out.', 'IMPROVEMENT_ISSUE_REPLACED');
   return { templateId: today.templateId, listedPast: listed.limits.pastLimits.map((past) => past.limit) };
 }
+
+/** Why an accepted option cannot be given out today, in the words of the refusal; and a workout's drills nobody here has floor-tested, null when that could not be read. */
+export interface ToGiveOut { not: { why: string; code: string; over: boolean } | null; untested: string[] | null }
+/**
+ * For the list of what was accepted and not given out (improvementOpenChoices.ts), before a coach presses anything: the same
+ * checks as below, by the same functions, so that the list and the press cannot say two things. What depends on the athlete,
+ * their limits and restrictions, is asked at the press.
+ */
+export async function toGiveOutToday(org: string, list: StoredList, option: OptionIdentity): Promise<ToGiveOut> {
+  const notFor = (error: unknown): ToGiveOut => {
+    if (!(error instanceof NotToGiveOut)) throw error;
+    return { not: { why: error.why, code: error.code as string, over: error.over }, untested: [] };
+  };
+  const today = await optionToday(org, option);
+  let templateId: string;
+  try {
+    if (option.kind === 'drill') {
+      drillToGiveOut(list, option, today);
+      return { not: null, untested: [] };
+    }
+    templateId = workoutToGiveOut(list, option, today).templateId;
+  } catch (error) {
+    return notFor(error);
+  }
+  // As the workout page says it before today's own button: when the plan cannot be read, no drill is said to be untested or not.
+  const plan = await planOf(org, templateId);
+  if (!plan) return { not: null, untested: null };
+  if (plan.refused.length > 0) return notFor(workoutRefused(plan.refused));
+  if (plan.adoptions.filter((drill) => drill.update).length !== new Set(toLock(today).bringUp).size) return notFor(gymIsPastIt());
+  return { not: null, untested: plan.untested.map((drill) => drill.name) };
+}
+async function planOf(org: string, templateId: string): Promise<Awaited<ReturnType<typeof planTemplateIssue>> | null> {
+  try {
+    const template = await getWorkoutTemplateWithItems(org, templateId);
+    return template && await planTemplateIssue(org, template.items);
+  } catch (error) {
+    console.error({ event: 'improvement-open-choices-plan-not-read', name: error instanceof Error ? error.name : 'unknown' });
+    return null;
+  }
+}
+
 /** The steps' drills, and those whose own drill an issue may bring up to a newer version: what to lock. */
 const toLock = (facts: OptionToday | null) => ({ lineages: lineagesOf(facts), bringUp: (facts?.standing ?? []).filter((drill) => drill.gym === 'runs_another_version').map((drill) => drill.lineage).sort() });
 
@@ -270,12 +321,10 @@ export async function issueImprovementOption(actor: ActorIdentity, request: Issu
       await client.query(`set local lock_timeout = '1ms'`);
       // No key: the acceptance, locked, is this request's. Each step's own rules are asked there, its level's contact too.
       const made = await issueWorkoutTemplate({ organizationId: org, templateId: toGive.templateId, athleteId, actorAccountId: actor.accountId, actorRole: role }, client);
-      if (made.outcome === 'refused') {
-        throw refused(`This workout cannot be given out as it stands. ${made.drills.map((drill) => `${drill.name}: ${drill.reason}`).join(' ')}`, 'IMPROVEMENT_ISSUE_WORKOUT_REFUSED');
-      }
+      if (made.outcome === 'refused') throw workoutRefused(made.drills);
       if (made.outcome !== 'issued') throw new Error('improvement_issue_workout_not_issued');
       // Not brought up: the gym is past the version the step names, and the writer gives out the gym's. The limits were asked about the step's.
-      if (made.updated.length !== new Set(planned.bringUp).size) throw refused(GYM_IS_PAST_IT, 'IMPROVEMENT_ISSUE_GYM_RUNS_NEWER');
+      if (made.updated.length !== new Set(planned.bringUp).size) throw gymIsPastIt();
       await client.query(`set local lock_timeout = '2s'`);
       return {
         work: { kind: 'workout', workoutIssueId: made.issue_id, steps: made.steps.length, status: 'given_out' },

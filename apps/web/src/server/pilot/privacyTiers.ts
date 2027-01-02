@@ -513,7 +513,9 @@ const IMPROVEMENT_DRAFT_TIER: FieldTierEntry = {
     + 'text: the read never returns it and the purge empties it. STAFF ONLY (7.2). Its first row is written and read by improvementDrafts.ts (slice 12), asked for '
     + 'through app/api/pilot/shadow/options and no other route, behind DECISION_LOOP_ROLES, an active staff seat and the athlete chokepoint, on the athlete stored on the '
     + 'row. An outcome is written by improvementOutcomes.ts (slice 13), behind the same gate: a close, or an '
-    + 'acceptance, asked for through app/api/pilot/shadow/options/accept and .../close and no other route. The slice that '
+    + 'acceptance, asked for through app/api/pilot/shadow/options/accept and .../close and no other route. An acceptance is read again '
+    + 'by improvementIssue.ts (slice 14b), which gives it out, and by improvementOpenChoices.ts (slice 15c-3), which lists for one athlete '
+    + 'what was chosen and not given out, through app/api/pilot/shadow/options, behind the same gate. The slice that '
     + 'adds another names it here. The purge gives it '
     + 'the token of the person\'s reports, empties limit_rows, request_key, gap_id and decision_id, and cuts created_at to the day.',
 };
@@ -532,7 +534,8 @@ const IMPROVEMENT_ISSUE_TIER: FieldTierEntry = {
   note:
     'Which work was issued for an option a coach accepted for one athlete (SHADOW_IMPROVE_DESIGN.md 7.2): ids, the limit rows '
     + 'shown at issue and what the coach confirmed, from two fixed lists; no words and no limit\'s value. STAFF ONLY: written and read by '
-    + 'improvementIssue.ts (slice 14b), through app/api/pilot/shadow/options/issue and no other route, behind DECISION_LOOP_ROLES, an '
+    + 'improvementIssue.ts (slice 14b), through app/api/pilot/shadow/options/issue, and read by improvementOpenChoices.ts (slice 15c-3), '
+    + 'through app/api/pilot/shadow/options, whose answer has the day and the number of steps, and no other route, behind DECISION_LOOP_ROLES, an '
     + 'active staff seat and the athlete chokepoint, on the athlete stored on the acceptance. Never edited. Deleted with the athlete (ON DELETE CASCADE), '
     + 'not de-identified: the record that stays after the final purge is the acceptance, on improvement_drafts, under its token.',
 };

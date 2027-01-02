@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { NotFoundError, ValidationError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, jsonError, requirePrincipal, requireRole } from '@/src/server/pilot/http';
 import { WHERE_LIMIT_IS_SET } from '@/src/server/pilot/improvementLimits';
+import { readOpenChoices } from '@/src/server/pilot/improvementOpenChoices';
 import { askForOptions, type OptionsAnswer, optionsRequestOf, readOptions } from '@/src/server/pilot/improvementOptionsAnswer';
 import { assertShadowRuntimeReadiness } from '@/src/server/pilot/shadowReadiness';
 import { DECISION_LOOP_ROLES } from '@/src/server/pilot/shadowRoleSets';
@@ -16,6 +17,8 @@ export const runtime = 'nodejs';
     POST                 asks for a list for one athlete and keeps it. It writes, so it is not a read. Its body is
                          optionsRequestOf's. The same request key gets the same list.
     GET ?draftId=<id>    one list again.
+    GET ?athleteId=<id>  what was chosen for one athlete and not given out yet, and what was given out and not started
+                         (improvementOpenChoices.ts).
 
   WHO: the SHADOW decision roles, and then whoever reaches the athlete. The gym and the person are the session's, and the
   day is the server's. An athlete this person does not reach, one who is not there and a list that is not there: one answer.
@@ -25,6 +28,7 @@ export const runtime = 'nodejs';
 */
 
 const REQUIRED_TABLES = ['improvement_drafts'];
+const GIVEN_OUT_TABLES = [...REQUIRED_TABLES, 'improvement_issues'];
 
 /** Never cached, refusals included: a possibly minor athlete's record on a shared tablet. */
 function uncached(response: NextResponse): NextResponse {
@@ -69,10 +73,14 @@ export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
     requireRole(principal, [...DECISION_LOOP_ROLES]);
-    const draftId = request.nextUrl.searchParams.get('draftId');
-    if (!draftId) throw new ValidationError('draftId is required.');
-    await assertShadowRuntimeReadiness({ requiredTables: REQUIRED_TABLES });
-    return uncached(answerOf(await readOptions(principal, draftId), principal.accountId));
+    const [draftId, athleteId] = ['draftId', 'athleteId'].map((name) => request.nextUrl.searchParams.get(name));
+    if (draftId && !athleteId) {
+      await assertShadowRuntimeReadiness({ requiredTables: REQUIRED_TABLES });
+      return uncached(answerOf(await readOptions(principal, draftId), principal.accountId));
+    }
+    if (!athleteId || draftId) throw new ValidationError('Send draftId or athleteId, one of the two.');
+    await assertShadowRuntimeReadiness({ requiredTables: GIVEN_OUT_TABLES });
+    return uncached(NextResponse.json({ ok: true, read_by_account_id: principal.accountId, ...await readOpenChoices(principal, athleteId) }));
   } catch (error) {
     return refusalOf(error);
   }
