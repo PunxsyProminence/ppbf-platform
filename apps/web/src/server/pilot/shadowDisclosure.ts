@@ -408,6 +408,11 @@ function escalationInput(params: FileShadowDisclosureParams & { athleteId: strin
  * people see (the same source_type) and that is at least as serious; otherwise
  * it returns null. The look and the insert share one transaction under a lock
  * for the gym and athlete, so two messages in the same second file one.
+ *
+ * An admin-only alert is also how its chat is known to have named staff
+ * (conversationAlreadyNamedStaff), so one that stands for another chat does not
+ * count: with no row of its own, this chat's next message would go to the coach
+ * it is about.
  */
 async function fileStoppedDisclosure(
   params: FileShadowDisclosureParams & { athleteId: string },
@@ -426,8 +431,9 @@ async function fileStoppedDisclosure(
         `select 1 from pilot.safety_escalations
          where organization_id = $1 and athlete_id = $2 and source_type = $3 and status = 'open'
            and metadata->>'channel' = 'shadow_chat' and severity in ('critical', $4)
+           and ($3 <> 'athlete_voice' or metadata->>'conversation_id' is not distinct from $5::text)
          limit 1`,
-        [params.organizationId, params.athleteId, sourceType, input.severity],
+        [params.organizationId, params.athleteId, sourceType, input.severity, params.conversationId],
       );
       return open.rows.length > 0 ? null : fileEscalation(input, client);
     };

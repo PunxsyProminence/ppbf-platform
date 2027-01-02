@@ -751,6 +751,23 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
     expect(await coachReads()).toEqual([]);
   });
 
+  // The alert is also how the next message is known to follow one that named
+  // staff. So one that stands for another chat does not stop this one: without
+  // its own row, this chat's next message would go to that coach.
+  test('"my coach hits me" files again in another chat, so the next message there stays with the admins', async () => {
+    await open('ppbf_test_stopped_other_chat');
+    await sendAsAthlete(COACH_HITS);
+    const second = await sendAsAthlete('How do I throw a better jab?');
+    await spend();
+    for (const chat of [undefined, second.body.conversationId as string]) {
+      await stopped(COACH_HITS, chat);
+      await stopped(COACH_HITS, chat);
+      await stopped(KILL, chat);
+    }
+    expect(await coachReads()).toEqual([]);
+    expect(await kinds()).toEqual(Array(3).fill('athlete_voice critical'));
+  });
+
   test('inside the limits every message files, whatever stands open', async () => {
     await open('ppbf_test_stopped_inside');
     await spend();
