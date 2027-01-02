@@ -116,7 +116,7 @@ function stopsGivingOut(facts: Row, name: string | null): string[] {
         : 'Your gym does not run this version of it, and only a version it runs can be given out.',
     retired_by_gym: `Your gym has retired ${it}. It has to be brought back in the Drill Library before you give this out.`,
     // A hidden one is brought in like any other: today's writer does not ask about it.
-    cannot_be_picked: inWorkout && facts.hidden !== false ? `Your gym does not run ${it}. Giving this out tries to bring it in. It is refused if this is not the current version, or has no stop rules, or not all three levels.` : `Your gym does not run ${it} and cannot bring it in, so this cannot be given out.`,
+    cannot_be_picked: inWorkout && facts.hidden !== false ? `Your gym does not run ${it}. Giving this out tries to bring it in. It is refused if this is not the current version, or is not complete, for example with no stop rules or without all three levels.` : `Your gym does not run ${it} and cannot bring it in, so this cannot be given out.`,
   };
   return [wordOf(gym, facts.gym), yesOrNo(facts.needsCue) && facts.gym !== 'retired_by_gym' ? `${inWorkout ? name : 'It'} has no coaching cue. It needs one before you give this out.` : ''].filter(Boolean);
 }

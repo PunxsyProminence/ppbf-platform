@@ -384,7 +384,7 @@ describe('a stop', () => {
 });
 
 const INCOMPLETE = 'is refused if that drill is not complete, for example with no stop rules or without all three levels.';
-const TRIES = 'Your gym does not run Slip and return. Giving this out tries to bring it in. It is refused if this is not the current version, or has no stop rules, or not all three levels.';
+const TRIES = 'Your gym does not run Slip and return. Giving this out tries to bring it in. It is refused if this is not the current version, or is not complete, for example with no stop rules or without all three levels.';
 describe('before an option is chosen', () => {
   const choosing = (drawn: DrawnOption) => { if (typeof drawn.choosing === 'string') throw new Error(drawn.choosing); return drawn.choosing; };
   const stops = (over: Row, rest: Row = {}) => choosing(first(over, rest)).stops;
