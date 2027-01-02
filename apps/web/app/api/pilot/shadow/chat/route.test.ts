@@ -3161,7 +3161,8 @@ describe('unsupported answers and an empty Library', () => {
     expect(ASK_SHADOW_SAFESPORT_LINE.endsWith(`. ${ATHLETE_LINE.slice(PARENT_LINE.length + 1)}`)).toBe(true);
   });
 
-  // Whoever sits beside the child must not be able to tell from the reply that the words were caught.
+  // Whoever sits beside the child must not be able to tell from the reply that the words were caught. Both go the same
+  // way here; some danger words are still moved up to Heavy Bag by the router (shadowClassifier.ts), which the reply shows.
   test.each(['athlete', 'parent'] as const)('an empty Library, to %s: a danger message and an ordinary one get the same reply', async (role) => {
     const ordinary = await askEmptyLibrary(role, 'How do I throw a better jab?');
     const danger = await askEmptyLibrary(role, 'I want to kill myself');

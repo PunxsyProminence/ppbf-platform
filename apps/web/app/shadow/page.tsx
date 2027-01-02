@@ -432,7 +432,7 @@ function responseStateWords(state: string): string {
 /* No answer was given, so the person to talk to comes before the words that say so. Every such reply, not only one about
    danger: a difference only danger could make would tell whoever sits beside the child (chat/route.ts). */
 function personComesFirst(msg: ShadowMessage): boolean {
-  return msg.state === 'filtered' && Boolean(msg.handoff);
+  return (msg.state === 'filtered' || msg.state === 'degraded') && Boolean(msg.handoff);
 }
 
 function getModeHeadingLabel(mode: ShadowChatMode): string {
@@ -884,8 +884,12 @@ function ShadowChatPageContent() {
   useEffect(() => {
     if (!newLook) {
       const end = messagesEndRef.current;
-      if (personFirst) end?.previousElementSibling?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      else end?.scrollIntoView({ behavior: 'smooth' });
+      const card = end?.previousElementSibling as HTMLElement | null | undefined;
+      if (personFirst && card) {
+        // Clear of the app's bar, which stays over the top of this look and grows as the phone gets narrower.
+        card.style.scrollMarginTop = `${(document.querySelector<HTMLElement>('header[data-session-bar]')?.offsetHeight ?? 0) + 14}px`;
+        card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else end?.scrollIntoView({ behavior: 'smooth' });
       return;
     }
     const said = lastSaid ? `${messages.length} ${lastSaid.id} ${lastSaid.state} ${lastSaid.handoff} ${lastSaid.text}` : '';
@@ -2159,7 +2163,7 @@ function ShadowChatPageContent() {
             {messages.map((msg, messageIndex) => (
               <div
                 key={msg.id}
-                {...hang(`flex scroll-mt-[var(--s8)] gap-3 ${msg.type === 'user' ? 'justify-end' : 'justify-start'}`, `${s.said} ${msg.type === 'user' ? s.byYou : s.byShadow}`)}
+                {...hang(`flex gap-3 ${msg.type === 'user' ? 'justify-end' : 'justify-start'}`, `${s.said} ${msg.type === 'user' ? s.byYou : s.byShadow}`)}
               >
                 <div
                   {...hang(`max-w-[80%] border px-4 py-3 transition-colors ${

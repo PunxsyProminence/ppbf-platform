@@ -283,11 +283,15 @@ describe('an answer that hands somebody over to a person, or that was not given'
   });
 
   it('in the old look too, goes to the card and not past it when no answer was given', async () => {
+    // The app's bar stays over the top of this look: the card stops clear of it, however tall it is.
+    const bar = document.body.appendChild(document.createElement('header'));
+    bar.setAttribute('data-session-bar', '');
+    Object.defineProperty(bar, 'offsetHeight', { value: 256 });
     await open('old', { chat: { state: 'filtered', response: URGENT, handoff: HAND } });
     await ask();
-    expect(went().block).toBe('nearest');
-    // Clear of the app's bar, which stays over the top of this look.
-    expect(((Element.prototype.scrollIntoView as jest.Mock).mock.contexts.at(-1) as HTMLElement).className).toContain('scroll-mt-[var(--s8)]');
+    expect(went().block).toBe('start');
+    expect(((Element.prototype.scrollIntoView as jest.Mock).mock.contexts.at(-1) as HTMLElement).style.scrollMarginTop).toBe('270px');
+    bar.remove();
     inOrder('Talk to someone about this', HAND, URGENT);
     // Under an answer, or with nobody to go to, it goes to the end of the talk as before.
     for (const chat of [{ response: URGENT, handoff: HAND }, { state: 'filtered', response: URGENT }]) {
@@ -350,8 +354,10 @@ describe.each(['old', 'new'] as const)('where "Talk to someone about this" stand
   ];
   const cases = ways.flatMap(([way, how]) => ['athlete', 'parent', 'coach', 'admin'].map((role) => [way, role, how] as const));
 
-  it.each(cases)('%s, to %s: above the words when no answer was given, under them when one was, and once', async (_way, role, how) => {
-    for (const [state, first] of [['filtered', true], ['ok', false]] as const) {
+  it.each(cases)('%s, to %s: above the words when no answer was given, under them when one was, and once', async (way, role, how) => {
+    // "Could not answer" comes live only: such a reply is not saved.
+    const states = [['filtered', true], ['ok', false], ...(way === 'live' ? [['degraded', true]] : [])] as [string, boolean][];
+    for (const [state, first] of states) {
       const [server, then] = how(state, HAND);
       await open(look, { ...server, role });
       screen.getByLabelText('Your question').focus();
