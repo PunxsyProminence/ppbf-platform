@@ -389,6 +389,14 @@ describe('look first', () => {
     expect([screen.queryAllByRole('article'), buttons()]).toEqual([[], [SHOW]]);
   });
 
+  test('the limits stopped the save, and the one that was missing is set by the time the list is read: look first, and nothing is said to be saved', async () => {
+    await choosing({ athleteIsMinor: true });
+    await tap(SAVE);
+    await last().reply(409, { error: 'Nothing was saved.', code: 'IMPROVEMENT_LIMITS_STOP', reason: 'limits_not_set', missing: [SUPERVISION], unreadable: [] });
+    await last().reply(200, list({ athleteIsMinor: true, limits: limitsOf({ [SUPERVISION]: 's-1' }) }));
+    expect([said(), screen.getAllByRole('radio').length]).toEqual([LOOK_FIRST, 2]);
+  });
+
   test.each<[string, (read: Asked) => Promise<void>]>([['no answer', (read) => read.lose()], ['the server failed', (read) => read.reply(500, {})], ['an answer the card cannot read', (read) => read.reply(200, list({ ordering: 'ranked' }))], ['too many requests', (read) => read.reply(429, { error: 'Too many.' })]])(
     'the limits could not be read again (%s): nothing was saved, and the next press starts over with the old rows', async (_name, answer) => {
       await choosing();
