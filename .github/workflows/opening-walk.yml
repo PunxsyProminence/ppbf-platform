@@ -1,0 +1,85 @@
+# The walk, every night and on demand: does every job people do in the app still work?
+#
+# One job. It starts the offline copy of the app on this runner, signs in made-up people on the real screens, does
+# the jobs in apps/web/e2e-walk/jobs.ts, and puts the list (PASS, FAIL, CANNOT TEST HERE) in the run's summary.
+# It is red when a job fails. What it runs is described in docs/OFFLINE_RUNTIME.md.
+#
+# It holds no secret, reaches no gym data, no staging and no production: the offline copy refuses every connection
+# that leaves the runner, and its screenshots show made-up people only. It blocks no pull request.
+
+name: opening-walk
+
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: 'Only these jobs, for example: AT3 CO2. Empty means all.'
+        required: false
+        default: ''
+  schedule:
+    # 08:23 UTC, which is 03:23 or 04:23 in the gym: after the other nightly jobs, and with most of the gym's day
+    # still ahead, because several jobs need a class later the same day.
+    - cron: '23 8 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  # By commit, as merged-main-e2e.yml: a run can only replace another run of the same commit.
+  group: opening-walk-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Install the browser
+        run: npx --workspace web playwright install --with-deps chromium
+
+      - name: Walk the jobs
+        env:
+          CI: true
+          # Through the environment, never pasted into the script: this is text a person typed.
+          ONLY: ${{ inputs.jobs }}
+        run: |
+          set -euo pipefail
+          read -r -a only <<< "${ONLY:-}"
+          for id in "${only[@]}"; do
+            [[ "$id" =~ ^[A-Za-z]{1,2}[0-9]$ ]] || { echo "::error::Not a job id: use ids like AT3 CO2."; exit 1; }
+          done
+          node apps/web/e2e-walk/run.mjs "${only[@]}"
+
+      - name: Put the list in the summary
+        if: always()
+        run: |
+          if [ -f .ppbf-offline/walk/WALK_LIST.md ]; then
+            cat .ppbf-offline/walk/WALK_LIST.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'The walk wrote no list: it stopped before the first job. The log of the step above says why.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: opening-walk
+          path: |
+            .ppbf-offline/walk/*.png
+            .ppbf-offline/walk/WALK_LIST.md
+            .ppbf-offline.walk.log
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 14
