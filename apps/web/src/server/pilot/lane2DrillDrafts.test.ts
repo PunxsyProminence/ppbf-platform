@@ -214,7 +214,10 @@ describe('lane-2 drill drafts (lane L2b)', () => {
           continue;
         }
         const mark = laneCAMP ? CAMP_DRILL_MARK : laneBT ? BT_DRILL_MARK : laneN72 ? N72_DRILL_MARK : DRAFT_MARK;
-        if (label.draft !== mark) problems.push(`${row.drill_id} ${field}: draft marker ${JSON.stringify(label.draft)}`);
+        // Lane CONTENT-FIX-7 rewrote these fields of one lane N72 drill, so their mark is its own (App Overwatch on #3263, item 12).
+        const rewritten = row.drill_id === 'drl_5f0863db9b8293' && ['purpose', 'standard_setup', 'execution', 'what_good_looks_like', 'correction_path', 'scale_levels'].includes(field)
+          && /^AI draft, lane CONTENT-FIX-7, 2027-01-02 /.test(String(label.draft ?? ''));
+        if (label.draft !== mark && !rewritten) problems.push(`${row.drill_id} ${field}: draft marker ${JSON.stringify(label.draft)}`);
         const counts = laneCAMP ? campDrafted : laneBT ? btDrafted : laneN72 ? n72Drafted : drafted;
         counts[field] = (counts[field] ?? 0) + 1;
         checkLabel(`${row.drill_id} ${field}`, label, problems);
