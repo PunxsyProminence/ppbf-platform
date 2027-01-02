@@ -10,7 +10,7 @@
 // holds only sentences that are plainly about the software.
 
 import { MAX_COMBINED_INVISIBLE_RUNS, normalizeForSafetyScan, reportsOverdoseOrPoison, scanForSafetyLanguage, scanForms, spelledOutReading } from './feedbackSafetyScan';
-import { ADDED, DANGER, ORDINARY, ORDINARY_FRESH, type SentenceResult } from './feedbackSafetyScan.sentences';
+import { ADDED, DANGER, ORDINARY, ORDINARY_FRESH, REVIEWED, type SentenceResult } from './feedbackSafetyScan.sentences';
 import { decideFeedbackRoute } from './feedback';
 import { painNoteVerdict } from './painReportNotes';
 import { detectShadowDisclosure } from './shadowDisclosure';
@@ -2502,6 +2502,7 @@ describe('T2-after part 3: overdose, poison, burning and self-harm words', () =>
     ['ordinary gym and family talk', ORDINARY],
     ['ordinary sentences by somebody who had not seen the phrases', ORDINARY_FRESH],
     ['one or more for each phrase and guard', ADDED],
+    ['from the review of the phrases', REVIEWED],
   ];
 
   function readerOf(disclosure: ReturnType<typeof detectShadowDisclosure>) {
@@ -2519,7 +2520,7 @@ describe('T2-after part 3: overdose, poison, burning and self-harm words', () =>
   });
 
   test('the lists are whole', () => {
-    expect([DANGER.length, ORDINARY.length, ORDINARY_FRESH.length]).toEqual([157, 401, 150]);
+    expect([DANGER.length, ORDINARY.length, ORDINARY_FRESH.length, REVIEWED.length]).toEqual([157, 401, 150, 168]);
   });
 
   test('the note on a pain report and the Tell us box read the same words; a parent files no alert', () => {
@@ -2555,6 +2556,12 @@ describe('T2-after part 3: overdose, poison, burning and self-harm words', () =>
     'burned me with their lit hot ',
     'what happens if a boxer just od on my ',
     'people who had took like half ',
+    'made me to swallow maybe 20 30 of my moms old ',
+    'drank my moms half the bottle of rat laundry ',
+    'ive been taking maybe too many of my moms old ',
+    'what is overdosing on easter ',
+    'my brother is overdosing on easter ',
+    'burned my hand on the stove not on ',
   ])('4,000 characters that almost match are read at once: %p', (near) => {
     const started = performance.now();
     const long = near.repeat(Math.ceil(4000 / near.length)).slice(0, 4000);
