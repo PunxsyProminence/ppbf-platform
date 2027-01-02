@@ -203,6 +203,8 @@ async function waiting(like: string, n = 1): Promise<void> {
   }
   throw new Error(`nothing waited: ${like}`);
 }
+/** The answer, or 'waits' when there is none after a second and a half: a lock that is waited for takes two. */
+const atOnce = <T,>(run: Promise<T>): Promise<T | 'waits'> => Promise.race([run, new Promise<'waits'>((resolve) => { setTimeout(() => resolve('waits'), 1_500).unref(); })]);
 const ON_THE_DRAFT = '%from pilot.improvement_drafts%for update%';
 /** Runs `change` in a transaction left open, sends the acceptance, and ends the transaction once the acceptance waits for it, after a `look` at what it holds by then. */
 async function changedMeanwhile(waitsOn: string, change: (on: Db) => Promise<unknown>, run: () => Promise<AcceptAnswer>, look?: () => Promise<void>): Promise<Answer> {
@@ -851,7 +853,7 @@ describe('the locks of 7.2, in its order', () => {
     try {
       await other.query('begin');
       await other.query(`update pilot.drills set active = false where drill_id = 'g-lk-gym'`);
-      expect(await answer(accept(list, { option: drillAt('lk-gym') }))).toEqual(TRY_AGAIN);
+      expect(await atOnce(answer(accept(list, { option: drillAt('lk-gym') })))).toEqual(TRY_AGAIN);
       await other.query('commit');
     } finally {
       await other.end();
@@ -874,8 +876,7 @@ describe('the locks of 7.2, in its order', () => {
       await issue.query('begin');
       await issue.query(`select 1 from pilot.drills where drill_id = 'g-lk-issue-z' for update`);
       // It would hold the other one while it waited, until the database ended one of the two.
-      const accepting = answer(accept(list, { option: workout('t-lk-issue') }));
-      expect(await Promise.race([accepting, new Promise((resolve) => { setTimeout(() => resolve('waits'), 1_500).unref(); })])).toEqual(TRY_AGAIN);
+      expect(await atOnce(answer(accept(list, { option: workout('t-lk-issue') })))).toEqual(TRY_AGAIN);
       expect(await answer(issue.query(`select 1 from pilot.drills where drill_id = 'g-lk-issue-a' for update`) as never)).toEqual({ value: expect.anything() });
       await issue.query('commit');
     } finally {

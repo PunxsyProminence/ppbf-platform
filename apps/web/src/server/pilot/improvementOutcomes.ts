@@ -9,16 +9,16 @@
  * after everything this may have waited for: the draft's lock, then the insert, which can wait for the request key and for
  * the account of whoever answers. A seat or an athlete that goes in between gets the same answer, and nothing is written.
  *
- * THE LOCKS. Each waits for at most 2 seconds, and what is stored is read in a later statement. First the draft's first
- * row, FOR UPDATE: two outcomes for one draft come one after the other, and the second sees the first. A close takes no
- * other. An acceptance goes on in the order of 7.2: every version of the option's drills and of the workout, the gym's
- * own rows of those drills, the athlete, the athlete's medical restrictions; then it reads the option and every limit
- * again. So what it checks is what holds when it is stored. It does not wait for a gym drill that is being changed: today's
- * workout issue moves several of them to a newer version in an order of its own (workoutTemplates.ts), and a wait could
- * end that issue in a deadlock. When a request ends there, or the database ends it for the time limit or a deadlock,
- * nothing of it is written and the person is told to try again. The final purge wants the drafts only of an
- * athlete already marked deleted, whom both refuse without waiting, so they do not deadlock over an athlete. One may wait
- * for the other, and when the purge is done no list or outcome names the athlete.
+ * THE LOCKS. Each but the gym's drills waits for at most 2 seconds, and what is stored is read in a later statement.
+ * First the draft's first row, FOR UPDATE: two outcomes for one draft come one after the other, and the second sees the
+ * first. A close takes no other. An acceptance goes on in the order of 7.2: every version of the option's drills and of
+ * the workout, the gym's own rows of those drills, the athlete, the athlete's medical restrictions; then it reads the
+ * option and every limit again. So what it checks is what holds when it is stored. It does not wait for a gym drill that
+ * is being changed: today's workout issue moves several of them to a newer version in an order of its own
+ * (workoutTemplates.ts), and a wait could end that issue in a deadlock. When a request ends there, or the database ends
+ * it for the time limit or a deadlock, nothing of it is written and the person is told to try again. The final purge
+ * wants the drafts only of an athlete already marked deleted, whom both refuse without waiting, so they do not deadlock
+ * over an athlete. One may wait for the other, and when the purge is done no list or outcome names the athlete.
  *
  * WHAT IS STORED. Who answered, when, and the request's key. A close: which of the two ways; it checks no limit. An
  * acceptance: the option, its contact level, each limit's row in force, what the coach confirmed as codes, and the coach's
