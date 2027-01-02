@@ -25,6 +25,8 @@ import { pathToFileURL } from 'node:url';
 import { NextRequest } from 'next/server';
 import { Client } from 'pg';
 
+import { optionsInWords } from '@/components/gapOptionsWords';
+
 import { PILOT_SESSION_COOKIE } from './env';
 
 jest.setTimeout(180_000);
@@ -122,7 +124,12 @@ async function addGap(athlete: string, status = 'identified'): Promise<string> {
 const ask = (athleteId: string, over: Body = {}): Body => ({ athleteId, target: { kind: 'behaviour', behaviourKey: KEY }, gapId: null, harderThan: null, requestKey: `ask-${randomUUID()}`, ...over });
 interface Answer { status: number; cache: string | null; body: Body }
 const signedIn = (person: Person | null): Record<string, string> => (person ? { cookie: `${PILOT_SESSION_COOKIE}=session-${person.replaceAll(' ', '-')}` } : {});
-const answerOf = async (response: Response): Promise<Answer> => ({ status: response.status, cache: response.headers.get('cache-control'), body: await response.json() as Body });
+const answerOf = async (response: Response): Promise<Answer> => {
+  const body = await response.json() as Body;
+  // Each list and each stop this suite gets is one the coach's card (slice 15c-1) can put into words.
+  if ('listed' in body) expect([body, optionsInWords(body, new Date())]).toEqual([body, expect.objectContaining({ kind: body.listed ? 'listed' : 'stopped' })]);
+  return { status: response.status, cache: response.headers.get('cache-control'), body };
+};
 const URL_OF = 'http://localhost/api/pilot/shadow/options';
 const post = async (person: Person | null, body: unknown) => answerOf(await route.POST(new NextRequest(URL_OF, {
   method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body), headers: { 'content-type': 'application/json', ...signedIn(person) } })));
