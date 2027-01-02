@@ -32,7 +32,6 @@ import {
   WHEN_LABEL,
 } from '@/src/shared/nutritionLogLines';
 
-import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
 
 import AthleteSupplements from './AthleteSupplements';
 import type { OwnPlanRead } from './useOwnNutritionPlan';
@@ -92,13 +91,13 @@ async function ready() {
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([, init]) => JSON.parse(String(init.body)) as Record<string, unknown>);
 
-test('the "who can see this" line: once above the part for an athlete not known to be an adult, unchanged; never for an adult', async () => {
+test('the "who can see this" line: once above the part for an athlete not known to be an adult, naming no parent as a reader; never for an adult', async () => {
   routes([]);
   const youth = render(<AthleteSupplements isAdult={false} />);
   await screen.findByTestId('supplements-part');
   const lines = youth.container.querySelectorAll('[data-seen-by-line]');
   expect(lines).toHaveLength(1);
-  expect(lines[0].textContent).toBe(RECOVERY_SEEN_BY_CARD_LINE);
+  expect(lines[0].textContent).toBe('Your coaches and the gym office can read what you save here. A parent cannot see it in the app yet.');
   expect(lines[0].compareDocumentPosition(screen.getByText(NO_SUPPLEMENTS_LINE)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   youth.unmount();
   const adult = render(<AthleteSupplements isAdult />);

@@ -1052,17 +1052,15 @@ function AthleteRecordsConsoleContent() {
             {/* CT-15: the authoritative emergency contact record, shown
                 separately from -- and above -- the free-text note this form
                 corrects below. Structured contacts are the record; the note
-                is a note. This section is read-only: adding or correcting a
-                structured contact happens through intake review, not here --
-                a full CRUD surface for pilot.emergency_contacts is a larger
-                change than relabeling this page, and is not built by this
-                fix. */}
+                is a note. This section is read-only: no screen takes a
+                structured contact yet, so a contact here was brought in by an
+                import. */}
             <section data-kept="" className="mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
               <div>
                 <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Emergency Contacts on File</h2>
                 <p className="t-body mt-[var(--s3)]">
-                  The verified, structured record — name, relationship, and phone number, entered through intake
-                  review. This is what an emergency read should trust, not the note below.
+                  Name, relationship and phone number, when one was brought in by an import. Otherwise there is only
+                  the note below.
                 </p>
               </div>
 
@@ -1231,7 +1229,7 @@ function AthleteRecordsConsoleContent() {
                 </label>
                 <p className="t-muted mb-[var(--s2)]">
                   {coachesAvailable
-                    ? 'A coach only sees the athletes assigned to them, so moving an athlete here moves what their old coach can read.'
+                    ? 'Every coach in your gym can see every athlete. Changing the coach here puts this athlete on the new coach’s own lists and alerts.'
                     : 'Your coach list could not be read, so the only choice offered is the coach already on this record. Everything else on this form still saves.'}
                 </p>
                 <select
