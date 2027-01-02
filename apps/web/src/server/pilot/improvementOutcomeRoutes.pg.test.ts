@@ -333,7 +333,7 @@ describe('each answer, field by field', () => {
     const asked = await sendsNothing('accept', 'coach', request);
     const limitRows = { ...old, heat_exposure_minutes_per_session: heat, highest_allowed_stage: stage };
     expect(asked).toEqual({ status: 409, cache: NO_STORE, body: {
-      error: 'Nothing was saved yet. Look at the limits for this option, and answer what is asked.', code: 'IMPROVEMENT_OPTION_TO_CONFIRM', limitRows,
+      error: "Nothing was saved yet. Look at this athlete's limits as they are now before you go on.", code: 'IMPROVEMENT_OPTION_TO_CONFIRM', limitRows,
       changed: expect.arrayContaining(['heat_exposure_minutes_per_session', 'highest_allowed_stage']),
       pastLimits: [{ limit: 'highest_allowed_stage', limitId: stage, highestAllowedStage: 'none', optionLevel: 'conditioned' }],
       toAnswer: ['heat_exposure_minutes_per_session', 'supervision'], noSevenDayNumber: false,

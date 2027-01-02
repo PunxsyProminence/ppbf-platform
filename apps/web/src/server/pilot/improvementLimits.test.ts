@@ -1,8 +1,7 @@
 /**
  * The rules of improvementLimits.ts, each stated as a test (SHADOW_IMPROVE_DESIGN.md section 6). The golden
  * suite pins every answer; this one says why, and holds the facts a golden file cannot: that the list stop is
- * limitsStopReason's own, that a number JSON cannot hold is not a limit, and that nothing in the app calls the
- * module yet.
+ * limitsStopReason's own, that a number JSON cannot hold is not a limit, and which modules of the app call it.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -222,10 +221,9 @@ describe('the level an option is compared at', () => {
   });
 });
 
-// The design's slice 1 is unwired: "Nothing in the app may call the new module yet". A text scan of every
-// non-test source under apps/web, its root files included, as shadowChainWiring.test.ts does; a caller added
-// later turns this red on purpose, in the slice that wires it.
-describe('nothing in the app calls it yet', () => {
+// Who calls the module, by name. A text scan of every non-test source under apps/web, its root files included, as
+// shadowChainWiring.test.ts does; a caller added later turns this red on purpose, in the slice that wires it.
+describe('the modules of the app that call it', () => {
   const WEB_ROOT = path.resolve(__dirname, '../../..');
   const SOURCE = /\.[cm]?[jt]sx?$/;
   const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
