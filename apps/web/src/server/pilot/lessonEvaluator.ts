@@ -318,7 +318,7 @@ export async function evaluateLessons(subject: LessonSubject): Promise<LessonJud
   return tonight!.state === 'not_judged' ? { ...tonight!, rows } : { state: 'judged', lessons, rows };
 }
 
-// ── the saving (CG-01 to CG-04 and F9, #3005 comments 8148480631, 8149339760; design section 8g) ────────────────────────────────────────────────────────────────────────
+// The saving (CG-01 to CG-04 and F9, #3005 comments 8148480631 and 8149339760; design section 8g).
 
 /** How long one judging of one athlete and behaviour may take (8300849594). The slowest measured is in the pull request that added it. */
 const JUDGING_LIMIT_MS = 10 * 60_000;
