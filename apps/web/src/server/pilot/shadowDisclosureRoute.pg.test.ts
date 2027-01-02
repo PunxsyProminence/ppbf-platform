@@ -914,8 +914,12 @@ describe('a stopped disclosure in SHADOW chat, end to end on real Postgres (T2-l
 
     await client.query('begin');
     await client.query(`select pg_advisory_xact_lock(hashtextextended($1, 0))`, [`pilot.shadow_disclosure|${ORG_ID}|${ATHLETE_ID}`]);
-    await stopped(KILL);
+    // Without a limit on the wait this message never comes back: give the lock up after five seconds and say so.
+    const message = stopped(KILL).then(() => 'answered');
+    const first = await Promise.race([message, new Promise((done) => { setTimeout(done, 5000, 'still waiting').unref(); })]);
     await client.query('commit');
+    await message;
+    expect(first).toBe('answered');
 
     expect(await kinds()).toEqual(['shadow_disclosure critical', 'shadow_disclosure critical']);
     expect(boundFailures()).toBe(1);

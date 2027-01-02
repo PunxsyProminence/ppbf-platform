@@ -352,7 +352,7 @@ export const SHADOW_CONTEXT_CONTRACT_FINGERPRINTS: readonly { version: number; s
   // Only what the chat route says when the Library is empty; context unchanged.
   { version: 60, sha256: '924c686b19ec7582d9d6315089e9b90591210dc4de8aa2b67e78f61fbd30bcfa' },
   // A stopped message's disclosure alert is owed from the early access check; context unchanged.
-  { version: 61, sha256: '7814fcfe33faf0e433ce96f9597496973fc6fe8328a49abf1f4868d6c1ededaf' },
+  { version: 61, sha256: '8732d7da50fd3abbc4162fe7cf4e6ddda247ea95a80ea090ec41ce261cad34e7' },
 ];
 
 export type JobStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';

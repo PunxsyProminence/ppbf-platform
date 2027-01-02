@@ -1016,7 +1016,9 @@ async function handleShadowChat(
       // A disclosure is always high-risk (markShadowDisclosure), so its alert
       // is owed from here too: a danger message past a chat limit, or met by
       // an unready runtime, still reaches a person. The limits have not
-      // bounded it yet, so it files as stopped.
+      // bounded it yet, so it files as stopped. Not owed when the probe did
+      // not pass: refused, its own look-up failed, or a board summary, which
+      // no athlete's screen asks for.
       if (probePassed && shadowDisclosure) {
         atExit.fileStoppedDisclosure = () => fileShadowDisclosureEscalation({
           organizationId,
