@@ -406,7 +406,7 @@ describe('the five sessions after a lesson', () => {
     ['it began before the standing was saved', lesson(`actual_start = ${stamp(0, '10:59:59')}`), 'NOT_ESTABLISHED_WHEN_THE_LESSON_BEGAN', {}],
     ['there is a report of that morning', reported(0, '09:00:00'), 'REPORTS_SINCE_THE_LESSON', {}],
     ['there is a report after it', reported(5, '18:00:00'), 'REPORTS_SINCE_THE_LESSON', {}],
-    ['a third session is in one week', reported(-1, '18:00:00'), 'MORE_THAN_TWO_SESSIONS_IN_SEVEN_DAYS', {}],
+    ['a coach reported it between the history and the lesson', reported(-5, '18:00:00'), 'REPORTS_BESIDE_THE_HISTORY', {}],
     ['it began a second before six', lesson(`actual_start = ${stamp(0, '17:59:59')}, actual_end = ${stamp(0, '19:00:00')}`), null, {}],
     ['it began at six, so its sessions are a day later', lesson(`actual_start = ${stamp(0, '18:00:00')}, actual_end = ${stamp(0, '19:00:00')}`), null, { first_session: dayOf(1), fifth_session: dayOf(15) }],
   ])('%s', async (_name, change, reason, days) => {
@@ -465,6 +465,11 @@ describe('the five sessions after a lesson', () => {
     await byHand("update pilot.behaviour_observations set polarity = 'occurrence' where organization_id = $1 and athlete_id = $2 and observed_at = $3", [LESSONS, madeUpAthlete(1).id, at(14, '18:05:00')]);
     expect((await after(1, true)).lines).toEqual([line(1, 'refused', { reason: 'REPORTS_SINCE_THE_LESSON' })]);
     await byHand("update pilot.behaviour_observations set polarity = 'counterexample' where organization_id = $1 and athlete_id = $2 and observed_at = $3", [LESSONS, madeUpAthlete(1).id, at(14, '18:05:00')]);
+    expect(await everything()).toEqual(loaded);
+    // Nor are five more when the lesson's start is put after them: they are beside the history then, and not since the lesson.
+    await byHand(lesson(`actual_start = ${stamp(15, '14:00:00')}, actual_end = ${stamp(15, '14:30:00')}`), [lessonOf[1]]);
+    expect((await after(1, true, at(40, '12:00:00'))).lines).toEqual([line(1, 'refused', { reason: 'REPORTS_BESIDE_THE_HISTORY', first_session: dayOf(15), fifth_session: dayOf(29) })]);
+    await byHand(lesson(`actual_start = ${stamp(0, '14:00:00')}, actual_end = ${stamp(0, '14:30:00')}`), [lessonOf[1]]);
     expect(await everything()).toEqual(loaded);
   });
 

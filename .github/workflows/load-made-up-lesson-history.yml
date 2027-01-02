@@ -14,8 +14,9 @@
 #     fixed in this file and no input chooses any of them. The script then checks
 #     the target twice more, before it connects.
 #   * Dry run unless a person types APPLY (in any letter case: GitHub's ==
-#     ignores it). A dry run writes every row, asks the app's engine for each
-#     athlete's standing, and rolls back.
+#     ignores it). A dry run of `history` writes every row, asks the app's
+#     engine for each athlete's standing, and rolls back. One of `after-lesson`
+#     checks the lesson and what it stands on, writes the rows, and rolls back.
 #   * Reports cannot be taken back, so APPLY keeps an athlete's history only when
 #     that answer is "established", and the sessions after a lesson only when
 #     nothing recorded would leave the lesson without its label. A second run
@@ -64,7 +65,7 @@ on:
         type: choice
         options: [history, after-lesson]
       athletes:
-        description: How many made-up athletes the gym should have (1 to 5). Those already there are left alone.
+        description: Made-up athletes 1 to this number (1 to 5). What is already there is left alone.
         required: true
         default: '1'
         type: string
