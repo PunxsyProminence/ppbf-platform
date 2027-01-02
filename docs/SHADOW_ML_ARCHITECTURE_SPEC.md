@@ -73,7 +73,8 @@ User Query
     │  └→ gpt-5.6-luna-shadow (fallback: gpt-5-mini-shadow)
     │     measured ~33s, 90s timeout, synchronous, no streaming yet
     │
-    ├─ Heavy Bag (complexity ≥ 0.6, high-risk patterns, or manual escalation)
+    ├─ Heavy Bag (complexity ≥ 0.6, high-risk patterns, or manual escalation;
+    │  never for an athlete or a parent)
     │  └→ gpt-5.6-sol-shadow (fallback: gpt-5-shadow)
     │     measured ~95s, 210s timeout — synchronous by default; queued to
     │     shadow_jobs (processed by /jobs/process) only on preferAsync with
@@ -1110,7 +1111,7 @@ the high-risk fallback (`FALLBACK_RESPONSES`) does not intercept the question
 ```
 1. Message received
 2. Validate & classify (complexity ≥ 0.6, high-risk pattern, or manual
-   escalation by an authorized role) — 10/user/hour Heavy Bag rate bucket
+   escalation by an authorized role; never an athlete or a parent) — 10/user/hour Heavy Bag rate bucket
 3. Create job record → shadow_jobs table (status = 'pending')
 4. Return jobId to user with "processing" indicator
 5. [Async] /api/pilot/shadow/jobs/process claims job (lease-based)

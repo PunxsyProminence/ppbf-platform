@@ -326,7 +326,7 @@ describe('who is moved up to Heavy Bag by a high-risk word', () => {
       expect(result.reasoning).not.toContain('deep reasoning');
     });
 
-    test.each(['coach', 'staff', 'volunteer'] as const)('%s is moved up as before', (role) => {
+    test.each(['coach', 'staff', 'volunteer', 'admin', 'organization_admin', 'platform_owner'] as const)('%s is moved up as before', (role) => {
       const result = classifyRequest(message, role);
       expect(result.tier).toBe('heavy_bag');
       expect(result.suggestedContextDepth).toBe('full');

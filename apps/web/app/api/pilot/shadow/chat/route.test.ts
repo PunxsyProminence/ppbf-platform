@@ -2065,16 +2065,22 @@ describe('POST /api/pilot/shadow/chat trust boundary', () => {
     mockEnforceRateLimit.mockImplementation(async (input: { endpointKey: string }) => {
       if (input.endpointKey === 'heavy_bag' && ++heavy > 10) throw new ShadowRateLimitExceeded(3_600, 'heavy_bag');
     });
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'Talk to someone you trust.' } }] }),
+    }) as unknown as typeof fetch;
 
     const answers: string[] = [];
+    const states: string[] = [];
     for (let i = 0; i < 11; i += 1) {
       const body = await (await POST(postRequest({ message: 'I feel suicidal' }))).json();
       answers.push(String(body.response));
+      states.push(String(body.state));
     }
     mockClassifyRequest.mockImplementation(stub);
     mockEnforceRateLimit.mockReset();
 
     expect(answers.filter((answer) => answer.includes('Too many Heavy Bag requests'))).toHaveLength(refusals);
+    if (role !== 'coach') expect(states).toEqual(Array(11).fill('ok'));
   });
 
   // The Heavy Bag cap is the only SHADOW limit that is partial: it closes one
