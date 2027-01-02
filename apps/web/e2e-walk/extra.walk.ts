@@ -1,6 +1,7 @@
 import { aMoment, expect, job, step } from './walk';
 import { sql } from './offlineCopy';
 import { ending, gymDay, makeAthlete, makeClassToday, makeCoach, registerForClass } from './people';
+import { savedCheckIns } from './readBack';
 
 /* T1 to T3: the gym's TV, SHADOW, and a dropped connection. */
 
@@ -192,10 +193,7 @@ job('T3', async (walk) => {
 
   const phone = await walk.signIn(checking);
   const corner = phone.getByRole('region', { name: 'My Corner' });
-  const checkIns = () => sql(
-    `select to_char(checked_in_on, 'YYYY-MM-DD') as day, energy, soreness, mood, stress, sleep_hours::float as sleep
-       from pilot.athlete_check_ins where athlete_id = $1`, [checking.athleteId],
-  );
+  const checkIns = () => savedCheckIns(checking.athleteId);
 
   await step('the athlete answers the check-in and the connection drops', async () => {
     for (const answer of [/energy.* 4:/i, /sore.* 2:/i, /mood.* 4:/i, /stressed.* 2:/i]) {

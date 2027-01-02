@@ -2,6 +2,7 @@ import { aMoment, expect, job, step } from './walk';
 import { sql } from './offlineCopy';
 import { gymDay, makeAthlete, makeClassToday, makeCoach } from './people';
 import { athleteRedeemsCodeAndSignsInLater, coachSeesPain, doAssignedDrill, makeAssignedDrill, officeAddsAthlete, reportPain } from './people.athlete';
+import { savedCheckIns, savedPainReportWords } from './readBack';
 
 /* AT: an adult athlete, on a phone. */
 
@@ -70,11 +71,7 @@ job('AT3', async (walk) => {
   });
 
   await step('the saved record holds the answers', async () => {
-    const rows = await sql(
-      `select to_char(checked_in_on, 'YYYY-MM-DD') as day, energy, soreness, mood, stress, sleep_hours::float as sleep
-         from pilot.athlete_check_ins where athlete_id = $1`, [athlete.athleteId],
-    );
-    expect(rows).toEqual([{ day: gymDay(), energy: 4, soreness: 2, mood: 4, stress: 2, sleep: 8 }]);
+    expect(await savedCheckIns(athlete.athleteId)).toEqual([{ day: gymDay(), energy: 4, soreness: 2, mood: 4, stress: 2, sleep: 8 }]);
   });
 });
 
@@ -89,11 +86,7 @@ job('AT4', async (walk) => {
   await coachSeesPain(coachPage, athlete, words);
 
   await step('the saved report holds the words, for this athlete', async () => {
-    const rows = await sql<{ athlete_id: string; found: boolean }>(
-      `select athlete_id, strpos(to_jsonb(n)::text, $2) > 0 as found from pilot.shadow_near_misses n where athlete_id = $1`,
-      [athlete.athleteId, words],
-    );
-    expect(rows).toEqual([{ athlete_id: athlete.athleteId, found: true }]);
+    expect(await savedPainReportWords(athlete.athleteId)).toEqual([words]);
   });
 });
 

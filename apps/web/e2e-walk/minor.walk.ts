@@ -3,6 +3,7 @@ import { aMoment, expect, job, step } from './walk';
 import { sql } from './offlineCopy';
 import { makeAthlete, makeClassToday, makeCoach, makeParent } from './people';
 import { athleteRedeemsCodeAndSignsInLater, checkInWithNote, coachSeesPain, doAssignedDrill, makeAssignedDrill, officeAddsAthlete, reportPain } from './people.athlete';
+import { savedCheckInWords, savedPainReportWords } from './readBack';
 
 /* MI: an athlete under 18, on a phone. */
 
@@ -43,10 +44,8 @@ job('MI3', async (walk) => {
   });
 
   await step("the saved records hold both of the athlete's notes", async () => {
-    const checkIns = await sql('select note from pilot.athlete_check_ins where athlete_id = $1', [athlete.athleteId]);
-    expect(checkIns).toEqual([{ note: checkInWords }]);
-    const pain = await sql(`select strpos(to_jsonb(n)::text, $2) > 0 as found from pilot.shadow_near_misses n where athlete_id = $1`, [athlete.athleteId, painWords]);
-    expect(pain).toEqual([{ found: true }]);
+    expect(await savedCheckInWords(athlete.athleteId)).toEqual([checkInWords]);
+    expect(await savedPainReportWords(athlete.athleteId)).toEqual([painWords]);
   });
 
   const family = await walk.signIn(parent);

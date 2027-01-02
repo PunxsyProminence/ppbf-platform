@@ -2,6 +2,7 @@ import { aMoment, DESK, expect, job, leavesSignIn, step, TABLET } from './walk';
 import { sql } from './offlineCopy';
 import { emailedSignInLink, gymDay, makeAdmin, makeAthlete, makeClassToday, makeCoach, makeParent, ORG, registerForClass } from './people';
 import { makeClearanceType, makeDrill, makeWorkoutTemplate, placesHold, recordsInjury, recordsRestriction, reportsPain } from './people.coach';
+import { savedPainReportWords } from './readBack';
 
 /* CO: a coach, on a tablet. */
 
@@ -35,8 +36,7 @@ job('CO1', async (walk) => {
   });
 
   await step('the pain report is saved against this athlete', async () => {
-    const misses = await sql('select count(*)::int as n from pilot.shadow_near_misses where athlete_id = $1', [hurt.athleteId]);
-    expect(misses[0].n, 'one pain report on record').toBe(1);
+    expect(await savedPainReportWords(hurt.athleteId), 'one pain report on record').toHaveLength(1);
   });
 
   walk.cannotTestHere('The email itself never arrives on the offline copy (no mail service); the link it would carry was opened.', 'ask for a sign-in email on the real site and open it on the gym tablet.');
