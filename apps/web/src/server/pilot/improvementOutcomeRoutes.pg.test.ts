@@ -247,10 +247,11 @@ describe.each(['accept', 'close'] as const)('%s', (which) => {
   });
 
   test('two gyms with the same list, athlete and drill ids: only the one of the person signed in is ended', async () => {
+    // The other gym's copy has no options on it, so reading the wrong gym's list shows in where the option came from.
     const list = await listFor(ATHLETE);
     const copied = (await sql(`select string_agg(quote_ident(column_name), ', ') as names from information_schema.columns
       where table_schema = 'pilot' and table_name = 'improvement_drafts' and column_name <> 'organization_id' and is_generated = 'NEVER'`))[0].names as string;
-    await sql(`insert into pilot.improvement_drafts (organization_id, ${copied}) select $2, ${copied.replace('created_by_account_id', '$4')} from pilot.improvement_drafts where organization_id = $1 and row_id = $3::uuid`,
+    await sql(`insert into pilot.improvement_drafts (organization_id, ${copied}) select $2, ${copied.replace('created_by_account_id', '$4').replace(/\blist\b/, `jsonb_set(list, '{options}', '[]')`)} from pilot.improvement_drafts where organization_id = $1 and row_id = $3::uuid`,
       [GYM, OTHER_GYM, list.id, accountOf('coach of the other gym')]);
     expect(await outcomesOf(list)).toEqual([]);
     const first = await send(which, 'coach', ending(which, list));
@@ -258,8 +259,8 @@ describe.each(['accept', 'close'] as const)('%s', (which) => {
     expect(await outcomesOf(list)).toEqual([expect.objectContaining({ organization_id: GYM })]);
     // The other gym's own list is still open, and is ended by its own coach.
     expect(await send(which, 'coach of the other gym', ending(which, list, 'coach of the other gym'))).toEqual({ status: 200, cache: NO_STORE, body: saved });
-    expect((await outcomesOf(list)).map((row) => [row.organization_id, row.created_by_account_id, row.option_contact_level]).sort()).toEqual([
-      [GYM, accountOf('coach'), which === 'accept' ? 'conditioned' : null], [OTHER_GYM, accountOf('coach of the other gym'), which === 'accept' ? 'open_sparring' : null]]);
+    expect((await outcomesOf(list)).map((row) => [row.organization_id, row.created_by_account_id, row.option_contact_level, row.option_from_full_list]).sort()).toEqual([
+      [GYM, accountOf('coach'), ...(which === 'accept' ? ['conditioned', false] : [null, null])], [OTHER_GYM, accountOf('coach of the other gym'), ...(which === 'accept' ? ['open_sparring', true] : [null, null])]]);
   });
 
   test('a body that is not an object is refused', async () => {
