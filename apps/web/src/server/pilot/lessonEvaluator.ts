@@ -362,6 +362,12 @@ const markOf = (record: ReadRecord): string => (
   createHash('sha256').update(JSON.stringify({ ...record, saved: null, savedTakeBacks: null, everyPolicy: null })).digest('hex'));
 /** The rows are append-only, so which ones are current says all of them. */
 const currentOf = (record: ReadRecord): string => JSON.stringify(record.saved.flatMap((each) => each.current.map(({ snapshotId }) => snapshotId)));
+/**
+ * Whether anything the judging read is another now. A saved row is of its lesson's current execution, and a lesson that is not judged tonight
+ * is in the record by its row alone, so each of those executions has to be there still.
+ */
+const hasMoved = (record: ReadRecord, now: ReadRecord): boolean => markOf(now) !== markOf(record) || !record.saved.every((was) => (
+  now.saved.some((each) => each.executionId === was.executionId && each.onThisBehaviour === was.onThisBehaviour)));
 
 /** How high the label is that an evaluation's steps reach; -1 for none. */
 const rankOf = ({ steps }: LessonRowEvaluation): number => steps.map(({ state }) => state).lastIndexOf('reached');
@@ -414,7 +420,7 @@ async function attemptSave(subject: LessonSubject, attempt: number, started: num
         outcome = 'later_review_point_stands';
       } else if (currentOf(fresh) !== currentOf(record)) {
         throw new LadderRetry('newer_snapshot');
-      } else if (markOf(fresh) !== markOf(record)) {
+      } else if (hasMoved(record, fresh)) {
         throw new LadderRetry('evidence_moved');
       } else if (changed.length === 0) {
         outcome = 'unchanged';
@@ -425,7 +431,7 @@ async function attemptSave(subject: LessonSubject, attempt: number, started: num
         for (const { row, current } of changed) await replaceLadderSnapshots(client, row, current.map(({ snapshotId }) => snapshotId));
         await options.beforeLastRead?.(attempt);
         // The last look, as on the pattern side (F1-A): what changed while the rows were written rolls them back.
-        if (markOf(await readLessonRecord(client, subject)) !== markOf(record)) throw new LadderRetry('evidence_moved');
+        if (hasMoved(record, await readLessonRecord(client, subject))) throw new LadderRetry('evidence_moved');
       }
       await client.query('commit');
       return answer(outcome, ['written', 'would_write', 'held'].includes(outcome) ? changed.length : 0, left.length);
@@ -435,7 +441,7 @@ async function attemptSave(subject: LessonSubject, attempt: number, started: num
     }
   }).catch(async (error: { code?: unknown }) => {
     // The table refuses a row that names what has changed since the check. When nothing has, it is the row that is wrong, and that is no `busy`.
-    if (error.code === '23514' && markOf(await readAlone(subject)) !== markOf(record)) throw new LadderRetry('evidence_moved');
+    if (error.code === '23514' && hasMoved(record, await readAlone(subject))) throw new LadderRetry('evidence_moved');
     throw error;
   });
 }

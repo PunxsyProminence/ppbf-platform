@@ -905,6 +905,24 @@ describe('with both holds out of the way: what is saved, and the next night from
       });
     });
 
+    test.each([['beforeTransaction', [1, 2]], ['beforeInsert', [1, 2]], ['beforeLastRead', [1]]] as const)('a lesson that is not judged tonight is corrected meanwhile (%s): one current row, of the new execution', async (hook, expected) => {
+      const { of, org } = await worked();
+      await saveAt(of, 50);
+      await db.query("update pilot.behaviour_keys set improvement_direction = 'increase' where organization_id = $1 and behaviour_key = $2", [org, of.behaviourKey]);
+      const tries: number[] = [];
+      expect(await saveAt(of, 51, { [hook]: async (attempt: number) => {
+        tries.push(attempt);
+        if (attempt > 1) return;
+        await db.query("set lock_timeout = '200ms'");
+        // Once its row is written the execution it names is held, and the correction waits.
+        await (hook === 'beforeLastRead' ? expect(corrected(of)).rejects.toMatchObject({ code: '55P03' }) : corrected(of)).finally(() => db.query('reset lock_timeout'));
+      } })).toEqual(saved({}));
+      expect(tries).toEqual(expected);
+      const current = (await db.query(`select intervention_id from pilot.knowledge_ladder_snapshots s where organization_id = $1 and policy_kind = 'athlete_lesson'
+        and not exists (select 1 from pilot.knowledge_ladder_supersessions x where x.organization_id = s.organization_id and x.superseded_snapshot_id = s.snapshot_id)`, [org])).rows;
+      expect(current).toEqual([{ intervention_id: hook === 'beforeLastRead' ? lessonOf(of) : `${lessonOf(of)}-v2` }]);
+    });
+
     test('a record that moves at every try, or a subject another connection holds, is busy, and nothing is saved', async () => {
       const { of, org } = await worked();
       const tries: number[] = [];
