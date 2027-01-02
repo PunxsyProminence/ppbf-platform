@@ -564,3 +564,118 @@ describe('the medical status on file is recorded with the decision, never a reas
     expect(await count('shadow_decisions')).toBe(before);
   });
 });
+
+// ALGO-IMPROVE slice 13b: accepting an option writes a recommendation, its decision and the coach's decision record in
+// one transaction (docs/current/SHADOW_IMPROVE_DESIGN.md 7.2). So each of the three runs on a client it is given.
+describe('the three writers on one client: written together or not at all', () => {
+  const TX_ATHLETE = 'ATH-TX-1';
+  let recommendations: typeof import('./shadowRecommendations');
+  type Tx = Parameters<Parameters<typeof db.withTransaction>[0]>[0];
+
+  beforeAll(async () => {
+    recommendations = await import('./shadowRecommendations');
+    await db.query(
+      `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, $2, '2012-03-04', 'fly', 'active', 'contact', true, $3, now(), now())`,
+      [ORG_ID, TX_ATHLETE, COACH_ID],
+    );
+  });
+
+  const create = (tx?: Tx) => recommendations.createProvisionalRecommendation({
+    organizationId: ORG_ID,
+    athleteId: TX_ATHLETE,
+    recommendationText: 'Work on the guard.',
+    expectedOutcome: 'Better readings on the guard.',
+    createdByAccountId: COACH_ID,
+    createdByRole: 'coach',
+  }, tx);
+  const accept = (recommendationId: string, tx?: Tx) => recommendations.decideOnRecommendation({
+    organizationId: ORG_ID,
+    athleteId: TX_ATHLETE,
+    recommendationId,
+    decision: 'accepted',
+    decidedByAccountId: COACH_ID,
+    decidedByRole: 'coach',
+  }, tx);
+  const record = (recommendationId: string, tx?: Tx) => decisions.recordDecision({
+    organizationId: ORG_ID,
+    athleteId: TX_ATHLETE,
+    recommendationId,
+    decisionText: 'Work on the guard.',
+    expectedOutcome: 'Better readings on the guard.',
+    decidedByAccountId: COACH_ID,
+    decidedByRole: 'coach',
+  }, tx);
+
+  /** What another connection sees: this athlete's recommendations and decisions, and every audit entry in the gym. */
+  const stored = () => db.queryOne<{ recommendations: number; decisions: number; audits: number }>(
+    `select (select count(*)::int from pilot.shadow_recommendations where organization_id = $1 and athlete_id = $2) as recommendations,
+            (select count(*)::int from pilot.shadow_decisions where organization_id = $1 and athlete_id = $2) as decisions,
+            (select count(*)::int from pilot.shadow_audit_entries where organization_id = $1) as audits`,
+    [ORG_ID, TX_ATHLETE],
+  );
+  const auditsOf = async (entityId: string) => (await db.query<{ action: string; after_state: Record<string, unknown> }>(
+    'select action, after_state from pilot.shadow_audit_entries where organization_id = $1 and entity_id = $2 order by action',
+    [ORG_ID, entityId],
+  ));
+
+  test('rolled back, nothing of the three is left, and no other connection saw any of it', async () => {
+    const before = await stored();
+    await expect(db.withTransaction(async (tx) => {
+      const created = await create(tx);
+      expect(await stored()).toEqual(before);
+      expect((await accept(created.recommendation_id, tx))?.status).toBe('accepted');
+      expect(await stored()).toEqual(before);
+      expect((await record(created.recommendation_id, tx)).recommendation_id).toBe(created.recommendation_id);
+      expect(await stored()).toEqual(before);
+      throw new Error('the caller gives up');
+    })).rejects.toThrow('the caller gives up');
+    expect(await stored()).toEqual(before);
+  });
+
+  test('committed, all of the three are there, each with its audit entry', async () => {
+    const before = await stored();
+    const { recommendationId, decisionId } = await db.withTransaction(async (tx) => {
+      const created = await create(tx);
+      await accept(created.recommendation_id, tx);
+      const decision = await record(created.recommendation_id, tx);
+      return { recommendationId: created.recommendation_id, decisionId: decision.decision_id };
+    });
+    expect(await stored()).toEqual({
+      recommendations: before!.recommendations + 1, decisions: before!.decisions + 1, audits: before!.audits + 3,
+    });
+    expect((await auditsOf(recommendationId)).map((row) => row.action)).toEqual(['created_provisional', 'decided_accepted']);
+    expect((await auditsOf(decisionId)).map((row) => row.action)).toEqual(['recorded']);
+  });
+
+  test('a refusal in the third leaves nothing of the first two', async () => {
+    const before = await stored();
+    await expect(db.withTransaction(async (tx) => {
+      const created = await create(tx);
+      await accept(created.recommendation_id, tx);
+      return record(otherAthleteRecommendationId, tx);
+    })).rejects.toBeInstanceOf(decisions.RecommendationNotActionableError);
+    expect(await stored()).toEqual(before);
+  });
+
+  test('each reads the medical status on the same client, so one written earlier in the transaction is on the record', async () => {
+    const { statusId, recommendationId, decision } = await db.withTransaction(async (tx) => {
+      const status = await tx.query<{ status_id: string }>(
+        `insert into pilot.shadow_medical_administrative_status (organization_id, athlete_id, status, set_by_account_id, set_by_role)
+         values ($1, $2, 'restricted', $3, 'coach') returning status_id`,
+        [ORG_ID, TX_ATHLETE, COACH_ID],
+      );
+      const created = await create(tx);
+      await accept(created.recommendation_id, tx);
+      return { statusId: status.rows[0].status_id, recommendationId: created.recommendation_id, decision: await record(created.recommendation_id, tx) };
+    });
+    const onFile = { medicalStatusOnFile: 'restricted', medicalStatusId: statusId };
+    expect(decision.medical_status_snapshot_id).toBe(statusId);
+    const audits = [...await auditsOf(recommendationId), ...await auditsOf(decision.decision_id)];
+    expect(audits.map((row) => [row.action, row.after_state])).toEqual([
+      ['created_provisional', expect.objectContaining(onFile)],
+      ['decided_accepted', expect.objectContaining(onFile)],
+      ['recorded', expect.objectContaining(onFile)],
+    ]);
+  });
+});

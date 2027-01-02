@@ -1,4 +1,6 @@
-import { query, queryOne, withTransaction } from './db';
+import type { PoolClient } from 'pg';
+
+import { query, queryOne, readOnClient, withTransaction } from './db';
 import { NotFoundError } from './errors';
 import { effectiveMedicalStatus, getLatestMedicalAdministrativeStatus } from './shadowMedicalStatus';
 import { writeShadowAuditEntry } from './shadowAuditEntries';
@@ -60,6 +62,10 @@ export async function readMedicalStatusOnFile(
   };
 }
 
+/**
+ * Creates a recommendation with its audit entry. Opens its own transaction, or runs on `client`, the caller's open
+ * one, reading the medical status there too: several records are then written together or not at all.
+ */
 export async function createProvisionalRecommendation(input: {
   organizationId: string;
   athleteId: string;
@@ -69,22 +75,23 @@ export async function createProvisionalRecommendation(input: {
   createdByAccountId: string;
   createdByRole: string;
   expiresInHours?: number;
-}): Promise<ShadowRecommendationRow> {
+}, client?: PoolClient): Promise<ShadowRecommendationRow> {
   // Recorded with the recommendation, never a reason to refuse it (issue #1474).
-  const onFile = await readMedicalStatusOnFile(input.organizationId, input.athleteId);
+  const readStatus = () => readMedicalStatusOnFile(input.organizationId, input.athleteId);
+  const onFile = await (client ? readOnClient(client, readStatus) : readStatus());
 
   const expiresInHours = input.expiresInHours && input.expiresInHours > 0
     ? input.expiresInHours
     : DEFAULT_EXPIRY_HOURS;
 
-  return withTransaction(async (client) => {
+  const run = async (tx: PoolClient) => {
     // A cited formula result must be this gym's and about this athlete, the rule
     // flagNearMiss holds for a cited decision. The column's foreign key is on
     // result_id alone, so nothing else stopped a recommendation about one child
     // from pointing at another child's result, or at another gym's (GYM-2 step
     // 1b). All answer the same 404.
     if (input.sourceFormulaResultId) {
-      const source = await client.query(
+      const source = await tx.query(
         `select 1 from pilot.shadow_formula_results
          where organization_id = $1 and result_id = $2 and athlete_id = $3`,
         [input.organizationId, input.sourceFormulaResultId, input.athleteId],
@@ -97,7 +104,7 @@ export async function createProvisionalRecommendation(input: {
     // status is intentionally NOT parameterized from caller input anywhere
     // in this INSERT -- every provisional recommendation is created with
     // that exact literal status, full stop.
-    const result = await client.query<ShadowRecommendationRow>(
+    const result = await tx.query<ShadowRecommendationRow>(
       `insert into pilot.shadow_recommendations
        (organization_id, athlete_id, source_formula_result_id, recommendation_text, expected_outcome, status, created_by_account_id, expires_at)
        values ($1,$2,$3,$4,$5,'provisional',$6, now() + ($7 || ' hours')::interval)
@@ -118,7 +125,7 @@ export async function createProvisionalRecommendation(input: {
       throw new Error('Unable to create SHADOW recommendation.');
     }
 
-    await writeShadowAuditEntry(client, {
+    await writeShadowAuditEntry(tx, {
       organizationId: input.organizationId,
       entityType: 'recommendation',
       entityId: row.recommendation_id,
@@ -129,7 +136,9 @@ export async function createProvisionalRecommendation(input: {
     });
 
     return row;
-  });
+  };
+
+  return client ? run(client) : withTransaction(run);
 }
 
 // Lazily expires stale provisional rows on read (no cron scheduler exists in
@@ -190,6 +199,9 @@ export async function getRecommendationAthleteId(
 // relationship with by naming one of their own athletes in the payload. The
 // caller passes the owner it resolved and authorized; this predicate is what
 // makes that authorization load-bearing rather than advisory.
+//
+// Runs on `client` when given one, as createProvisionalRecommendation does. A null answer wrote nothing and
+// does not end the caller's transaction.
 export async function decideOnRecommendation(input: {
   organizationId: string;
   athleteId: string;
@@ -197,12 +209,13 @@ export async function decideOnRecommendation(input: {
   decision: 'accepted' | 'rejected';
   decidedByAccountId: string;
   decidedByRole: string;
-}): Promise<ShadowRecommendationRow | null> {
+}, client?: PoolClient): Promise<ShadowRecommendationRow | null> {
   // Recorded with the decision, never a reason to refuse it (issue #1474).
-  const onFile = await readMedicalStatusOnFile(input.organizationId, input.athleteId);
+  const readStatus = () => readMedicalStatusOnFile(input.organizationId, input.athleteId);
+  const onFile = await (client ? readOnClient(client, readStatus) : readStatus());
 
-  return withTransaction(async (client) => {
-    const result = await client.query<ShadowRecommendationRow>(
+  const run = async (tx: PoolClient) => {
+    const result = await tx.query<ShadowRecommendationRow>(
       `update pilot.shadow_recommendations
        set status = $3, decided_by_account_id = $4, decided_at = now()
        where organization_id = $1 and recommendation_id = $2 and athlete_id = $5 and status = 'provisional'
@@ -215,7 +228,7 @@ export async function decideOnRecommendation(input: {
       return null;
     }
 
-    await writeShadowAuditEntry(client, {
+    await writeShadowAuditEntry(tx, {
       organizationId: input.organizationId,
       entityType: 'recommendation',
       entityId: row.recommendation_id,
@@ -227,5 +240,7 @@ export async function decideOnRecommendation(input: {
     });
 
     return row;
-  });
+  };
+
+  return client ? run(client) : withTransaction(run);
 }
