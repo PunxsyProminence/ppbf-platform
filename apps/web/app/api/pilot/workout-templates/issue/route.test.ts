@@ -53,7 +53,8 @@ jest.mock('@/src/server/pilot/workoutTemplates', () => {
     // The route's call: the issue (the mock every case below sets) and, for an issue written now, its levels.
     issueWorkoutTemplateWithLevels: jest.fn(async (params: unknown) => {
       const result = await issueWorkoutTemplate(params);
-      return { result, stepLevels: result?.outcome === 'issued' ? issuedStepLevels() : null };
+      // The levels are for the notes alone: the exact answers below hold none of them.
+      return { result, ...(result?.outcome === 'issued' ? { stepLevels: issuedStepLevels(), scaleLevels: new Map([['wti_1', 'A'], ['wti_2', null]]) } : { stepLevels: null, scaleLevels: null }) };
     }),
     getWorkoutTemplateWithItems: jest.fn(),
   };
