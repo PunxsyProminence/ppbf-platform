@@ -36,7 +36,7 @@ import GymTvPanel from './GymTvPanel';
 import ProfilePortrait from './ProfilePortrait';
 import SessionStaffNotesPanel from './SessionStaffNotesPanel';
 import WorkAxis from './WorkAxis';
-import { CoachSummaryPanel, HelpPanel, RoleSpecificShadow } from './RoleSummaryPanels';
+import { CoachSummaryPanel, HelpPanel, InjuriesElsewhere, RoleSpecificShadow } from './RoleSummaryPanels';
 import { useRoomLook } from './look/roomLook';
 import { playGymSound } from './useGymSound';
 import { cx, ui } from './uiStyles';
@@ -4196,8 +4196,7 @@ export default function CoachWorkspace() {
                     </>
                   ) : (
                     <>
-                      <p className="mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-400)]">Not tracked</p>
-                      <p className="t-muted">No backend injury feed yet -- do not read this as &quot;no injuries&quot;</p>
+                      <InjuriesElsewhere className="t-body mt-[var(--s3)]" />
                       <p className="t-muted mt-[var(--s2)]">Pain an athlete reported themselves is a separate feed, higher up this page.</p>
                     </>
                   )}
