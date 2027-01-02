@@ -879,6 +879,9 @@ describe('a lesson that was ever given a label is watched on while no review of 
     // Closed on the screen its end is that moment, after the look. An end from before its corrected start is not its end: it keeps its own.
     expect([reopened(at(36), at(51)).takeBacks, reopened(null, at(51)).takeBacks]).toEqual([reviewed.takeBacks, []]);
     expect(reopened(at(31), at(36)).takeBacks).toEqual(reviewed.takeBacks);
+    // One at the start itself is its end: a lesson closed at once can have that.
+    const atOnce = judged({ ...night, executions: [lesson({ endedAt: at(51), review: null })], everLabelled: new Map([['lesson-1', lesson().startedAt]]) })[0];
+    expect(atOnce.takeBacks).toMatchObject([{ rule: 'FAULTS_IN_A_ROW' }, { rule: 'FAULTS_IN_A_ROW' }]);
     // The label step has that end too: its follow-ups are counted from it, and one of them can take a label back as well.
     watches.mockClear();
     reopened(at(36));
