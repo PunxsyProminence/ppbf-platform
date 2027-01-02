@@ -656,9 +656,11 @@ describe('closing the list', () => {
     await last().reply(400, { error: 'Made-up refusal.', code: 'IMPROVEMENT_DRAFT_REASON_INVALID' });
     expect([said(), screen.queryByText(/This list was closed/)]).toEqual([expect.any(String), null]);
     expect(buttons()).toEqual(expect.arrayContaining(['Close this list: none of these', 'Close this list: something else']));
+    const pressed = screen.getByRole('button', { name: 'Close this list: something else' });
     await tap('Close this list: something else');
     await last().lose();
     expect(buttons().filter((name) => /^Close this list: /.test(name!) || name === AGAIN)).toEqual([AGAIN]);
+    expect(screen.getByRole('button', { name: AGAIN })).toBe(pressed);
     await tap(AGAIN);
     expect(last().body).toEqual(expect.objectContaining({ closedAs: 'something_else' }));
   });

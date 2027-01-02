@@ -131,6 +131,23 @@ test('the first drill\'s levels come after another was picked: they are not show
   expect(namesIn('Level')).toEqual(['Pick one', 'Standard (B)']);
 });
 
+test('the same, when they come after the second drill\'s: that drill keeps its own levels', async () => {
+  await withDrills();
+  await choose('Drill', 'zig-3');
+  const first = last();
+  await choose('Drill', 'able-1');
+  await last().reply(200, detail('able', 'Able', ['B']));
+  await first.reply(200, detail('zig', 'Zig'));
+  expect(namesIn('Level')).toEqual(['Pick one', 'Standard (B)']);
+});
+
+test('another drill that has the same level: the level is picked again', async () => {
+  await withLevel();
+  await choose('Drill', 'able-1');
+  await last().reply(200, detail('able', 'Able'));
+  expect([(screen.getByLabelText('Level') as HTMLSelectElement).value, screen.queryByRole('article')]).toEqual(['', null]);
+});
+
 test('a limit it goes over: nothing was saved, the limit is beside the drill, and the coach has seen it before it goes again', async () => {
   const CAP = 'highest_allowed_stage';
   const set = { ...limits, [CAP]: { ...(limits[CAP] as Row), row: 'cap-1', value: 'none', setOn: '2026-10-30' } };

@@ -538,6 +538,11 @@ describe('a drill that is not on the list', () => {
     ]);
   });
 
+  test('a gym rule for the drill\'s own contact holds at a level that asks for less', () => {
+    const rest = { gymStopRules: [{ id: 'light', text: 'Stop if it gets hard.', contactLevels: ['light_technical'] }, { id: 'open', text: 'Not here.', contactLevels: ['open_sparring'] }] };
+    expect(words({ scale_levels: [at('A', 'none')] }, false, { ...rest, drills: [{ lineage: 'slip', version: 2, level: 'B', held: held({ gymStopRules: [] }) }] })[0].stopRules).toEqual(['Stop if they turn away.', 'Stop if it gets hard.']);
+  });
+
   test('no cue, authorization, a text nobody checked, no stop rule written', () => {
     const [option] = words({ requires_coach_authorization: true, stop_rules: [{ condition_text: ' ' }], scale_levels: [at('A', 'none')], field_drafts: undefined }, true);
     expect(option.lines).toEqual(expect.arrayContaining(['It has no coaching cue. It needs one before it can be used.', 'Coach authorization required.', `The text of Easier (A): ${DRAFT_NOT_CHECKED}.`]));
