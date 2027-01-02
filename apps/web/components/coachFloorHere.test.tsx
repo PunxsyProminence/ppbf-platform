@@ -275,6 +275,7 @@ function workspaceFetch(over: { floor?: () => Promise<Response> | Response; atte
     if (url.includes('/api/pilot/scheduler')) return json(over.scheduler ?? { classes: [], registrations: [], attendance: [] });
     if (url.includes('/api/pilot/on-the-floor/classes')) return json({ ok: true, read_at: '2026-12-14T17:00:00.000Z', classes: [], rounds: [] });
     if (url.endsWith('/api/pilot/on-the-floor')) return over.floor ? over.floor() : json({ ok: true, day: '2026-12-14', athletes: [] });
+    if (url.endsWith('/api/pilot/coach/safety-tags')) return json({ held: [], restricted: [], covered: ['fam', 'reg', 'new'] });
     return json({ items: [], queue: [] });
   });
   global.fetch = fetchMock as unknown as typeof fetch;
