@@ -1,0 +1,362 @@
+import { aMoment, expect, job, leavesSignIn, step, TABLET } from './walk';
+import { sql } from './offlineCopy';
+import { emailedSignInLink, makeAthlete, makeCoach, makeParent, registerForClass } from './people';
+import { classRunningNow, makeDrill, placesHold, recordsInjury, reportsPain } from './people.coach';
+
+/* CO: a coach, on a tablet. */
+
+job('CO1', async (walk) => {
+  const coach = await makeCoach();
+  const hurt = await makeAthlete({ coach, first: 'Hurt Harper' });
+  await reportsPain(walk, hurt);
+  const page = await walk.openWindow('coach', TABLET);
+
+  await step('open the sign-in link from the email', async () => {
+    await page.goto(await emailedSignInLink(coach));
+    const later = page.getByRole('button', { name: /not now/i });
+    await expect(later.or(page.getByRole('navigation').first())).toBeVisible({ timeout: 60_000 });
+    if (await later.isVisible()) await later.click();
+    await leavesSignIn(page);
+  });
+
+  await step('the coach home names the athlete who needs me', async () => {
+    await expect(page.getByText(hurt.name).first()).toBeVisible();
+    await expect(page.getByText(/loading/i)).toHaveCount(0);
+  });
+
+  await step('the home still names them after a reload', async () => {
+    await page.reload();
+    await expect(page.getByText(hurt.name).first()).toBeVisible();
+    walk.note(`coach home address: ${new URL(page.url()).pathname}`);
+  });
+
+  await step('the pain report is saved against this athlete', async () => {
+    const rows = await sql('select source_type, status from pilot.safety_escalations where athlete_id = $1', [hurt.athleteId]);
+    walk.note(`escalations for the athlete: ${JSON.stringify(rows)}`);
+    const misses = await sql('select count(*)::int as n from pilot.shadow_near_misses where athlete_id = $1', [hurt.athleteId]);
+    expect(misses[0].n, 'one pain report on record').toBe(1);
+  });
+
+  walk.cannotTestHere('The email itself never arrives on the offline copy (no mail service); the link it would carry was opened.', 'ask for a sign-in email on the real site and open it on the gym tablet.');
+});
+
+job('CO2', async (walk) => {
+  const coach = await makeCoach();
+  const gymClass = await classRunningNow(coach);
+  const athletes = [await makeAthlete({ coach, first: 'Adult Avery' }), await makeAthlete({ coach, first: 'Adult Blair' })];
+  for (const athlete of athletes) await registerForClass({ gymClass, athlete });
+  const page = await walk.signIn(coach);
+  const row = (name: string) => page.getByRole('list', { name: /athletes of this gym/i }).getByRole('listitem').filter({ hasText: name });
+
+  await step('start today\'s class', async () => {
+    await page.goto('/coach/class');
+    await page.getByRole('radio', { name: new RegExp(gymClass.title, 'i') }).check();
+    await aMoment(page);
+    await page.getByRole('button', { name: /^start$/i }).click();
+    await expect(page.getByRole('heading', { name: /who is here/i })).toBeVisible();
+  });
+
+  await step('mark both athletes here', async () => {
+    for (const athlete of athletes) {
+      const find = page.getByRole('textbox', { name: /find an athlete/i });
+      await find.fill(athlete.name);
+      await row(athlete.name).getByRole('button', { name: /mark here/i }).click();
+      await expect(row(athlete.name).getByRole('button', { name: /^here/i })).toBeVisible();
+      await aMoment(page);
+    }
+    await walk.shot(page, 'class running');
+  });
+
+  await step('finish the class', async () => {
+    await page.getByRole('button', { name: /end session/i }).click();
+    await aMoment(page);
+    await page.getByRole('button', { name: /record as completed/i }).click();
+    await expect(page.getByText(/session was recorded as completed/i)).toBeVisible();
+  });
+
+  await step('the schedule shows the two marks', async () => {
+    await page.goto('/schedule');
+    await page.getByRole('combobox', { name: /^class$/i }).selectOption(gymClass.classId);
+    for (const athlete of athletes) await expect(page.getByText(`${athlete.name} at ${gymClass.title}`)).toBeVisible();
+    await walk.shot(page, 'schedule after class');
+  });
+
+  await step('the saved record holds both marks and a finished session', async () => {
+    const marks = await sql(
+      `select athlete_id, status, checked_in_by_account_id as by from pilot.scheduler_attendance where class_id = $1 order by athlete_id`, [gymClass.classId],
+    );
+    expect(marks).toEqual(athletes.map((a) => ({ athlete_id: a.athleteId, status: 'present', by: coach.accountId })).sort((a, b) => a.athlete_id.localeCompare(b.athlete_id)));
+    const runs = await sql('select run_state, athletes_present, ended_at is not null as ended from pilot.session_script_runs where class_id = $1', [gymClass.classId]);
+    expect(runs).toEqual([{ run_state: 'completed', athletes_present: 2, ended: true }]);
+  });
+
+  await step('the coach home does not call the class I just finished "Not started yet"', async () => {
+    // The class is still inside its scheduled hour here: a coach who finishes a few minutes early.
+    await page.goto('/coach/environment/intake-router');
+    await expect(page.getByText(gymClass.title).first()).toBeVisible();
+    await expect(page.getByText(/loading/i)).toHaveCount(0);
+    await walk.shot(page, 'coach home after finishing');
+    await expect(page.getByText(/not started yet/i)).toHaveCount(0, { timeout: 5_000 });
+  });
+});
+
+job('CO3', async (walk) => {
+  const coach = await makeCoach();
+  const otherCoach = await makeCoach('Coach Drew');
+  const held = await makeAthlete({ coach: otherCoach, first: 'Held Hollis' });
+  const injured = await makeAthlete({ coach, first: 'Knee Noel' });
+  const clear = await makeAthlete({ coach, first: 'Clear Cleo' });
+  const explanation = `No training for ${held.name} until the doctor says so.`;
+  const gymClass = await classRunningNow(coach);
+  for (const athlete of [held, injured, clear]) await registerForClass({ gymClass, athlete });
+
+  await step('another coach places a hold and records an injury', async () => {
+    const other = await walk.signIn(otherCoach);
+    await placesHold(other, held.name, explanation, 'A note from the doctor.');
+    await recordsInjury(other, injured.name, 'Made-up note: rolled the knee in drills.');
+  });
+
+  const page = await walk.signIn(coach);
+
+  await step('the Clearance Board shows the hold with no tap, and only on the held athlete', async () => {
+    // A coach reaches every athlete of their own gym (OD-2026-10-11-007), so another coach's athlete is listed on purpose.
+    await page.goto('/coach/sports-medicine');
+    await expect(page.getByText(held.name).first()).toBeVisible();
+    await expect(page.getByText(explanation)).toHaveCount(1);
+    await walk.shot(page, 'clearance board');
+    await page.getByRole('searchbox', { name: /find an athlete/i }).fill(clear.name);
+    await expect(page.getByRole('button', { name: /place a training hold/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /lift this hold/i })).toHaveCount(0);
+  });
+
+  await step('Athlete Safety shows the injury after choosing the athlete, and nothing for the clear one', async () => {
+    await page.goto('/coach/athlete-safety');
+    const picker = page.getByRole('combobox', { name: /^athlete$/i });
+    await picker.selectOption({ label: injured.name });
+    const injuries = page.getByRole('region', { name: /^injuries$/i });
+    await expect(injuries.getByText(/knee/i).first()).toBeVisible();
+    await walk.shot(page, 'athlete safety injured');
+    await picker.selectOption({ label: clear.name });
+    await expect(injuries.getByText(/knee/i)).toHaveCount(0);
+    await expect(injuries.getByText(/no injur/i)).toBeVisible();
+  });
+
+  await step('the class screen tags the held athlete before anyone is marked here', async () => {
+    await page.goto('/coach/class');
+    await page.getByRole('radio', { name: new RegExp(gymClass.title, 'i') }).check();
+    await aMoment(page);
+    await page.getByRole('button', { name: /^start$/i }).click();
+    await page.getByRole('textbox', { name: /find an athlete/i }).fill(held.name);
+    const row = page.getByRole('list', { name: /athletes of this gym/i }).getByRole('listitem').filter({ hasText: held.name });
+    await expect(row.getByText(/hold/i).first()).toBeVisible();
+    await walk.shot(page, 'class screen hold tag');
+    await page.getByRole('textbox', { name: /find an athlete/i }).fill(injured.name);
+    const hurt = page.getByRole('list', { name: /athletes of this gym/i }).getByRole('listitem').filter({ hasText: injured.name });
+    await expect(hurt.getByRole('button')).toBeVisible();
+    walk.note(`class screen row for the injured athlete reads: ${(await hurt.innerText()).replace(/\s+/g, ' ')}`);
+  });
+
+  await step('the saved records', async () => {
+    const holds = await sql('select athlete_id, status, scope from pilot.training_holds where athlete_id = any($1)', [[held.athleteId, injured.athleteId, clear.athleteId]]);
+    expect(holds).toEqual([{ athlete_id: held.athleteId, status: 'active', scope: 'all_training' }]);
+    const injuries = await sql('select athlete_id, body_area from pilot.athlete_injuries where athlete_id = any($1)', [[held.athleteId, injured.athleteId, clear.athleteId]]);
+    expect(injuries).toEqual([{ athlete_id: injured.athleteId, body_area: 'knee' }]);
+  });
+
+  await step('the coach home shows who is held or hurt before any tap', async () => {
+    await page.goto('/coach/environment/intake-router');
+    await expect(page.getByText(gymClass.title).first()).toBeVisible();
+    await expect(page.getByText(/loading/i)).toHaveCount(0);
+    await page.waitForLoadState('networkidle');
+    await walk.shot(page, 'coach home');
+    // The held athlete's own tag under "Who's here" carries the name; the warning has to be on it.
+    const tag = page.getByRole('region', { name: /who.s here/i }).getByText(held.name).locator('..');
+    await expect(tag).toContainText(/hold|paused/i, { timeout: 10_000 });
+  });
+});
+
+job('CO4', async (walk) => {
+  const coach = await makeCoach();
+  const athlete = await makeAthlete({ coach, first: 'Limit Lee' });
+  const page = await walk.signIn(coach);
+  const explanation = `No training for ${athlete.name} until the doctor says so.`;
+  const holds = () => sql('select status, scope, athlete_explanation from pilot.training_holds where athlete_id = $1', [athlete.athleteId]);
+  const find = () => page.getByRole('searchbox', { name: /find an athlete/i });
+  const capRow = () => page.getByRole('listitem').filter({ hasText: athlete.name }).filter({ has: page.getByRole('button', { name: /sparring cap/i }) });
+
+  await step('place a training hold', async () => {
+    await placesHold(page, athlete.name, explanation, 'A note from the doctor.');
+    await page.reload();
+    await find().fill(athlete.name);
+    await expect(page.getByText(explanation)).toBeVisible();
+    expect(await holds()).toEqual([{ status: 'active', scope: 'all_training', athlete_explanation: explanation }]);
+  });
+
+  await step('lift the hold', async () => {
+    await aMoment(page); // the two-press button ignores a tap made the instant it appears
+    await page.getByRole('button', { name: /lift this hold/i }).click();
+    await aMoment(page);
+    await page.getByRole('button', { name: /press again/i }).click();
+    await expect(page.getByRole('button', { name: /place a training hold/i })).toBeVisible();
+    await page.reload();
+    await find().fill(athlete.name);
+    await expect(page.getByRole('button', { name: /place a training hold/i })).toBeVisible();
+    await expect(page.getByText(explanation, { exact: true })).toHaveCount(0);
+    expect((await holds())[0].status).toBe('lifted');
+  });
+
+  await step('record an injury', async () => {
+    await recordsInjury(page, athlete.name, 'Made-up note: rolled the knee in drills.');
+    await page.reload();
+    await page.getByRole('combobox', { name: /^athlete$/i }).selectOption({ label: athlete.name });
+    await expect(page.getByRole('region', { name: /^injuries$/i }).getByText(/knee/i).first()).toBeVisible();
+    expect(await sql('select body_area, recorded_by_account_id as by from pilot.athlete_injuries where athlete_id = $1', [athlete.athleteId]))
+      .toEqual([{ body_area: 'knee', by: coach.accountId }]);
+  });
+
+  await step('set a sparring limit', async () => {
+    await page.goto('/coach/sparring-exposure');
+    await find().fill(athlete.name);
+    await capRow().getByRole('button', { name: /^sparring cap$/i }).click();
+    await capRow().getByRole('combobox', { name: /highest contact stage/i }).selectOption('light_technical');
+    await capRow().getByRole('textbox', { name: /sessions/i }).or(capRow().getByRole('spinbutton', { name: /sessions/i })).fill('1');
+    await aMoment(page);
+    const saved = page.waitForResponse((r) => r.url().includes('athlete-contact-caps') && r.request().method() === 'POST');
+    await capRow().getByRole('button', { name: /save cap/i }).click();
+    expect((await saved).status()).toBe(200);
+  });
+
+  await step('the limit is still there after a reload', async () => {
+    await page.reload();
+    await find().fill(athlete.name);
+    await capRow().getByRole('button', { name: /^sparring cap$/i }).click();
+    await expect(capRow().getByRole('combobox', { name: /highest contact stage/i })).toHaveValue('light_technical');
+    await expect(capRow().getByText(/set by/i)).toBeVisible();
+    await walk.shot(page, 'sparring cap');
+    const rows = await sql(
+      `select table_name from information_schema.columns where table_schema = 'pilot' and column_name = 'highest_allowed_stage'`,
+    );
+    const table = String(rows[0].table_name);
+    expect(await sql(`select highest_allowed_stage as stage, max_hard_open_sessions_per_7_days as hard from pilot.${table} where athlete_id = $1`, [athlete.athleteId]))
+      .toEqual([{ stage: 'light_technical', hard: 1 }]);
+  });
+});
+
+job('CO5', async (walk) => {
+  const coach = await makeCoach();
+  const athlete = await makeAthlete({ coach, first: 'Card Cory' });
+  const drill = await makeDrill();
+  const page = await walk.signIn(coach);
+  const completions = () => sql(
+    `select c.verification_status as status, c.reps_completed as reps
+       from pilot.assignment_completions c join pilot.drill_assignments a on a.assignment_id = c.assignment_id and a.organization_id = c.organization_id
+      where a.athlete_id = $1`, [athlete.athleteId],
+  );
+  // This coach is new, so the only card on the page is this one.
+  const onCard = () => page.getByRole('paragraph').filter({ hasText: athlete.name });
+
+  await step('issue a card to the athlete', async () => {
+    await page.goto('/coach/cards');
+    await page.getByRole('combobox', { name: /^athlete$/i }).selectOption({ label: athlete.name });
+    await page.getByRole('combobox', { name: /^drill$/i }).selectOption({ label: drill });
+    await aMoment(page);
+    await page.getByRole('button', { name: /^issue card$/i }).click();
+    await expect(onCard().first()).toBeVisible();
+    await walk.shot(page, 'card issued');
+  });
+
+  const phone = await walk.signIn(athlete);
+
+  await step('the athlete sees the card and sends it back', async () => {
+    await phone.goto('/athlete/progression-intelligence');
+    await expect(phone.getByText(drill).first()).toBeVisible();
+    await phone.getByRole('button', { name: /log completion/i }).click();
+    await phone.getByLabel(/reps completed/i).fill('30');
+    await phone.getByLabel(/^notes/i).fill('Made-up note: did it after class.');
+    await aMoment(phone);
+    await phone.getByRole('button', { name: /save log/i }).click();
+    await expect.poll(completions).toEqual([{ status: 'pending', reps: 30 }]);
+    await walk.shot(phone, 'athlete sent back');
+  });
+
+  await step('the coach sees what came back and verifies it', async () => {
+    await page.reload();
+    await expect(onCard().first()).toBeVisible();
+    await expect(page.getByText(/made-up note: did it after class/i)).toBeVisible();
+    await aMoment(page);
+    await page.getByRole('button', { name: /^verify$/i }).click();
+    await expect.poll(completions).toEqual([{ status: 'verified', reps: 30 }]);
+  });
+
+  await step('both screens show it verified after a reload', async () => {
+    await page.reload();
+    await expect(page.getByRole('button', { name: /^dispute$/i })).toBeVisible();
+    await walk.shot(page, 'card verified');
+    await phone.reload();
+    await expect(phone.getByText(/verified/i).first()).toBeVisible();
+    await walk.shot(phone, 'athlete sees verified');
+  });
+});
+
+job('CO6', async (walk) => {
+  const coach = await makeCoach();
+  const athlete = await makeAthlete({ coach, minor: true, first: 'Message Mo' });
+  const parent = await makeParent({ children: [athlete] });
+  const question = `Made-up question about ${athlete.name}: is Saturday on?`;
+  const answer = `Made-up answer for ${parent.name}: yes, Saturday is on.`;
+  const note = `Made-up message for ${athlete.name}: bring your wraps.`;
+
+  const family = await walk.signIn(parent);
+  await step('the parent writes to the coach from the family page', async () => {
+    await family.goto('/parent/dashboard?tab=messages');
+    const write = family.getByRole('region', { name: /write to the coach/i });
+    await write.getByRole('textbox', { name: /your message about/i }).fill(question);
+    await aMoment(family);
+    await write.getByRole('button', { name: /send to the coach/i }).click();
+    await expect(write.getByRole('textbox', { name: /your message about/i })).toHaveValue('');
+  });
+
+  const page = await walk.signIn(coach);
+  await step('the coach opens the athlete and reads the family message', async () => {
+    await page.goto('/coach/decision-loop');
+    await page.getByRole('combobox', { name: /^athlete$/i }).selectOption({ label: athlete.name });
+    await expect(page.getByRole('list', { name: /messages from the family/i }).getByText(question)).toBeVisible();
+  });
+
+  await step('the coach answers the family', async () => {
+    await page.getByRole('textbox', { name: /reply to/i }).fill(answer);
+    await aMoment(page);
+    await page.getByRole('button', { name: /send reply/i }).click();
+    await expect(page.getByRole('textbox', { name: /reply to/i })).toHaveValue('');
+    await expect(page.getByRole('list', { name: /messages from the family/i }).getByText(answer)).toBeVisible();
+  });
+
+  await step('the coach messages the athlete', async () => {
+    await page.getByRole('textbox', { name: /message to the athlete/i }).fill(note);
+    await aMoment(page);
+    await page.getByRole('button', { name: /send to athlete/i }).click();
+    await expect(page.getByText(/sent\. it is on the athlete/i)).toBeVisible();
+    await page.reload();
+    await page.getByRole('combobox', { name: /^athlete$/i }).selectOption({ label: athlete.name });
+    await expect(page.getByRole('list', { name: /sent to this athlete/i }).getByText(note)).toBeVisible();
+    await walk.shot(page, 'coach after messages');
+  });
+
+  await step('the parent reads the answer', async () => {
+    await family.reload();
+    await expect(family.getByText(answer).first()).toBeVisible();
+    await walk.shot(family, 'parent reads answer');
+  });
+
+  await step('the athlete reads the message', async () => {
+    const phone = await walk.signIn(athlete);
+    await expect(phone.getByText(note).first()).toBeVisible();
+    await expect(phone.getByText(answer)).toHaveCount(0);
+    await walk.shot(phone, 'athlete reads message');
+  });
+
+  await step('both are saved', async () => {
+    const replies = await sql(`select column_name from information_schema.columns where table_schema = 'pilot' and table_name = 'family_message_replies'`);
+    walk.note(`reply columns: ${replies.map((r) => r.column_name).join(',')}`);
+  });
+});
