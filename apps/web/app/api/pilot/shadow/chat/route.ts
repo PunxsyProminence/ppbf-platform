@@ -12,6 +12,7 @@ import {
   detectShadowDisclosure,
   fileShadowDisclosureEscalation,
   isCriticalShadowDisclosure,
+  isEmergencyReturn,
   markShadowDisclosure,
   SHADOW_DISCLOSURE_CLASSIFICATION,
 } from '@/src/server/pilot/shadowDisclosure';
@@ -1040,39 +1041,60 @@ async function handleShadowChat(
     // Tables used only by best-effort, catch-wrapped writes (the human-review
     // queue, the evidence bundle, the chat audit row) are deliberately omitted
     // so that a partially migrated environment can still serve chat.
-    await assertShadowRuntimeReadiness({
-      requiredTables: [
-        'shadow_rate_limit_buckets',
-        'shadow_user_profiles',
-        'shadow_chat_sessions',
-        'shadow_chat_messages',
-      ],
-    });
-
-    await enforceShadowRateLimit({
-      organizationId,
-      accountId: userId,
-      ...resolveShadowRateLimit('chat'),
-    });
-    await enforceShadowRateLimit({
-      organizationId,
-      accountId: userId,
-      ...resolveShadowRateLimit('chat_daily'),
-    });
-    // Both limits passed: from here a review row past the hour may go to the
-    // Overflow list (see insideChatLimits).
-    insideChatLimits = true;
-
-    if (athleteId) {
-      await assertActorCanAccessAthlete(principal, athleteId);
-    }
-    if (requestedConversationId) {
-      await assertConversationAccess({
-        actor: principal,
-        conversationId: requestedConversationId,
-        athleteId,
-        requireExactSubject: true,
+    //
+    // AN EMERGENCY IS NOT STOPPED HERE (OD-2026-09-30-005, point 1). Whatever
+    // fails in this block -- the tables, a limit that is full, the counter
+    // itself -- is remembered, and the request goes on to the one place that
+    // gives the safety answer (SAFETY CHOKEPOINT below). Only a message the
+    // validator REFUSED as an emergency: "What is chest pain?" is a valid
+    // question and stays limited. Only where the early access check passed
+    // (owed): where it refused or failed, the refusal stays.
+    let stoppedBy: unknown;
+    try {
+      await assertShadowRuntimeReadiness({
+        requiredTables: [
+          'shadow_rate_limit_buckets',
+          'shadow_user_profiles',
+          'shadow_chat_sessions',
+          'shadow_chat_messages',
+        ],
       });
+
+      await enforceShadowRateLimit({
+        organizationId,
+        accountId: userId,
+        ...resolveShadowRateLimit('chat'),
+      });
+      await enforceShadowRateLimit({
+        organizationId,
+        accountId: userId,
+        ...resolveShadowRateLimit('chat_daily'),
+      });
+      // Both limits passed: from here a review row past the hour may go to the
+      // Overflow list (see insideChatLimits).
+      insideChatLimits = true;
+    } catch (stop) {
+      if (requestValidation.valid || !isEmergencyReturn(requestValidation) || !requestRiskState.owed) throw stop;
+      stoppedBy = stop;
+    }
+
+    // Access still comes before the safety answer (point 2). A stopped
+    // emergency that fails here gets the refusal that stopped it, and its
+    // alert and review row, like any other stopped message.
+    try {
+      if (athleteId) {
+        await assertActorCanAccessAthlete(principal, athleteId);
+      }
+      if (requestedConversationId) {
+        await assertConversationAccess({
+          actor: principal,
+          conversationId: requestedConversationId,
+          athleteId,
+          requireExactSubject: true,
+        });
+      }
+    } catch (refusal) {
+      throw stoppedBy ?? refusal;
     }
     // The request's own authorization has now SUCCEEDED. A row the probe could
     // not owe is owed from here; not before.
@@ -1081,11 +1103,12 @@ async function handleShadowChat(
     }
     // From the same point every disclosure files, with no bound of its own:
     // authenticated, authorized and inside the chat limits, which bound how
-    // many one account can file. This takes over from fileStoppedDisclosure.
+    // many one account can file. This takes over from fileStoppedDisclosure,
+    // which stays for an emergency that was stopped above: no limit bounds it.
     // It is filed at the exit so it can carry the conversation the
     // exchange was stored in. Every disclosure is handed over; a parent's
     // files nothing (shadowDisclosure.ts, filesEscalation).
-    if (shadowDisclosure) {
+    if (shadowDisclosure && insideChatLimits) {
       atExit.fileDisclosureEscalation = () => fileShadowDisclosureEscalation({
         organizationId,
         athleteId: principal.athleteId,
@@ -1158,13 +1181,18 @@ async function handleShadowChat(
     // ===================================================================
     // SAFETY CHOKEPOINT
     //
-    // Everything ABOVE this line may refuse a request without consulting the
-    // safety boundary: authentication, structural validation of the body, core
-    // runtime readiness, the global chat and daily abuse limits, and
-    // athlete/conversation authorization. Those are either "there is no usable
-    // request" or "this caller may not be here at all", and safety must not
-    // become a way around a tenant boundary or a throttle -- a caller could
-    // otherwise buy an exemption by typing a symptom.
+    // Authentication, structural validation of the body and athlete/
+    // conversation authorization stand ABOVE this line and refuse a request
+    // without consulting the safety boundary: "there is no usable request" or
+    // "this caller may not be here at all". Typing a symptom is no way around
+    // a tenant boundary (OD-2026-09-30-005, point 2).
+    //
+    // Core runtime readiness and the global chat and daily limits stand above
+    // it too, and refuse everything but an emergency (point 1): one they
+    // stopped arrives here with that failure remembered (stoppedBy), and is
+    // answered here. That buys no exemption: the answer is one fixed line, no
+    // model is called, the message counts like any other, and the review row
+    // and the alert have bounds of their own.
     //
     // Everything BELOW this line is a capability or cost refusal: which SHADOW
     // mode you may run, whether the worker for it is configured, whether you

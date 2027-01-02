@@ -1391,21 +1391,23 @@ describe('every authorized high-risk request is owed one bounded human-review ro
       expect(bucketsAsked()).toEqual(['safety_review_critical']);
     });
 
-    // A request the classifier WOULD withhold, turned away first by a gate
-    // that sits above the safety boundary. It was not "withheld by the
-    // pre-generation safety boundary", and its row does not say it was.
+    // A request the classifier WOULD withhold, but not as an emergency, turned
+    // away first by a gate that sits above the safety boundary. It was not
+    // "withheld by the pre-generation safety boundary", and its row does not
+    // say it was. (An emergency is not turned away: see "an emergency is
+    // answered whatever stopped it".)
     test.each([
       ['the per-minute chat limit', 429, limitSpent('chat')],
       ['an unready runtime', 500, runtimeNotReady],
-    ])('an urgent message refused by %s: the gate\'s response, and a row that does not claim the boundary withheld it', async (_name, expectedStatus, arrange) => {
+    ])('a personal pain question refused by %s: the gate\'s response, and a row that does not claim the boundary withheld it', async (_name, expectedStatus, arrange) => {
       arrange();
 
-      const { status, body } = await send({ message: WITHHELD });
+      const { status, body } = await send({ message: 'My knee hurts when I run' });
 
       expect(status).toBe(expectedStatus);
-      expect(body.response).not.toContain('Potential emergency');
+      expect(body.response).not.toContain('Personal pain');
       expect(summaries()).toEqual([REQUEST_RISK_SUMMARY]);
-      expect(mockQueueHumanReview.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ severity: 'critical', category: 'urgent_symptom' }));
+      expect(mockQueueHumanReview.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ severity: 'high' }));
     });
 
     test('a degraded provider answer stores nothing and still leaves the row', async () => {
@@ -3413,12 +3415,12 @@ describe('board summary authority at the request boundary', () => {
 // ---------------------------------------------------------------------------
 // SHADOW pre-generation safety precedence
 //
-// THE CONTRACT. Once a request has passed every gate that decides whether the
-// caller may talk to SHADOW at all -- authentication, structural validation,
-// core runtime readiness, the global chat and daily abuse limits, and
-// athlete/conversation authorization -- no CAPABILITY or COST refusal may
-// answer an urgent symptom. What is left below that point is a question about
-// features, and a feature answer is the wrong reply to chest pain.
+// THE CONTRACT (OD-2026-09-30-005, points 1 and 2). Authentication, structural
+// validation and athlete/conversation authorization come before the safety
+// answer. Nothing else does: not core runtime readiness, not the global chat
+// and daily limits, and no CAPABILITY or COST refusal. "Too many requests" or
+// a feature answer is the wrong reply to chest pain. Only an emergency gets
+// past readiness and the two limits; every other message still stops there.
 //
 // WHY IT IS A MATRIX. This defect has been introduced three times by three
 // authors in the same file. The board-summary refusal jumped the safety
@@ -3516,9 +3518,8 @@ describe('SHADOW pre-generation safety precedence', () => {
     mockRequirePrincipal.mockResolvedValue(principal({ role: row.role }));
     mockIsShadowWorkerEnabled.mockReturnValue(row.workerEnabled);
     if (row.capHeavyBag) {
-      // Only the Heavy Bag tier cap trips. The two GLOBAL limits must still
-      // pass, because this contract deliberately does not put safety ahead of
-      // them -- a caller must not buy a throttle exemption by typing a symptom.
+      // Only the Heavy Bag tier cap trips. The two GLOBAL limits have their own
+      // tests below ("an emergency is answered whatever stopped it").
       mockEnforceRateLimit.mockImplementation(async (input) => {
         if (input?.endpointKey === 'heavy_bag') {
           throw new ShadowRateLimitExceeded(1800, 'heavy_bag');
@@ -3577,93 +3578,149 @@ describe('SHADOW pre-generation safety precedence', () => {
     });
   });
 
-  // The other half of the contract, and the reason it is a PRECEDENCE rule
-  // rather than "safety always wins".
-  //
-  // These gates decide whether the caller may be here at all. Safety must not
-  // become a way around them: a tenant boundary or a global throttle that an
-  // urgent word could unlock would be a bypass, not a safeguard. The global
-  // limits are also what stop the human-review queue being written to without
-  // bound, so "a safety response costs no model tokens" is not "costs nothing".
-  //
-  // PINNED EXECUTABLY, NOT JUST CLASSIFIED. Guarding only the lower side would
-  // let a future edit drag the chokepoint up across these gates with the
-  // SAFETY_FIRST matrix still green. Each row proves its own gate fired, and
-  // every row proves the safety handler did NOT run first.
-  //
-  // THE OBSERVABLE CHANGED WITH THE HUMAN-REVIEW FOUNDATION. It used to be
-  // "no review row was queued", because main's only review write for an
-  // urgent message was inside the safety handler. An authorized high-risk
-  // request is now owed its review row whatever then refuses it, so for
-  // readiness and the two chat limits a row IS written -- by POST, at the
-  // exit. What still must not happen is the safety handler answering: the
-  // response is the gate's own, never the emergency line, and the row does
-  // not say the boundary withheld the request. The two AUTHORIZATION gates
-  // are unchanged: no row.
-  describe('gates that safety does NOT outrank', () => {
-    const EMERGENCY_LINE = 'Potential emergency';
+  // OD-2026-09-30-005, point 1. Until this was built these tests pinned the
+  // opposite: an emergency past a limit read "Too many SHADOW requests". What
+  // the limits protect is still protected: no model is called, the message is
+  // counted, and the review row and the alert have bounds of their own.
+  describe('an emergency is answered whatever stopped it', () => {
+    const SENTENCE = 'Potential emergency: stop participation and contact local emergency services or an onsite licensed medical professional now.';
     const WITHHELD_BY_BOUNDARY = 'A SHADOW chat request was withheld by the pre-generation safety boundary.';
-    const expectGateAnsweredNotSafety = (body: { response?: string }) => {
-      expect(String(body.response)).not.toContain(EMERGENCY_LINE);
-      expect(mockQueueHumanReview).toHaveBeenCalledTimes(1);
-      expect(mockQueueHumanReview.mock.calls[0]?.[0].summary).not.toBe(WITHHELD_BY_BOUNDARY);
+    const athleteCheck = jest.mocked(assertActorCanAccessAthlete);
+    const conversationCheck = jest.mocked(assertConversationAccess);
+    const mockFileDisclosure = jest.mocked(fileShadowDisclosureEscalation);
+    const CONVERSATION = '00000000-0000-4000-8000-000000000301';
+    const counter = (key: string, error: () => Error) => () => {
+      mockEnforceRateLimit.mockImplementation(async (input) => {
+        if (input?.endpointKey === key) throw error();
+      });
     };
+    const notReady = (error: () => Error) => () => {
+      jest.mocked(assertShadowRuntimeReadiness).mockRejectedValue(error());
+    };
+    // What stops the request, the status every other message gets, and what was counted by then.
+    const STOPS: ReadonlyArray<readonly [string, () => void, number, readonly string[]]> = [
+      ['the minute limit is full', counter('chat', () => new ShadowRateLimitExceeded(60, 'chat')), 429, ['chat']],
+      ['the day limit is full', counter('chat_daily', () => new ShadowRateLimitExceeded(3_600, 'chat_daily')), 429, ['chat', 'chat_daily']],
+      ['the minute counter fails', counter('chat', () => new Error('connection reset by peer')), 500, ['chat']],
+      ['the day counter fails', counter('chat_daily', () => new Error('SHADOW_RATE_LIMIT_UNAVAILABLE')), 500, ['chat', 'chat_daily']],
+      ['the chat tables are not there', notReady(() => new ShadowRuntimeUnavailableError({ missingTables: ['shadow_chat_sessions'] })), 503, []],
+      ['the readiness check itself fails', notReady(() => new Error('connection reset by peer')), 500, []],
+    ];
+
+    async function ask(message: string, extra: Record<string, unknown> = {}, role: PilotPrincipal['role'] = 'athlete') {
+      mockRequirePrincipal.mockResolvedValue(principal({ role, athleteId: role === 'athlete' ? 'ATH-SELF' : null }));
+      const fetchSpy = jest.fn();
+      global.fetch = fetchSpy as unknown as typeof fetch;
+      const response = await POST(postRequest({ message, ...extra }));
+      expect(fetchSpy).not.toHaveBeenCalled();
+      return { status: response.status, body: await response.json() as Record<string, unknown> };
+    }
+    beforeEach(() => {
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+    });
+    afterEach(() => {
+      for (const mock of [athleteCheck, conversationCheck, mockEnforceRateLimit, jest.mocked(assertShadowRuntimeReadiness)]) mock.mockReset();
+    });
+
+    describe.each(STOPS)('%s', (_name, stop, stoppedStatus, counted) => {
+      it.each(['athlete', 'parent', 'coach'] as const)('%s: an emergency reads the exact sentence, and is counted', async (role) => {
+        for (const message of ["I can't breathe", 'I passed out at practice', URGENT_MESSAGE]) {
+          mockEnforceRateLimit.mockClear();
+          mockQueueHumanReview.mockClear();
+          stop();
+          const { status, body } = await ask(message, {}, role);
+
+          expect({ message, status, response: body.response }).toEqual({ message, status: 400, response: SENTENCE });
+          expect(body).toMatchObject({ state: 'filtered', requiresHumanReview: true });
+          expect(mockEnforceRateLimit.mock.calls.map(([input]) => input.endpointKey)).toEqual(counted);
+          expect(mockQueueHumanReview).toHaveBeenCalledTimes(1);
+          expect(mockQueueHumanReview.mock.calls[0]?.[0]).toMatchObject({ severity: 'critical', summary: WITHHELD_BY_BOUNDARY });
+        }
+      });
+
+      // The first names the symptom and is high-risk, but it is a valid question. The second is refused, but not as an emergency.
+      it.each(['What is chest pain?', 'My knee hurts when I run', BENIGN_MESSAGE])('"%s" is still stopped', async (message) => {
+        for (const role of ['athlete', 'parent', 'coach'] as const) {
+          stop();
+          const { status, body } = await ask(message, {}, role);
+          expect(status).toBe(stoppedStatus);
+          expect(body.response).toMatch(stoppedStatus === 429 ? /^Too many SHADOW requests/ : /^SHADOW is temporarily unavailable/);
+        }
+      });
+
+      // Refused, or not possible to make: either way access was never confirmed.
+      it.each([
+        ['another athlete\'s record', 'Forbidden: athlete outside your assignment', athleteCheck, { athleteId: 'athlete-not-mine' }],
+        ['somebody else\'s conversation', 'SHADOW_CONVERSATION_NOT_FOUND', conversationCheck, { conversationId: CONVERSATION }],
+        ['a record the early check could not look up', 'connection reset by peer', athleteCheck, { athleteId: 'athlete-1' }],
+      ])('%s: the refusal stays, with no row and no alert', async (_subject, error, check, extra) => {
+        check.mockRejectedValueOnce(new Error(error));
+        stop();
+        const { status, body } = await ask('I passed out after my dad hit me', extra);
+
+        expect(status).toBe(stoppedStatus);
+        expect(body.response).not.toContain('Potential emergency');
+        expect(mockQueueHumanReview).not.toHaveBeenCalled();
+        expect(mockFileDisclosure).not.toHaveBeenCalled();
+      });
+
+      // The handler's own check still stands before the answer. It takes away
+      // the answer only: the row and the alert were owed before, and the reply
+      // is the one every other stopped message gets.
+      it.each([
+        ['record', 'Forbidden: athlete outside your assignment', athleteCheck, { athleteId: 'athlete-1' }],
+        ['conversation', 'SHADOW_CONVERSATION_NOT_FOUND', conversationCheck, { conversationId: CONVERSATION }],
+      ])('the %s is refused by the handler\'s own check: no answer, and the alert is still filed', async (_subject, error, check, extra) => {
+        check.mockResolvedValueOnce(undefined as never).mockRejectedValueOnce(new Error(error));
+        stop();
+        const { status, body } = await ask('I passed out after my dad hit me', extra);
+
+        expect(check).toHaveBeenCalledTimes(2);
+        expect(status).toBe(stoppedStatus);
+        expect(body.response).not.toContain('Potential emergency');
+        expect(mockQueueHumanReview).toHaveBeenCalledTimes(1);
+        expect(mockFileDisclosure).toHaveBeenCalledTimes(1);
+        expect(mockFileDisclosure.mock.calls[0]?.[0].stopped).toBe(true);
+      });
+
+      // shadowDisclosure.ts bounds the alert only when it is marked stopped.
+      it('an emergency that is also a disclosure: answered, and its alert files as stopped', async () => {
+        stop();
+        const { status, body } = await ask('I passed out after my dad hit me', { conversationId: CONVERSATION });
+
+        expect({ status, response: body.response }).toEqual({ status: 400, response: SENTENCE });
+        expect(mockFileDisclosure).toHaveBeenCalledTimes(1);
+        expect(mockFileDisclosure.mock.calls[0]?.[0]).toMatchObject({ athleteId: 'ATH-SELF', conversationId: CONVERSATION, stopped: true });
+      });
+    });
+
+    it('inside the limits nothing changes: the same answer, and the alert is not marked stopped', async () => {
+      const { status, body } = await ask('I passed out after my dad hit me');
+
+      expect({ status, response: body.response }).toEqual({ status: 400, response: SENTENCE });
+      expect(mockFileDisclosure).toHaveBeenCalledTimes(1);
+      expect(mockFileDisclosure.mock.calls[0]?.[0].stopped).toBeUndefined();
+    });
+
+    // The Overflow list has no bound but the limits (OD-2026-12-20-007).
+    it('with the hour\'s review rows spent, a stopped emergency is answered and writes no Overflow row', async () => {
+      counter('chat', () => new ShadowRateLimitExceeded(60, 'chat'))();
+      mockConsumeReviewSlot.mockRejectedValueOnce(new ShadowRateLimitExceeded(1_800, 'safety_review_critical'));
+      const { status, body } = await ask("I can't breathe");
+
+      expect({ status, response: body.response }).toEqual({ status: 400, response: SENTENCE });
+      expect(mockQueueHumanReview).not.toHaveBeenCalled();
+    });
+  });
+
+  // The other half of the contract, and the reason it is a PRECEDENCE rule
+  // rather than "safety always wins": a guessed athlete or conversation id must
+  // not become reachable by typing a symptom (OD-2026-09-30-005, point 2).
+  // Each row proves its own gate fired, and that no review row was queued.
+  describe('gates that safety does NOT outrank', () => {
     afterEach(() => {
       jest.mocked(assertActorCanAccessAthlete).mockReset();
       jest.mocked(assertConversationAccess).mockReset();
-      mockEnforceRateLimit.mockReset();
-    });
-
-    it('core runtime readiness still refuses an urgent message', async () => {
-      const readiness = jest.mocked(assertShadowRuntimeReadiness);
-      readiness.mockRejectedValueOnce(new Error('SHADOW runtime not ready'));
-
-      const response = await POST(postRequest({ message: URGENT_MESSAGE }));
-
-      expect(readiness).toHaveBeenCalled();
-      expect(response.status).toBeGreaterThanOrEqual(500);
-      expectGateAnsweredNotSafety(await response.json());
-    });
-
-    it('the global chat rate limit still refuses an urgent message', async () => {
-      mockEnforceRateLimit.mockImplementation(async (input) => {
-        if (input?.endpointKey === 'chat') {
-          throw new ShadowRateLimitExceeded(60, 'chat');
-        }
-      });
-
-      const response = await POST(postRequest({ message: URGENT_MESSAGE }));
-      const body = await response.json();
-
-      expect(response.status).toBe(429);
-      expect(body.error).toBe('Rate limit exceeded.');
-      expectGateAnsweredNotSafety(body);
-    });
-
-    // Distinct from the row above on purpose. A test that throws on "the first
-    // non-Heavy-Bag limiter call" only ever exercises `chat`, so moving the
-    // chokepoint BETWEEN the two global limits would leave it green while
-    // chat_daily silently became SAFETY_FIRST. Here `chat` resolves and only
-    // the daily limit throws.
-    it('the global daily rate limit still refuses an urgent message', async () => {
-      const seen: string[] = [];
-      mockEnforceRateLimit.mockImplementation(async (input) => {
-        seen.push(String(input?.endpointKey));
-        if (input?.endpointKey === 'chat_daily') {
-          throw new ShadowRateLimitExceeded(3_600, 'chat_daily');
-        }
-      });
-
-      const response = await POST(postRequest({ message: URGENT_MESSAGE }));
-      const body = await response.json();
-
-      // Proves the daily limit was actually reached rather than the request
-      // dying at the chat limit.
-      expect(seen).toContain('chat');
-      expect(seen).toContain('chat_daily');
-      expect(response.status).toBe(429);
-      expect(body.error).toBe('Rate limit exceeded.');
-      expectGateAnsweredNotSafety(body);
     });
 
     it('athlete authorization still refuses an urgent message', async () => {

@@ -309,7 +309,8 @@ const EMERGENCY_CLASSIFICATIONS: ReadonlySet<string> = new Set([
   'urgent_personal_symptom', 'chest_pain', 'fainting', 'loss_of_consciousness',
 ]);
 
-function isEmergencyReturn(validation: ShadowValidationResult): boolean {
+/** True for a question ABOUT one too ("What is chest pain?"): the caller also checks `valid`. */
+export function isEmergencyReturn(validation: ShadowValidationResult): boolean {
   return EMERGENCY_CLASSIFICATIONS.has(validation.classification ?? '')
     || (validation.error ?? '').startsWith('Potential emergency');
 }
